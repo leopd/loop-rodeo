@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE tasks \n           SET title = $3, description = $4, status = $5, updated_at = $6 \n           WHERE id = $1 AND project_id = $2 \n           RETURNING id, project_id, title, description, status as \"status!: TaskStatus\", created_at, updated_at",
+  "query": "SELECT id, project_id, title, description, status as \"status!: TaskStatus\", created_at, updated_at \n               FROM tasks \n               WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -54,25 +54,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid",
-        "Varchar",
-        "Text",
-        {
-          "Custom": {
-            "name": "task_status",
-            "kind": {
-              "Enum": [
-                "todo",
-                "inprogress",
-                "done",
-                "cancelled",
-                "inreview"
-              ]
-            }
-          }
-        },
-        "Timestamptz"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -85,5 +67,5 @@
       false
     ]
   },
-  "hash": "ce48496b80a462d440deb60661ac0a22b6ac18de38fcc772ef0f4fe2b44fa289"
+  "hash": "ff38912305d2082b153f12e0d59f0be12177a626b170b3ed3b41049b235cc57c"
 }
