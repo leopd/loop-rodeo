@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT \n                ep.id as \"id!: Uuid\", \n                ep.task_attempt_id as \"task_attempt_id!: Uuid\", \n                ep.run_reason as \"run_reason!: ExecutionProcessRunReason\",\n                ep.executor_action as \"executor_action!: sqlx::types::Json<ExecutorActionField>\",\n                ep.before_head_commit,\n                ep.after_head_commit,\n                ep.status as \"status!: ExecutionProcessStatus\",\n                ep.exit_code,\n                ep.dropped as \"dropped!: bool\",\n                ep.started_at as \"started_at!: DateTime<Utc>\",\n                ep.completed_at as \"completed_at?: DateTime<Utc>\",\n                ep.created_at as \"created_at!: DateTime<Utc>\", \n                ep.updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM execution_processes ep\n               JOIN task_attempts ta ON ep.task_attempt_id = ta.id\n               JOIN tasks t ON ta.task_id = t.id\n               WHERE ep.status = 'running' \n               AND ep.run_reason = 'devserver'\n               AND t.project_id = $1\n               ORDER BY ep.created_at ASC",
+  "query": "SELECT id as \"id!: Uuid\", task_attempt_id as \"task_attempt_id!: Uuid\", run_reason as \"run_reason!: ExecutionProcessRunReason\", executor_action as \"executor_action!: sqlx::types::Json<ExecutorActionField>\", before_head_commit,\n                      after_head_commit, status as \"status!: ExecutionProcessStatus\", exit_code, dropped, started_at as \"started_at!: DateTime<Utc>\", completed_at as \"completed_at?: DateTime<Utc>\",\n                      created_at as \"created_at!: DateTime<Utc>\", updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM execution_processes WHERE task_attempt_id = ? ORDER BY created_at ASC",
   "describe": {
     "columns": [
       {
@@ -44,7 +44,7 @@
         "type_info": "Integer"
       },
       {
-        "name": "dropped!: bool",
+        "name": "dropped",
         "ordinal": 8,
         "type_info": "Bool"
       },
@@ -88,5 +88,5 @@
       false
     ]
   },
-  "hash": "3394648a72fc2268979b34a73b8cc75dbe7e9b58b2c8990febcd95371261438e"
+  "hash": "7eaddb41d66a5feeb0cadb2757513589f228261cd6b87b8707f04a482fe1f880"
 }
