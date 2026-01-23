@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            UPDATE project_statuses\n            SET\n                name = COALESCE($1, name),\n                color = COALESCE($2, color),\n                sort_order = COALESCE($3, sort_order)\n            WHERE id = $4\n            RETURNING\n                id              AS \"id!: Uuid\",\n                project_id      AS \"project_id!: Uuid\",\n                name            AS \"name!\",\n                color           AS \"color!\",\n                sort_order      AS \"sort_order!\",\n                created_at      AS \"created_at!: DateTime<Utc>\"\n            ",
+  "query": "\n            SELECT\n                id              AS \"id!: Uuid\",\n                project_id      AS \"project_id!: Uuid\",\n                name            AS \"name!\",\n                color           AS \"color!\",\n                sort_order      AS \"sort_order!\",\n                hidden          AS \"hidden!\",\n                created_at      AS \"created_at!: DateTime<Utc>\"\n            FROM project_statuses\n            WHERE project_id = $1 AND LOWER(name) = LOWER($2)\n            ",
   "describe": {
     "columns": [
       {
@@ -30,16 +30,19 @@
       },
       {
         "ordinal": 5,
+        "name": "hidden!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
         "name": "created_at!: DateTime<Utc>",
         "type_info": "Timestamptz"
       }
     ],
     "parameters": {
       "Left": [
-        "Varchar",
-        "Varchar",
-        "Int4",
-        "Uuid"
+        "Uuid",
+        "Text"
       ]
     },
     "nullable": [
@@ -48,8 +51,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "ea49f4dd331995ab7c33092add0760cf5e95f3ae32ffc9605b90dbc2901272eb"
+  "hash": "61245f2cee584d03acf4fd65dec00d22076134f726e5a5f4f13d1f4fc2060974"
 }
