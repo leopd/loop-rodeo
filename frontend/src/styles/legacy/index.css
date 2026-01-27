@@ -4,6 +4,12 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  * {
+    font-variant-ligatures: none !important;
+  }
+}
+
 /* 1) THEME TOKENS scoped to .legacy-design */
 @layer base {
   /* Light defaults */
