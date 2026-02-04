@@ -1,10 +1,83 @@
 import { electricCollectionOptions } from '@tanstack/electric-db-collection';
 import { createCollection } from '@tanstack/react-db';
 
-import { oauthApi } from '../api';
+import { tokenManager } from '../auth/tokenManager';
 import { makeRequest, REMOTE_API_URL } from '@/lib/remoteApi';
 import type { EntityDefinition, ShapeDefinition } from 'shared/remote-types';
 import type { CollectionConfig, SyncError } from './types';
+
+/**
+ * Error handler with exponential backoff for debouncing repeated errors.
+ * Prevents infinite error spam when server is unreachable.
+ */
+class ErrorHandler {
+  private lastErrorTime = 0;
+  private lastErrorMessage = '';
+  private consecutiveErrors = 0;
+  private readonly baseDebounceMs = 1000;
+  private readonly maxDebounceMs = 30000; // Max 30 seconds between error reports
+
+  /**
+   * Check if this error should be reported (not debounced).
+   * Uses exponential backoff for repeated errors.
+   */
+  shouldReport(message: string): boolean {
+    const now = Date.now();
+    const debounceMs = Math.min(
+      this.baseDebounceMs * Math.pow(2, this.consecutiveErrors),
+      this.maxDebounceMs
+    );
+
+    if (
+      message === this.lastErrorMessage &&
+      now - this.lastErrorTime < debounceMs
+    ) {
+      return false;
+    }
+
+    this.lastErrorTime = now;
+    if (message === this.lastErrorMessage) {
+      this.consecutiveErrors++;
+    } else {
+      this.consecutiveErrors = 0;
+      this.lastErrorMessage = message;
+    }
+
+    return true;
+  }
+
+  /** Reset error state (call when connection succeeds) */
+  reset() {
+    this.consecutiveErrors = 0;
+    this.lastErrorMessage = '';
+  }
+}
+
+/**
+ * Create a fetch wrapper that catches network errors and reports them.
+ * Note: Debouncing is handled by the onError callback, not here.
+ */
+function createErrorHandlingFetch(
+  errorHandler: ErrorHandler,
+  onError?: (error: SyncError) => void
+) {
+  return async (
+    input: RequestInfo | URL,
+    init?: RequestInit
+  ): Promise<Response> => {
+    try {
+      const response = await fetch(input, init);
+      // Reset error state on successful response
+      errorHandler.reset();
+      return response;
+    } catch (error) {
+      // Always pass network errors to onError (debouncing happens there)
+      const message = error instanceof Error ? error.message : 'Network error';
+      onError?.({ message });
+      throw error;
+    }
+  };
+}
 
 /**
  * Substitute URL parameters in a path template.
@@ -40,6 +113,8 @@ function getRowKey(item: Record<string, unknown>): string {
 
 /**
  * Get authenticated shape options for an Electric shape.
+ * Includes error handling with exponential backoff and custom fetch wrapper.
+ * Registers with tokenManager for pause/resume during token refresh.
  */
 function getAuthenticatedShapeOptions(
   shape: ShapeDefinition<unknown>,
@@ -48,29 +123,101 @@ function getAuthenticatedShapeOptions(
 ) {
   const url = buildUrl(shape.url, params);
 
+  // Create error handler for this shape's lifecycle
+  const errorHandler = new ErrorHandler();
+
+  // Track pause state during token refresh
+  let isPaused = false;
+
+  // Register with tokenManager for pause/resume during token refresh.
+  // This prevents 401 spam when multiple shapes hit auth errors simultaneously.
+  tokenManager.registerShape({
+    pause: () => {
+      isPaused = true;
+    },
+    resume: () => {
+      isPaused = false;
+      // Clear error state to allow clean retry after refresh
+      errorHandler.reset();
+    },
+  });
+
+  // Single debounced error reporter for both network and Electric errors
+  const reportError = (error: SyncError) => {
+    if (errorHandler.shouldReport(error.message)) {
+      // Only log to console when tab is visible - transient errors during
+      // tab switches are expected and will auto-clear on visibility change
+      if (document.visibilityState === 'visible') {
+        console.error('Electric sync error:', error);
+      }
+      config?.onError?.(error);
+    }
+  };
+
   return {
     url: `${REMOTE_API_URL}${url}`,
     params,
     headers: {
       Authorization: async () => {
-        const tokenResponse = await oauthApi.getToken();
-        return tokenResponse ? `Bearer ${tokenResponse.access_token}` : '';
+        const token = await tokenManager.getToken();
+        return token ? `Bearer ${token}` : '';
       },
     },
     parser: {
       timestamptz: (value: string) => value,
     },
-    onError: (error: { status?: number; message?: string }) => {
-      console.error('Electric sync error:', error);
+    // Custom fetch wrapper to catch network-level errors
+    fetchClient: createErrorHandlingFetch(errorHandler, reportError),
+    // Electric's onError callback (for non-network errors like 4xx/5xx responses)
+    onError: (error: { status?: number; message?: string; name?: string }) => {
+      // Ignore errors while paused (expected during token refresh)
+      if (isPaused) return;
+
+      // Ignore abort errors - these are expected during navigation/unmounting
+      // DOMException with name 'AbortError' is thrown when fetch() is aborted
+      if (error.name === 'AbortError') return;
+
       const status = error.status;
       const message = error.message || String(error);
-      config?.onError?.({ status, message } as SyncError);
+
+      // Handle 401 by triggering token refresh
+      if (status === 401) {
+        tokenManager.triggerRefresh().catch(() => {
+          // Refresh failed - report the original 401 error
+          reportError({ status, message });
+        });
+        return;
+      }
+
+      reportError({ status, message });
     },
   };
 }
 
 // Row type with index signature required by Electric
 type ElectricRow = Record<string, unknown> & { [key: string]: unknown };
+
+// Module-level cache for collections to avoid recreating on every mount.
+// Key: collectionId (e.g. "issues-proj123"), Value: the collection instance
+const collectionCache = new Map<string, ReturnType<typeof createCollection>>();
+
+// Default gcTime: 5 minutes (in ms). Keeps collection data alive after unmount.
+const DEFAULT_GC_TIME_MS = 5 * 60 * 1000;
+
+/**
+ * Build a stable collection ID from entity table and params.
+ * Sorts param keys for consistency regardless of insertion order.
+ */
+function buildCollectionId(
+  table: string,
+  params: Record<string, string>
+): string {
+  const sortedParams = Object.keys(params)
+    .sort()
+    .map((k) => params[k])
+    .join('-');
+  return sortedParams ? `${table}-${sortedParams}` : table;
+}
 
 /**
  * Create an Electric collection for an entity with mutation support.
@@ -105,7 +252,18 @@ export function createEntityCollection<
     throw new Error(`Entity ${entity.name} does not have a shape defined`);
   }
 
-  const collectionId = `${entity.table}-${Object.values(params).join('-')}`;
+  const collectionId = buildCollectionId(entity.table, params);
+
+  // Return cached collection if it exists (avoids reload on remount)
+  const cached = collectionCache.get(collectionId);
+  if (cached) {
+    return cached as typeof cached & {
+      __rowType?: TRow;
+      __createType?: TCreate;
+      __updateType?: TUpdate;
+    };
+  }
+
   const shapeOptions = getAuthenticatedShapeOptions(
     entity.shape,
     params,
@@ -211,14 +369,20 @@ export function createEntityCollection<
     id: collectionId,
     shapeOptions: shapeOptions as unknown as ElectricConfig['shapeOptions'],
     getKey: (item: ElectricRow) => getRowKey(item),
+    gcTime: DEFAULT_GC_TIME_MS,
     ...mutationHandlers,
   } as unknown as ElectricConfig);
 
-  return createCollection(options) as unknown as ReturnType<
+  const collection = createCollection(options) as unknown as ReturnType<
     typeof createCollection
   > & {
     __rowType?: TRow;
     __createType?: TCreate;
     __updateType?: TUpdate;
   };
+
+  // Cache the collection for future mounts
+  collectionCache.set(collectionId, collection);
+
+  return collection;
 }

@@ -40,6 +40,7 @@ use executors::{
     profile::ExecutorProfileId,
 };
 use futures::{StreamExt, future, stream::BoxStream};
+use git::{GitService, GitServiceError};
 use json_patch::Patch;
 use sqlx::Error as SqlxError;
 use thiserror::Error;
@@ -52,9 +53,7 @@ use utils::{
 use uuid::Uuid;
 
 use crate::services::{
-    git::{GitService, GitServiceError},
-    notification::NotificationService,
-    workspace_manager::WorkspaceError as WorkspaceManagerError,
+    notification::NotificationService, workspace_manager::WorkspaceError as WorkspaceManagerError,
     worktree_manager::WorktreeError,
 };
 pub type ContainerRef = String;
@@ -149,6 +148,10 @@ pub trait ContainerService {
             Ok(Some(stream))
         }
     }
+
+    async fn store_db_stream_handle(&self, id: Uuid, handle: JoinHandle<()>);
+
+    async fn take_db_stream_handle(&self, id: &Uuid) -> Option<JoinHandle<()>>;
 
     async fn create(&self, workspace: &Workspace) -> Result<ContainerRef, ContainerError>;
 
@@ -886,6 +889,22 @@ pub trait ContainerService {
                                 );
                             }
                         }
+                        LogMsg::MessageId(agent_message_id) => {
+                            if let Err(e) = CodingAgentTurn::update_agent_message_id(
+                                &db.pool,
+                                execution_id,
+                                agent_message_id,
+                            )
+                            .await
+                            {
+                                tracing::error!(
+                                    "Failed to update agent_message_id {} for execution process {}: {}",
+                                    agent_message_id,
+                                    execution_id,
+                                    e
+                                );
+                            }
+                        }
                         LogMsg::Finished => {
                             break;
                         }
@@ -1173,7 +1192,9 @@ pub trait ContainerService {
             }
         }
 
-        self.spawn_stream_raw_logs_to_db(&execution_process.id);
+        let db_stream_handle = self.spawn_stream_raw_logs_to_db(&execution_process.id);
+        self.store_db_stream_handle(execution_process.id, db_stream_handle)
+            .await;
         Ok(execution_process)
     }
 
