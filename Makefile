@@ -31,6 +31,8 @@ install:
 	@$(RUN_ENV) nvm install --lts && npm install -g pnpm
 	@echo "Installing project dependencies..."
 	@$(RUN_ENV) pnpm install
+	@echo "Installing CLI dependencies..."
+	@$(RUN_ENV) cd npx-cli && npm install
 	@echo "Installing Rust dev tools..."
 	@cargo install cargo-watch sqlx-cli
 	@echo "✅ Installation complete."
@@ -56,6 +58,10 @@ build-release:
 
 run-release:
 	@echo "🚀 Running local production build..."
+	@if [ ! -d npx-cli/node_modules ]; then \
+		echo "Missing CLI dependencies, installing..."; \
+		$(RUN_ENV) cd npx-cli && npm install; \
+	fi
 	@$(RUN_ENV) cd npx-cli && node bin/cli.js
 
 clean:
