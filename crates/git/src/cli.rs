@@ -357,10 +357,26 @@ impl GitCli {
             OsString::from(refspec),
         ];
 
+        tracing::info!(
+            "Executing git fetch from {} with refspec {} in repo {:?}",
+            remote_url,
+            refspec,
+            repo_path
+        );
+
         match self.git_with_env(repo_path, args, &envs) {
-            Ok(_) => Ok(()),
-            Err(GitCliError::CommandFailed(msg)) => Err(self.classify_cli_error(msg)),
-            Err(err) => Err(err),
+            Ok(output) => {
+                tracing::info!("Git fetch successful. Output: {}", output);
+                Ok(())
+            }
+            Err(GitCliError::CommandFailed(msg)) => {
+                tracing::error!("Git fetch failed: {}", msg);
+                Err(self.classify_cli_error(msg))
+            }
+            Err(err) => {
+                tracing::error!("Git fetch failed with error: {:?}", err);
+                Err(err)
+            }
         }
     }
 
@@ -385,10 +401,26 @@ impl GitCli {
             OsString::from(refspec),
         ];
 
+        tracing::info!(
+            "Executing git push to {} for branch {} in repo {:?}",
+            remote_url,
+            branch,
+            repo_path
+        );
+
         match self.git_with_env(repo_path, args, &envs) {
-            Ok(_) => Ok(()),
-            Err(GitCliError::CommandFailed(msg)) => Err(self.classify_cli_error(msg)),
-            Err(err) => Err(err),
+            Ok(output) => {
+                tracing::info!("Git push successful. Output: {}", output);
+                Ok(())
+            }
+            Err(GitCliError::CommandFailed(msg)) => {
+                tracing::error!("Git push failed: {}", msg);
+                Err(self.classify_cli_error(msg))
+            }
+            Err(err) => {
+                tracing::error!("Git push failed with error: {:?}", err);
+                Err(err)
+            }
         }
     }
 
@@ -408,10 +440,27 @@ impl GitCli {
             OsString::from(format!("refs/heads/{branch_name}")),
         ];
 
+        tracing::info!(
+            "Checking if remote branch {} exists at {} in repo {:?}",
+            branch_name,
+            remote_url,
+            repo_path
+        );
+
         match self.git_with_env(repo_path, args, &envs) {
-            Ok(output) => Ok(!output.trim().is_empty()),
-            Err(GitCliError::CommandFailed(msg)) => Err(self.classify_cli_error(msg)),
-            Err(err) => Err(err),
+            Ok(output) => {
+                let exists = !output.trim().is_empty();
+                tracing::info!("Remote branch check finished. Exists: {}", exists);
+                Ok(exists)
+            }
+            Err(GitCliError::CommandFailed(msg)) => {
+                tracing::error!("Remote branch check failed: {}", msg);
+                Err(self.classify_cli_error(msg))
+            }
+            Err(err) => {
+                tracing::error!("Remote branch check failed with error: {:?}", err);
+                Err(err)
+            }
         }
     }
 

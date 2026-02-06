@@ -10,6 +10,7 @@ use std::{
     process::Command,
 };
 
+use tracing::{error, info, trace};
 use chrono::{DateTime, Utc};
 use db::models::merge::{MergeStatus, PullRequestInfo};
 use serde::Deserialize;
@@ -158,18 +159,35 @@ impl GhCli {
         if let Some(d) = dir {
             cmd.current_dir(d);
         }
+        let mut args_vec = Vec::new();
         for arg in args {
-            cmd.arg(arg);
+            let arg_os = arg.as_ref().to_os_string();
+            cmd.arg(&arg_os);
+            args_vec.push(arg_os.to_string_lossy().into_owned());
         }
+
+        info!("Executing gh command: gh {}", args_vec.join(" "));
+
         let output = cmd
             .output()
-            .map_err(|err| GhCliError::CommandFailed(err.to_string()))?;
+            .map_err(|err| {
+                error!("Failed to execute gh command: {}", err);
+                GhCliError::CommandFailed(err.to_string())
+            })?;
 
         if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            trace!("gh command successful. Output: {}", stdout);
+            return Ok(stdout);
         }
 
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+        error!(
+            "gh command failed with status {}. stderr: {}, stdout: {}",
+            output.status, stderr, stdout
+        );
 
         // Check exit code first - gh CLI uses exit code 4 for auth failures
         if output.status.code() == Some(4) {
@@ -256,6 +274,11 @@ impl GhCli {
         if request.draft.unwrap_or(false) {
             args.push(OsString::from("--draft"));
         }
+
+        info!(
+            "Creating PR: {} -> {} in {}/{}",
+            request.head_branch, request.base_branch, repo_info.owner, repo_info.repo_name
+        );
 
         let raw = self.run(args, Some(repo_path))?;
         Self::parse_pr_create_text(&raw)
