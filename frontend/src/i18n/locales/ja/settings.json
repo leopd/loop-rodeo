@@ -24,8 +24,8 @@
         "mcpDesc": "モデルコンテキストプロトコルサーバー",
         "organizations": "Organization Settings",
         "organizationsDesc": "Manage organization members and permissions",
-        "remote-projects": "リモートプロジェクト",
-        "remote-projectsDesc": "クラウド同期プロジェクトを管理"
+        "remote-projects": "プロジェクト",
+        "remote-projectsDesc": "プロジェクトを管理"
       }
     },
     "general": {
@@ -464,6 +464,10 @@
         "cleanup": {
           "label": "クリーンアップスクリプト",
           "helper": "このスクリプトはワークツリー内から、コーディングエージェントの実行後に実行されます（変更が行われた場合のみ）。リンター、フォーマッター、テスト、またはその他の検証ステップの実行など、品質保証タスクに使用してください。"
+        },
+        "archive": {
+          "label": "アーカイブスクリプト",
+          "helper": "このスクリプトはワークスペースがアーカイブされるときにワークツリー内から実行されます。サービスの停止、リソースの解放、状態の保存などのクリーンアップタスクに使用してください。"
         },
         "copyFiles": {
           "label": "ファイルをコピー",

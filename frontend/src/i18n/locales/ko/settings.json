@@ -24,8 +24,8 @@
         "mcpDesc": "Model Context Protocol 서버",
         "organizations": "Organization Settings",
         "organizationsDesc": "Manage organization members and permissions",
-        "remote-projects": "원격 프로젝트",
-        "remote-projectsDesc": "클라우드 동기화 프로젝트 관리"
+        "remote-projects": "프로젝트",
+        "remote-projectsDesc": "프로젝트 관리"
       }
     },
     "general": {
@@ -464,6 +464,10 @@
         "cleanup": {
           "label": "정리 스크립트",
           "helper": "이 스크립트는 워크트리 내부에서 코딩 에이전트 실행 후에 실행됩니다(변경 사항이 있는 경우에만). 린터, 포맷터, 테스트 또는 기타 검증 단계 실행과 같은 품질 보증 작업에 사용하세요."
+        },
+        "archive": {
+          "label": "아카이브 스크립트",
+          "helper": "이 스크립트는 워크스페이스가 아카이브될 때 워크트리 내부에서 실행됩니다. 서비스 중지, 리소스 해제 또는 상태 저장과 같은 정리 작업에 사용하세요."
         },
         "copyFiles": {
           "label": "파일 복사",

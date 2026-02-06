@@ -5,6 +5,7 @@ import {
   ApiResponse,
   Config,
   CreateFollowUpAttempt,
+  ResetProcessRequest,
   EditorType,
   CreatePrApiRequest,
   CreateTask,
@@ -81,6 +82,7 @@ import {
   PushTaskAttemptRequest,
   RepoBranchStatus,
   AbortConflictsRequest,
+  ContinueRebaseRequest,
   Session,
   Workspace,
   StartReviewRequest,
@@ -410,6 +412,17 @@ export const sessionsApi = {
     });
     return handleApiResponse<ExecutionProcess, ReviewError>(response);
   },
+
+  reset: async (
+    sessionId: string,
+    data: ResetProcessRequest
+  ): Promise<void> => {
+    const response = await makeRequest(`/api/sessions/${sessionId}/reset`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<void>(response);
+  },
 };
 
 // Task Attempts APIs
@@ -653,6 +666,20 @@ export const attemptsApi = {
     return handleApiResponse<void>(response);
   },
 
+  continueRebase: async (
+    attemptId: string,
+    data: ContinueRebaseRequest
+  ): Promise<void> => {
+    const response = await makeRequest(
+      `/api/task-attempts/${attemptId}/rebase/continue`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+    return handleApiResponse<void>(response);
+  },
+
   createPR: async (
     attemptId: string,
     data: CreatePrApiRequest
@@ -703,6 +730,20 @@ export const attemptsApi = {
   ): Promise<Result<ExecutionProcess, RunScriptError>> => {
     const response = await makeRequest(
       `/api/task-attempts/${attemptId}/run-cleanup-script`,
+      {
+        method: 'POST',
+      }
+    );
+    return handleApiResponseAsResult<ExecutionProcess, RunScriptError>(
+      response
+    );
+  },
+
+  runArchiveScript: async (
+    attemptId: string
+  ): Promise<Result<ExecutionProcess, RunScriptError>> => {
+    const response = await makeRequest(
+      `/api/task-attempts/${attemptId}/run-archive-script`,
       {
         method: 'POST',
       }

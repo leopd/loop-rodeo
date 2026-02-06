@@ -24,8 +24,8 @@
         "mcpDesc": "Serveurs Model Context Protocol",
         "organizations": "Paramètres de l'organisation",
         "organizationsDesc": "Gérer les membres et les permissions de l'organisation",
-        "remote-projects": "Projets distants",
-        "remote-projectsDesc": "Gérer les projets synchronisés dans le cloud"
+        "remote-projects": "Projets",
+        "remote-projectsDesc": "Gérer les projets"
       }
     },
     "general": {
@@ -464,6 +464,10 @@
         "cleanup": {
           "label": "Script de nettoyage",
           "helper": "Ce script s'exécute depuis le worktree après l'exécution de l'agent de codage, uniquement si des modifications ont été effectuées. Utilisez-le pour les tâches d'assurance qualité comme l'exécution de linters, formateurs, tests ou autres étapes de validation."
+        },
+        "archive": {
+          "label": "Script d'archivage",
+          "helper": "Ce script s'exécute depuis le worktree lorsque l'espace de travail est archivé. Utilisez-le pour les tâches de nettoyage comme l'arrêt des services, la libération des ressources ou la sauvegarde de l'état."
         },
         "copyFiles": {
           "label": "Copier les fichiers",
