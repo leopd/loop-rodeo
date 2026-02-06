@@ -1,0 +1,67 @@
+# Vibe Kanban Development Makefile
+
+# Configuration
+PORT ?= 3333
+NVM_SH = $(HOME)/.nvm/nvm.sh
+DOCKER_IMAGE = vibe-kanban
+
+# Helper to run commands through NVM and pnpm
+# We use a subshell to source nvm and then execute the command
+RUN_ENV = . $(NVM_SH) && nvm use --lts > /dev/null &&
+
+.PHONY: help build-docker build-release clean dev-server install run-docker run-release
+
+help:
+	@echo "Available targets:"
+	@echo "  build-docker  - Build the production Docker image"
+	@echo "  build-release - Build production binaries locally (creates zips in npx-cli/dist)"
+	@echo "  clean         - Remove build artifacts and dev assets"
+	@echo "  dev-server    - Start the frontend and backend dev servers on PORT=$(PORT)"
+	@echo "  install       - Install all dependencies (nvm-based node, pnpm, cargo tools)"
+	@echo "  run-docker    - Run the production Docker image on PORT=$(PORT)"
+	@echo "  run-release   - Run the locally built production binaries"
+
+install:
+	@echo "Checking for nvm..."
+	@if [ ! -f $(NVM_SH) ]; then \
+		echo "Installing nvm..."; \
+		curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash; \
+	fi
+	@echo "Installing Node LTS and pnpm..."
+	@$(RUN_ENV) nvm install --lts && npm install -g pnpm
+	@echo "Installing project dependencies..."
+	@$(RUN_ENV) pnpm install
+	@echo "Installing Rust dev tools..."
+	@cargo install cargo-watch sqlx-cli
+	@echo "✅ Installation complete."
+
+dev-server:
+	@echo "🚀 Starting Vibe Kanban on port $(PORT)..."
+	@echo "Frontend: http://localhost:$(PORT)"
+	@echo "Backend:  http://localhost:$(shell echo $$(($(PORT) + 1)))"
+	@$(RUN_ENV) PORT=$(PORT) pnpm run dev
+
+build-docker:
+	@echo "🐳 Building Docker image $(DOCKER_IMAGE)..."
+	docker build -t $(DOCKER_IMAGE) .
+
+run-docker:
+	@echo "🚀 Running Vibe Kanban in Docker on port $(PORT)..."
+	@echo "Available at: http://localhost:$(PORT)"
+	docker run -p $(PORT):3000 $(DOCKER_IMAGE)
+
+build-release:
+	@echo "🏗️  Running local build script..."
+	@$(RUN_ENV) bash local-build.sh
+
+run-release:
+	@echo "🚀 Running local production build..."
+	@$(RUN_ENV) cd npx-cli && node bin/cli.js
+
+clean:
+	@echo "Cleaning up..."
+	@rm -rf target
+	@rm -rf frontend/dist
+	@rm -rf dev_assets
+	@rm -f .dev-ports.json
+	@echo "✨ Cleaned."
