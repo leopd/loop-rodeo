@@ -118,22 +118,46 @@
               "model": "auto"
         }
       },
-      "COMPOSER_1": {
+      "OPUS_4_6": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "composer-1"
+              "model": "opus-4.6"
         }
       },
-      "GPT_5_1_CODEX_MAX": {
+      "SONNET_4_6": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.1-codex-max"
+              "model": "sonnet-4.6"
         }
       },
-      "GPT_5_1_CODEX_MAX_HIGH": {
+      "GPT_5_4": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.1-codex-max-high"
+              "model": "gpt-5.4"
+        }
+      },
+      "GPT_5_4_FAST": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.4-fast"
+        }
+      },
+      "GPT_5_3_CODEX": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.3-codex"
+        }
+      },
+      "GPT_5_3_CODEX_FAST": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.3-codex-fast"
+        }
+      },
+      "GPT_5_3_CODEX_SPARK_PREVIEW": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.3-codex-spark-preview"
         }
       },
       "GPT_5_2": {
@@ -142,22 +166,64 @@
               "model": "gpt-5.2"
         }
       },
-      "OPUS_4_5_THINKING": {
+      "GPT_5_2_CODEX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "opus-4.5-thinking"
+              "model": "gpt-5.2-codex"
         }
       },
-      "GPT_5_2_HIGH": {
+      "GPT_5_2_CODEX_FAST": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.2-high"
+              "model": "gpt-5.2-codex-fast"
+        }
+      },
+      "GPT_5_1": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.1"
+        }
+      },
+      "GPT_5_1_CODEX_MAX": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.1-codex-max"
+        }
+      },
+      "GPT_5_1_CODEX_MINI": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gpt-5.1-codex-mini"
+        }
+      },
+      "GROK": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "grok"
+        }
+      },
+      "KIMI_K2_5": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "kimi-k2.5"
+        }
+      },
+      "GEMINI_3_1_PRO": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gemini-3.1-pro"
         }
       },
       "GEMINI_3_PRO": {
         "CURSOR_AGENT": {
               "force": true,
               "model": "gemini-3-pro"
+        }
+      },
+      "GEMINI_3_FLASH": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "gemini-3-flash"
         }
       },
       "OPUS_4_5": {
@@ -172,22 +238,28 @@
               "model": "sonnet-4.5"
         }
       },
-      "SONNET_4_5_THINKING": {
+      "COMPOSER_1_5": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "sonnet-4.5-thinking"
+              "model": "composer-1.5"
         }
       },
-      "GEMINI_3_FLASH": {
+      "COMPOSER_1": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gemini-3-flash"
+              "model": "composer-1"
         }
       },
-      "GROK": {
+      "COMPOSER_2": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "grok"
+              "model": "composer-2"
+        }
+      },
+      "COMPOSER_2_FAST": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "composer-2-fast"
         }
       }
     },
