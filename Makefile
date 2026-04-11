@@ -56,7 +56,7 @@ release-server:
 	@cargo build --release --bin server
 	@echo "🚀 Starting release server on port $(PORT)..."
 	@echo "Available at: http://localhost:$(PORT)"
-	BACKEND_PORT=$(PORT) ./target/release/server
+	DISABLE_WORKTREE_CLEANUP=1 BACKEND_PORT=$(PORT) ./target/release/server
 
 build-docker:
 	@echo "🐳 Building Docker image $(DOCKER_IMAGE)..."
