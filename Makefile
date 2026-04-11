@@ -9,7 +9,7 @@ DOCKER_IMAGE = vibe-kanban
 # We use a subshell to source nvm and then execute the command
 RUN_ENV = . $(NVM_SH) && nvm use --lts > /dev/null &&
 
-.PHONY: help build-docker build-release clean dev-server install run-docker run-release
+.PHONY: help build-docker build-release clean dev-server install release-server run-docker run-release
 
 help:
 	@echo "Available targets:"
@@ -18,8 +18,9 @@ help:
 	@echo "  clean         - Remove build artifacts and dev assets"
 	@echo "  dev-server    - Start the frontend and backend dev servers on PORT=$(PORT)"
 	@echo "  install       - Install all dependencies (nvm-based node, pnpm, cargo tools)"
-	@echo "  run-docker    - Run the production Docker image on PORT=$(PORT)"
-	@echo "  run-release   - Run the locally built production binaries"
+	@echo "  release-server - Build and run release server on PORT=$(PORT) (smart rebuild)"
+	@echo "  run-docker     - Run the production Docker image on PORT=$(PORT)"
+	@echo "  run-release    - Run the locally built production binaries"
 
 install:
 	@echo "Checking for nvm..."
@@ -42,6 +43,20 @@ dev-server:
 	@echo "Frontend: http://localhost:$(PORT)"
 	@echo "Backend:  http://localhost:$(shell echo $$(($(PORT) + 1)))"
 	@$(RUN_ENV) PORT=$(PORT) pnpm run dev
+
+release-server:
+	@if [ ! -f frontend/dist/index.html ] || \
+	    [ -n "$$(find frontend/src frontend/vite.config.ts frontend/package.json shared/types.ts -newer frontend/dist/index.html -print -quit 2>/dev/null)" ]; then \
+		echo "Frontend sources changed, rebuilding..."; \
+		$(RUN_ENV) cd frontend && pnpm run build; \
+	else \
+		echo "Frontend dist is up to date, skipping build."; \
+	fi
+	@echo "Checking release binary..."
+	@cargo build --release --bin server
+	@echo "🚀 Starting release server on port $(PORT)..."
+	@echo "Available at: http://localhost:$(PORT)"
+	BACKEND_PORT=$(PORT) ./target/release/server
 
 build-docker:
 	@echo "🐳 Building Docker image $(DOCKER_IMAGE)..."
