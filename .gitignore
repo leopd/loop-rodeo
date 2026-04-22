@@ -1,3 +1,5 @@
+backups/
+
 # Rust
 target/
 **/*.rs.bk
