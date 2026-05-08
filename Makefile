@@ -29,13 +29,18 @@ install:
 		curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash; \
 	fi
 	@echo "Installing Node LTS and pnpm..."
-	@$(RUN_ENV) nvm install --lts && npm install -g pnpm
+	@. $(NVM_SH) && nvm install --lts && nvm use --lts && npm install -g pnpm
 	@echo "Installing project dependencies..."
 	@$(RUN_ENV) pnpm install
 	@echo "Installing CLI dependencies..."
 	@$(RUN_ENV) cd npx-cli && npm install
+	@echo "Checking for Rust..."
+	@if ! command -v cargo >/dev/null 2>&1 && [ ! -x "$$HOME/.cargo/bin/cargo" ]; then \
+		echo "Installing rustup..."; \
+		curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none; \
+	fi
 	@echo "Installing Rust dev tools..."
-	@cargo install cargo-watch sqlx-cli
+	@PATH="$$HOME/.cargo/bin:$$PATH" cargo install cargo-watch sqlx-cli
 	@echo "✅ Installation complete."
 
 dev-server:

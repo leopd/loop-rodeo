@@ -58,9 +58,34 @@ We would prefer that ideas and changes are first raised with the core team via [
 
 ### Prerequisites
 
-- [Rust](https://rustup.rs/) (latest stable)
+- [Rust](https://rustup.rs/) (toolchain pinned in `rust-toolchain.toml`)
 - [Node.js](https://nodejs.org/) (>=18)
 - [pnpm](https://pnpm.io/) (>=8)
+
+#### System packages (Linux / Debian / Ubuntu)
+
+Building from source requires a C toolchain plus OpenSSL and libclang
+development headers (used by `openssl-sys` and `libsqlite3-sys`/`bindgen`):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libssl-dev clang libclang-dev
+```
+
+On macOS, the Xcode Command Line Tools (`xcode-select --install`) cover the
+equivalent toolchain; OpenSSL and libclang are provided by the system.
+
+#### Quick setup (Linux/macOS)
+
+After installing the system packages above, you can bootstrap everything else
+(nvm + Node LTS, pnpm, project deps, `cargo-watch`, `sqlx-cli`, and rustup if
+missing) with:
+
+```bash
+make install
+```
+
+#### Manual setup
 
 Additional development tools:
 ```bash
