@@ -2,14 +2,37 @@
 
 # Configuration
 PORT ?= 3333
-NVM_SH = $(HOME)/.nvm/nvm.sh
+NVM_DIR_OVERRIDE = $(HOME)/.nvm
+NVM_SH = $(NVM_DIR_OVERRIDE)/nvm.sh
 DOCKER_IMAGE = vibe-kanban
 
 # Helper to run commands through NVM and pnpm
-# We use a subshell to source nvm and then execute the command
-RUN_ENV = . $(NVM_SH) && nvm use --lts > /dev/null &&
+# We use a subshell to source nvm and then execute the command.
+# NVM_DIR is forced to the project-expected location so that a stray
+# NVM_DIR in the user's environment (e.g. pointing at /usr/bin) does
+# not cause nvm to write into system directories.
+RUN_ENV = NVM_DIR=$(NVM_DIR_OVERRIDE) . $(NVM_SH) && nvm use --lts > /dev/null &&
 
-.PHONY: help build-docker build-release clean dev-server install release-server run-docker run-release
+.PHONY: help build-docker build-release check-system-deps clean dev-server install release-server run-docker run-release
+
+# On Linux, verify that the system packages required to build Rust deps
+# (openssl-sys, libsqlite3-sys via bindgen) are installed. Fails fast with
+# a clear message instead of dying deep in a cargo build.
+check-system-deps:
+	@if [ "$$(uname -s)" = "Linux" ]; then \
+		MISSING=""; \
+		command -v pkg-config >/dev/null 2>&1 || MISSING="$$MISSING pkg-config"; \
+		pkg-config --exists openssl 2>/dev/null || MISSING="$$MISSING libssl-dev"; \
+		command -v clang >/dev/null 2>&1 || MISSING="$$MISSING clang"; \
+		ldconfig -p 2>/dev/null | grep -q libclang || MISSING="$$MISSING libclang-dev"; \
+		if [ -n "$$MISSING" ]; then \
+			echo "ERROR: Missing required system packages:$$MISSING"; \
+			echo ""; \
+			echo "On Debian/Ubuntu, install with:"; \
+			echo "  sudo apt-get update && sudo apt-get install -y build-essential pkg-config libssl-dev clang libclang-dev"; \
+			exit 1; \
+		fi; \
+	fi
 
 help:
 	@echo "Available targets:"
@@ -22,14 +45,14 @@ help:
 	@echo "  run-docker     - Run the production Docker image on PORT=$(PORT)"
 	@echo "  run-release    - Run the locally built production binaries"
 
-install:
+install: check-system-deps
 	@echo "Checking for nvm..."
 	@if [ ! -f $(NVM_SH) ]; then \
 		echo "Installing nvm..."; \
 		curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash; \
 	fi
 	@echo "Installing Node LTS and pnpm..."
-	@. $(NVM_SH) && nvm install --lts && nvm use --lts && npm install -g pnpm
+	@NVM_DIR=$(NVM_DIR_OVERRIDE) . $(NVM_SH) && nvm install --lts && nvm use --lts && npm install -g pnpm
 	@echo "Installing project dependencies..."
 	@$(RUN_ENV) pnpm install
 	@echo "Installing CLI dependencies..."
@@ -49,7 +72,7 @@ dev-server:
 	@echo "Backend:  http://localhost:$(shell echo $$(($(PORT) + 1)))"
 	@$(RUN_ENV) PORT=$(PORT) pnpm run dev
 
-release-server:
+release-server: check-system-deps
 	@if [ ! -f frontend/dist/index.html ] || \
 	    [ -n "$$(find frontend/src frontend/vite.config.ts frontend/package.json shared/types.ts -newer frontend/dist/index.html -print -quit 2>/dev/null)" ]; then \
 		echo "Frontend sources changed, rebuilding..."; \
