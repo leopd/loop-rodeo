@@ -118,70 +118,76 @@
               "model": "auto"
         }
       },
-      "COMPOSER_2_FAST": {
+      "COMPOSER_2_5": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "composer-2-fast"
+              "model": "composer-2.5"
         }
       },
-      "COMPOSER_2": {
+      "GEMINI_3_1_PRO": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "composer-2"
+              "model": "gemini-3.1-pro"
         }
       },
-      "COMPOSER_1_5": {
+      "GEMINI_3_5_FLASH": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "composer-1.5"
+              "model": "gemini-3.5-flash"
         }
       },
-      "OPUS_4_7": {
+      "GPT_5_3_CODEX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-opus-4-7-high"
+              "model": "gpt-5.3-codex"
         }
       },
-      "OPUS_4_7_THINKING": {
+      "GPT_5_4": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-opus-4-7-thinking-high"
+              "model": "gpt-5.4-medium"
         }
       },
-      "OPUS_4_7_MAX": {
+      "GPT_5_4_MINI": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-opus-4-7-max"
+              "model": "gpt-5.4-mini-medium"
         }
       },
-      "OPUS_4_7_THINKING_MAX": {
+      "GPT_5_4_NANO": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-opus-4-7-thinking-max"
+              "model": "gpt-5.4-nano-medium"
         }
       },
-      "OPUS_4_6": {
+      "GPT_5_5": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.6-opus-high"
+              "model": "gpt-5.5-medium"
         }
       },
-      "OPUS_4_6_THINKING": {
+      "GPT_5_5_HIGH": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.6-opus-high-thinking"
+              "model": "gpt-5.5-high"
         }
       },
-      "SONNET_4_6": {
+      "GROK_4_3": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.6-sonnet-medium"
+              "model": "grok-4.3"
         }
       },
-      "SONNET_4_6_THINKING": {
+      "GROK_BUILD_0_1": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.6-sonnet-medium-thinking"
+              "model": "grok-build-0.1"
+        }
+      },
+      "KIMI_K2_5": {
+        "CURSOR_AGENT": {
+              "force": true,
+              "model": "kimi-k2.5"
         }
       },
       "OPUS_4_5": {
@@ -196,124 +202,76 @@
               "model": "claude-4.5-opus-high-thinking"
         }
       },
-      "SONNET_4_5": {
+      "OPUS_4_6": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.5-sonnet"
+              "model": "claude-4.6-opus-high"
         }
       },
-      "SONNET_4_5_THINKING": {
+      "OPUS_4_6_THINKING": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4.5-sonnet-thinking"
+              "model": "claude-4.6-opus-high-thinking"
         }
       },
-      "SONNET_4": {
+      "OPUS_4_7": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4-sonnet"
+              "model": "claude-opus-4-7-high"
         }
       },
-      "SONNET_4_THINKING": {
+      "OPUS_4_7_MAX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "claude-4-sonnet-thinking"
+              "model": "claude-opus-4-7-max"
         }
       },
-      "GPT_5_4": {
+      "OPUS_4_7_THINKING": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.4-medium"
+              "model": "claude-opus-4-7-thinking-high"
         }
       },
-      "GPT_5_4_FAST": {
+      "OPUS_4_7_THINKING_MAX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.4-medium-fast"
+              "model": "claude-opus-4-7-thinking-max"
         }
       },
-      "GPT_5_3_CODEX": {
+      "OPUS_4_8": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.3-codex"
+              "model": "claude-opus-4-8-high"
         }
       },
-      "GPT_5_3_CODEX_FAST": {
+      "OPUS_4_8_MAX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.3-codex-fast"
+              "model": "claude-opus-4-8-max"
         }
       },
-      "GPT_5_3_CODEX_SPARK_PREVIEW": {
+      "OPUS_4_8_THINKING": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.3-codex-spark-preview"
+              "model": "claude-opus-4-8-thinking-high"
         }
       },
-      "GPT_5_2": {
+      "OPUS_4_8_THINKING_MAX": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.2"
+              "model": "claude-opus-4-8-thinking-max"
         }
       },
-      "GPT_5_2_CODEX": {
+      "SONNET_4_6": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.2-codex"
+              "model": "claude-4.6-sonnet-medium"
         }
       },
-      "GPT_5_2_CODEX_FAST": {
+      "SONNET_4_6_THINKING": {
         "CURSOR_AGENT": {
               "force": true,
-              "model": "gpt-5.2-codex-fast"
-        }
-      },
-      "GPT_5_1": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "gpt-5.1"
-        }
-      },
-      "GPT_5_1_CODEX_MAX": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "gpt-5.1-codex-max-medium"
-        }
-      },
-      "GPT_5_1_CODEX_MINI": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "gpt-5.1-codex-mini"
-        }
-      },
-      "GROK_4_20": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "grok-4-20"
-        }
-      },
-      "GROK_4_20_THINKING": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "grok-4-20-thinking"
-        }
-      },
-      "KIMI_K2_5": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "kimi-k2.5"
-        }
-      },
-      "GEMINI_3_1_PRO": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "gemini-3.1-pro"
-        }
-      },
-      "GEMINI_3_FLASH": {
-        "CURSOR_AGENT": {
-              "force": true,
-              "model": "gemini-3-flash"
+              "model": "claude-4.6-sonnet-medium-thinking"
         }
       }
     },
