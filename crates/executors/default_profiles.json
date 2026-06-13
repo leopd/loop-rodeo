@@ -11,9 +11,58 @@
           "plan": true
         }
       },
-      "OPUS": {
+      "OPUS_4_8_LOW": {
         "CLAUDE_CODE": {
-          "model": "opus"
+          "model": "claude-opus-4-8",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "low"
+          }
+        }
+      },
+      "OPUS_4_8_MEDIUM": {
+        "CLAUDE_CODE": {
+          "model": "claude-opus-4-8",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "medium"
+          }
+        }
+      },
+      "OPUS_4_8_HIGH": {
+        "CLAUDE_CODE": {
+          "model": "claude-opus-4-8",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "high"
+          }
+        }
+      },
+      "SONNET_4_6_LOW": {
+        "CLAUDE_CODE": {
+          "model": "claude-sonnet-4-6",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "low"
+          }
+        }
+      },
+      "SONNET_4_6_MEDIUM": {
+        "CLAUDE_CODE": {
+          "model": "claude-sonnet-4-6",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "medium"
+          }
+        }
+      },
+      "SONNET_4_6_HIGH": {
+        "CLAUDE_CODE": {
+          "model": "claude-sonnet-4-6",
+          "dangerously_skip_permissions": true,
+          "env": {
+            "CLAUDE_CODE_EFFORT_LEVEL": "high"
+          }
         }
       },
       "APPROVALS": {

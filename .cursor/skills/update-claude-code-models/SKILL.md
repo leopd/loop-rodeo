@@ -21,64 +21,107 @@ fn base_command(claude_code_router: bool) -> &'static str {
 }
 ```
 
-The OPUS preset in `default_profiles.json` uses the `"opus"` alias, which
-resolves to whatever model the **pinned CLI version** considers latest. This
-means **the pinned CLI version determines which models are available and what
-aliases resolve to**. If the CLI is old, `"opus"` resolves to an old model
-even though newer models exist.
+VK invokes this CLI in headless mode (`-p`) and passes the model via `--model`.
 
-## Step 1: Check the Latest CLI Version
+### Pin a known-good CLI version; pass full model IDs
+
+The pinned CLI version is a **stability** choice, not a model-availability gate.
+The CLI passes the `--model` string straight through to the Anthropic API and
+the API resolves it. There is **no client-side model allow-list**: an older CLI
+will happily run a model released after it (verified: CLI `2.1.32` runs
+`claude-opus-4-8` and `claude-sonnet-4-6`).
+
+Because of this, **prefer pinning full model IDs** (e.g. `claude-opus-4-8`) in
+the profiles rather than aliases like `"opus"`/`"sonnet"`. Aliases resolve to
+whatever the **pinned CLI** considers latest, so on an older pin an alias
+silently selects an old model. Full IDs are explicit and stable.
+
+> Do **not** assume newer CLI versions are drop-in compatible. Anthropic does
+> not follow strict semver here; e.g. `2.1.32` and `2.1.175` differ in
+> behavior. Bump the CLI only deliberately, and re-test, rather than chasing
+> "latest".
+
+## Step 1: Find the new model's API ID
+
+Look up the exact API model ID (e.g. on the Anthropic docs / model pages).
+Recent IDs follow `claude-<family>-<major>-<minor>`, e.g. `claude-opus-4-8`,
+`claude-sonnet-4-6`.
+
+## Step 2: Add / update profiles in `default_profiles.json`
+
+Under `executors.CLAUDE_CODE`, add a profile keyed in SCREAMING_SNAKE_CASE.
+Use the **full model ID**:
+
+```json
+"OPUS_4_8_HIGH": {
+  "CLAUDE_CODE": {
+    "model": "claude-opus-4-8",
+    "dangerously_skip_permissions": true,
+    "env": {
+      "CLAUDE_CODE_EFFORT_LEVEL": "high"
+    }
+  }
+}
+```
+
+### Effort / thinking levels
+
+Adaptive-thinking models (Opus 4.6+, Sonnet 4.6) control reasoning depth via an
+**effort level**, not a token budget. The `--effort` CLI flag does not exist on
+older pins (e.g. `2.1.32`), but the `CLAUDE_CODE_EFFORT_LEVEL` environment
+variable works across versions. Set it through the profile `env` map (applied
+to the spawned process via `CmdOverrides`). Accepted env values: `low`,
+`medium`, `high`, `xhigh`, `max`.
+
+### UI labels
+
+Profile keys are displayed via `toPrettyCase()` (`frontend/src/utils/string.ts`).
+Underscores become spaces and consecutive numeric segments are joined with dots,
+so `OPUS_4_8_HIGH` renders as **"Opus 4.8 High"**. Keys cannot contain literal
+dots — they are normalized to SCREAMING_SNAKE_CASE by `canonical_variant_key`
+when profiles load.
+
+## Step 3: (Optional) Bump the pinned CLI version
+
+Only if you specifically need a newer CLI's behavior:
 
 ```bash
 npm view @anthropic-ai/claude-code version
 ```
 
-## Step 2: Bump the Pinned CLI Version
-
-Edit `crates/executors/src/executors/claude.rs` and update the version in the
-`base_command()` function. Change the `@anthropic-ai/claude-code@X.Y.Z` version
-string to the latest version from Step 1.
-
-This is the primary action needed — it updates what models the `opus`/`sonnet`
-aliases resolve to and what full model names are accepted.
-
-## Step 3: (Optional) Update Default Profiles
-
-The presets in `crates/executors/default_profiles.json` under `CLAUDE_CODE`
-usually don't need changes because they use aliases like `"opus"` that
-auto-resolve. Only edit profiles if you want to:
-
-- Add a new preset variant (e.g. pinning a specific model version)
-- Remove a deprecated preset
-
-Each preset uses this format:
-```json
-"PROFILE_NAME": {
-  "CLAUDE_CODE": {
-    "model": "model-alias-or-full-name"
-  }
-}
-```
-
-Profile names are SCREAMING_SNAKE_CASE (displayed via `toPrettyCase()` in UI).
+Edit `base_command()` in `crates/executors/src/executors/claude.rs`, then
+**manually re-test** a headless run for each model before trusting it.
 
 ## Step 4: Verify Changes
 
 ```bash
 # Check Rust compiles
 cargo check -p executors
+
+# Frontend type/lint (if you touched toPrettyCase or types)
+pnpm run check && pnpm run lint
 ```
+
+Manual smoke test that an old pin still runs a new model:
+
+```bash
+echo "Reply with exactly the model id you are running, nothing else." \
+  | npx -y @anthropic-ai/claude-code@2.1.32 -p --model claude-opus-4-8 \
+    --verbose --output-format=stream-json
+```
+
+The `init` event should report the requested `model`.
 
 ## Differences from Cursor Agent Skill
 
 | Aspect | Cursor Agent | Claude Code |
 |--------|-------------|-------------|
-| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Bump pinned CLI version in `base_command()` |
-| Model resolution | Exact IDs from `--list-models` | Aliases (`opus`, `sonnet`) resolved by CLI |
-| Schema description | Enumerated list in `#[schemars]` | Free-form, no enumeration |
-| Why models get stale | New model IDs not listed in schema/profiles | Pinned CLI version too old |
+| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Add profile with full model ID (and optional effort env) |
+| Model resolution | Exact IDs from `--list-models` | Full IDs passed straight to API; no client allow-list |
+| CLI version role | n/a | Stability pin only; not a model gate. Bump deliberately, not to "latest" |
+| Thinking depth | Model variant (`-high`, `-max`) | `CLAUDE_CODE_EFFORT_LEVEL` env in profile |
 
 ## Files Changed
 
-1. `crates/executors/src/executors/claude.rs` - Pinned CLI version in `base_command()`
-2. `crates/executors/default_profiles.json` - Only if adding/changing presets
+1. `crates/executors/default_profiles.json` - Add/adjust `CLAUDE_CODE` profiles (full model IDs + effort env)
+2. `crates/executors/src/executors/claude.rs` - Only if deliberately bumping the pinned CLI version

@@ -1,13 +1,38 @@
 /**
- * Converts SCREAMING_SNAKE_CASE to "Pretty Case"
+ * Converts SCREAMING_SNAKE_CASE to "Pretty Case".
+ *
+ * Consecutive numeric segments are joined with dots so that version numbers
+ * encoded in profile keys (e.g. "OPUS_4_8") render as "Opus 4.8" rather than
+ * "Opus 4 8". Profile keys cannot contain literal dots because they are
+ * normalized to SCREAMING_SNAKE_CASE when profiles are loaded.
+ *
  * @param value - The string to convert
  * @returns Formatted string with proper capitalization
  */
 export const toPrettyCase = (value: string): string => {
-  return value
-    .split('_')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
+  const words = value.split('_');
+  const tokens: string[] = [];
+  let index = 0;
+
+  while (index < words.length) {
+    const word = words[index];
+    const isNumeric = /^[0-9]+$/.test(word);
+
+    if (isNumeric) {
+      const numericRun: string[] = [];
+      while (index < words.length && /^[0-9]+$/.test(words[index])) {
+        numericRun.push(words[index]);
+        index += 1;
+      }
+      tokens.push(numericRun.join('.'));
+    } else {
+      const pretty = word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      tokens.push(pretty);
+      index += 1;
+    }
+  }
+
+  return tokens.join(' ');
 };
 
 /**
