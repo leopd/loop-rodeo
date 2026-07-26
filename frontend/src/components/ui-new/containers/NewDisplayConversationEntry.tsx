@@ -43,11 +43,14 @@ import type { DiffInput } from '../primitives/conversation/PierreConversationDif
 import type {
   AggregatedPatchGroup,
   AggregatedDiffGroup,
+  AggregatedSystemGroup,
 } from '@/hooks/useConversationHistory/types';
 import {
   FileTextIcon,
   ListMagnifyingGlassIcon,
   GlobeIcon,
+  InfoIcon,
+  CaretRightIcon,
 } from '@phosphor-icons/react';
 
 type Props = {
@@ -58,6 +61,7 @@ type Props = {
   entry: NormalizedEntry | null;
   aggregatedGroup: AggregatedPatchGroup | null;
   aggregatedDiffGroup: AggregatedDiffGroup | null;
+  aggregatedSystemGroup: AggregatedSystemGroup | null;
 };
 
 type FileEditAction = Extract<ActionType, { action: 'file_edit' }>;
@@ -266,6 +270,7 @@ function NewDisplayConversationEntry(props: Props) {
     entry,
     aggregatedGroup,
     aggregatedDiffGroup,
+    aggregatedSystemGroup,
     expansionKey,
     executionProcessId,
     taskAttempt,
@@ -280,6 +285,11 @@ function NewDisplayConversationEntry(props: Props) {
   // Handle aggregated diff groups (consecutive file_edit entries for same file)
   if (aggregatedDiffGroup) {
     return <AggregatedDiffGroupEntry group={aggregatedDiffGroup} />;
+  }
+
+  // Handle aggregated system message groups (consecutive system_message entries)
+  if (aggregatedSystemGroup) {
+    return <AggregatedSystemGroupEntry group={aggregatedSystemGroup} />;
   }
 
   // If no entry, return null (shouldn't happen in normal usage)
@@ -803,6 +813,62 @@ function ErrorMessageEntry({
 
   return (
     <ChatErrorMessage content={content} expanded={expanded} onToggle={toggle} />
+  );
+}
+
+/**
+ * Aggregated group entry for consecutive system_message entries.
+ *
+ * Collapsed by default to a single "N system messages" row; expanding reveals
+ * each message so nothing is lost.
+ */
+function AggregatedSystemGroupEntry({
+  group,
+}: {
+  group: AggregatedSystemGroup;
+}) {
+  const [expanded, toggle] = usePersistedExpanded(
+    `system-group:${group.patchKey}`,
+    false
+  );
+
+  const contents = useMemo(
+    () =>
+      group.entries.map((patchEntry) =>
+        patchEntry.type === 'NORMALIZED_ENTRY' ? patchEntry.content.content : ''
+      ),
+    [group.entries]
+  );
+
+  return (
+    <div className="flex flex-col gap-half text-sm text-low">
+      <div
+        className="flex items-start gap-base cursor-pointer"
+        onClick={() => toggle()}
+        role="button"
+      >
+        <InfoIcon className="shrink-0 size-icon-base mt-0.5" />
+        <span className="truncate">{contents.length} system messages</span>
+        <CaretRightIcon
+          className={cn(
+            'shrink-0 size-icon-base mt-0.5 transition-transform',
+            expanded && 'rotate-90'
+          )}
+        />
+      </div>
+      {expanded && (
+        <div className="flex flex-col gap-half pl-double">
+          {group.entries.map((patchEntry, index) => (
+            <span
+              key={patchEntry.patchKey}
+              className="whitespace-pre-wrap break-all"
+            >
+              {contents[index]}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

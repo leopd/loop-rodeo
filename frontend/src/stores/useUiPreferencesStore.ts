@@ -130,6 +130,7 @@ export type PersistKey =
   | `subagent:${string}`
   | `user:${string}`
   | `system:${string}`
+  | `system-group:${string}`
   | `error:${string}`
   | `entry:${string}`
   | `list-section-${string}`;

@@ -891,7 +891,10 @@ impl ClaudeLogProcessor {
                             patches.push(add_system_message(status.clone(), entry_index_provider));
                         }
                     }
-                    Some("compact_boundary") => {}
+                    // Live "thinking… N tokens" ticker from the CLI: emitted many
+                    // times per thinking block, meant to overwrite itself in place
+                    // rather than accumulate as conversation entries.
+                    Some("compact_boundary") | Some("thinking_tokens") => {}
                     Some(subtype) => {
                         let entry = NormalizedEntry {
                             timestamp: None,
@@ -2230,6 +2233,33 @@ mod tests {
             entries[0].content,
             "System initialized with model: claude-sonnet-4-20250514"
         );
+    }
+
+    #[test]
+    fn test_thinking_tokens_system_message_is_suppressed() {
+        // The CLI emits this many times per thinking block as a live progress
+        // ticker; it must not accumulate as conversation entries.
+        let json = r#"{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50,"session_id":"abc123"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
+
+        let entries = normalize(&parsed, "");
+        assert_eq!(entries.len(), 0);
+    }
+
+    #[test]
+    fn test_unrecognized_system_subtype_still_surfaces() {
+        // Unknown subtypes stay visible (grouped in the UI) so new CLI events
+        // aren't silently dropped.
+        let json = r#"{"type":"system","subtype":"task_started","task_id":"bzm2cvo3q","session_id":"abc123"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
+
+        let entries = normalize(&parsed, "");
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::SystemMessage
+        ));
+        assert_eq!(entries[0].content, "System: task_started");
     }
 
     #[test]

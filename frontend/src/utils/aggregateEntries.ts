@@ -3,6 +3,7 @@ import type {
   DisplayEntry,
   AggregatedPatchGroup,
   AggregatedDiffGroup,
+  AggregatedSystemGroup,
 } from '@/hooks/useConversationHistory/types';
 
 type AggregationType = 'file_read' | 'search' | 'web_fetch';
@@ -22,6 +23,17 @@ function getFileEditPath(entry: PatchTypeWithKey): string | null {
   }
 
   return null;
+}
+
+/**
+ * Determines whether an entry is a system_message, which aggregates by type alone
+ * (no path or subtype key — executors emit these in bursts of mixed content).
+ */
+function isSystemMessage(entry: PatchTypeWithKey): boolean {
+  return (
+    entry.type === 'NORMALIZED_ENTRY' &&
+    entry.content.entry_type.type === 'system_message'
+  );
 }
 
 /**
@@ -46,11 +58,13 @@ function getAggregationType(entry: PatchTypeWithKey): AggregationType | null {
  * Aggregates consecutive entries of the same aggregatable type (file_read, search, web_fetch)
  * into grouped entries for accordion-style display.
  *
- * Also aggregates consecutive file_edit entries for the same file path.
+ * Also aggregates consecutive file_edit entries for the same file path, and
+ * consecutive system_message entries regardless of their content.
  *
  * Rules:
  * - Only group entries of the same type that follow each other consecutively
  * - For file_edit entries, also group by file path
+ * - system_message entries group by type alone
  * - Preserve the original order of entries
  * - Single entries of an aggregatable type are NOT grouped (returned as-is)
  * - At least 2 consecutive entries of the same type are required to form a group
@@ -69,6 +83,9 @@ export function aggregateConsecutiveEntries(
   // State for diff aggregation (file_edit by path)
   let currentDiffGroup: PatchTypeWithKey[] = [];
   let currentDiffPath: string | null = null;
+
+  // State for system message aggregation
+  let currentSystemGroup: PatchTypeWithKey[] = [];
 
   const flushToolGroup = () => {
     if (currentToolGroup.length === 0) return;
@@ -116,14 +133,43 @@ export function aggregateConsecutiveEntries(
     currentDiffPath = null;
   };
 
+  const flushSystemGroup = () => {
+    if (currentSystemGroup.length === 0) return;
+
+    if (currentSystemGroup.length === 1) {
+      // Single entry - don't aggregate, return as-is
+      result.push(currentSystemGroup[0]);
+    } else {
+      const firstEntry = currentSystemGroup[0];
+      const aggregatedSystemGroup: AggregatedSystemGroup = {
+        type: 'AGGREGATED_SYSTEM_GROUP',
+        entries: [...currentSystemGroup],
+        patchKey: `agg-system:${firstEntry.patchKey}`,
+        executionProcessId: firstEntry.executionProcessId,
+      };
+      result.push(aggregatedSystemGroup);
+    }
+
+    currentSystemGroup = [];
+  };
+
   for (const entry of entries) {
     const aggregationType = getAggregationType(entry);
     const fileEditPath = getFileEditPath(entry);
 
+    // Handle system_message entries
+    if (isSystemMessage(entry)) {
+      // Flush any pending tool/diff groups first
+      flushToolGroup();
+      flushDiffGroup();
+
+      currentSystemGroup.push(entry);
+    }
     // Handle file_edit entries
-    if (fileEditPath !== null) {
+    else if (fileEditPath !== null) {
       // Flush any pending tool group first
       flushToolGroup();
+      flushSystemGroup();
 
       if (currentDiffPath === null) {
         // Start a new diff group
@@ -143,6 +189,7 @@ export function aggregateConsecutiveEntries(
     else if (aggregationType !== null) {
       // Flush any pending diff group first
       flushDiffGroup();
+      flushSystemGroup();
 
       if (currentAggregationType === null) {
         // Start a new tool group
@@ -163,6 +210,7 @@ export function aggregateConsecutiveEntries(
       // Flush any pending groups and add this entry
       flushToolGroup();
       flushDiffGroup();
+      flushSystemGroup();
       result.push(entry);
     }
   }
@@ -170,6 +218,7 @@ export function aggregateConsecutiveEntries(
   // Flush any remaining groups
   flushToolGroup();
   flushDiffGroup();
+  flushSystemGroup();
 
   return result;
 }

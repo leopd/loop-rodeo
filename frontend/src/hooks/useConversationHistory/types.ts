@@ -35,10 +35,27 @@ export type AggregatedDiffGroup = {
   executionProcessId: string;
 };
 
+/**
+ * A group of consecutive system_message entries.
+ * Executors emit protocol-level system messages (status tickers, task
+ * notifications, unrecognized subtypes) that are individually low-value and
+ * arrive in bursts. Grouping keeps them available without letting them
+ * dominate the conversation.
+ */
+export type AggregatedSystemGroup = {
+  type: 'AGGREGATED_SYSTEM_GROUP';
+  /** The individual system_message entries in this group */
+  entries: PatchTypeWithKey[];
+  /** Unique key for the group */
+  patchKey: string;
+  executionProcessId: string;
+};
+
 export type DisplayEntry =
   | PatchTypeWithKey
   | AggregatedPatchGroup
-  | AggregatedDiffGroup;
+  | AggregatedDiffGroup
+  | AggregatedSystemGroup;
 
 export function isAggregatedGroup(
   entry: DisplayEntry
@@ -50,6 +67,12 @@ export function isAggregatedDiffGroup(
   entry: DisplayEntry
 ): entry is AggregatedDiffGroup {
   return entry.type === 'AGGREGATED_DIFF_GROUP';
+}
+
+export function isAggregatedSystemGroup(
+  entry: DisplayEntry
+): entry is AggregatedSystemGroup {
+  return entry.type === 'AGGREGATED_SYSTEM_GROUP';
 }
 
 export type AddEntryType = 'initial' | 'running' | 'historic' | 'plan';
