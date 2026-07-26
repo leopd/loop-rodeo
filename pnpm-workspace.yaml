@@ -2,6 +2,11 @@ packages:
   - frontend
   - remote-frontend
 
+allowBuilds:
+  '@sentry/cli': true
+  core-js: true
+  esbuild: true
+
 onlyBuiltDependencies:
   - '@sentry/cli'
   - core-js

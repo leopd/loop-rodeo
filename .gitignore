@@ -75,6 +75,7 @@ build-npm-package-codesign.sh
 
 npx-cli/dist
 npx-cli/vibe-kanban-*
+npx-cli/package-lock.json
 vibe-kanban-*.tgz
 
 # Development ports file
