@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { compareProfileKeys } from '@/utils/executor';
 import type { ExecutorConfig } from 'shared/types';
 
 type Props = {
@@ -71,15 +72,17 @@ const VariantSelectorInner = forwardRef<HTMLButtonElement, Props>(
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
-          {Object.entries(currentProfile).map(([variantLabel]) => (
-            <DropdownMenuItem
-              key={variantLabel}
-              onClick={() => onChange(variantLabel)}
-              className={selectedVariant === variantLabel ? 'bg-accent' : ''}
-            >
-              {variantLabel}
-            </DropdownMenuItem>
-          ))}
+          {Object.keys(currentProfile)
+            .sort(compareProfileKeys)
+            .map((variantLabel) => (
+              <DropdownMenuItem
+                key={variantLabel}
+                onClick={() => onChange(variantLabel)}
+                className={selectedVariant === variantLabel ? 'bg-accent' : ''}
+              >
+                {variantLabel}
+              </DropdownMenuItem>
+            ))}
         </DropdownMenuContent>
       </DropdownMenu>
     );

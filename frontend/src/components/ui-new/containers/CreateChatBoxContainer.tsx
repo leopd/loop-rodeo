@@ -5,7 +5,11 @@ import { useCreateMode } from '@/contexts/CreateModeContext';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { useCreateWorkspace } from '@/hooks/useCreateWorkspace';
 import { useCreateAttachments } from '@/hooks/useCreateAttachments';
-import { getVariantOptions, areProfilesEqual } from '@/utils/executor';
+import {
+  getVariantOptions,
+  getExecutorOptions,
+  areProfilesEqual,
+} from '@/utils/executor';
 import { splitMessageToTitleDescription } from '@/utils/string';
 import type { ExecutorProfileId, BaseCodingAgent } from 'shared/types';
 import { CreateChatBox } from '../primitives/CreateChatBox';
@@ -265,7 +269,7 @@ export function CreateChatBoxContainer() {
           isSending={createWorkspace.isPending}
           executor={{
             selected: effectiveProfile?.executor ?? null,
-            options: Object.keys(profiles ?? {}) as BaseCodingAgent[],
+            options: getExecutorOptions(profiles),
             onChange: handleExecutorChange,
           }}
           variant={

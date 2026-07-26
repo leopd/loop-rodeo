@@ -21,6 +21,7 @@ import { DeleteConfigurationDialog } from '@/components/dialogs/settings/DeleteC
 import type { BaseCodingAgent, ExecutorConfigs } from 'shared/types';
 import { cn } from '@/lib/utils';
 import { toPrettyCase } from '@/utils/string';
+import { compareProfileKeys } from '@/utils/executor';
 import {
   SettingsSaveBar,
   TwoColumnPicker,
@@ -381,43 +382,45 @@ export function AgentsSettingsSection() {
               label={t('settings.agents.editor.agentLabel')}
               isFirst
             >
-              {Object.keys(localParsedProfiles.executors).map((executor) => {
-                const isDefault =
-                  config?.executor_profile?.executor === executor;
-                return (
-                  <TwoColumnPickerItem
-                    key={executor}
-                    selected={selectedExecutorType === executor}
-                    onClick={() => {
-                      setSelectedExecutorType(executor as BaseCodingAgent);
-                      // Select first config for this executor
-                      const configs = Object.keys(
-                        localParsedProfiles.executors[
-                          executor as BaseCodingAgent
-                        ] || {}
-                      );
-                      if (configs.length > 0) {
-                        setSelectedConfiguration(configs[0]);
+              {Object.keys(localParsedProfiles.executors)
+                .sort(compareProfileKeys)
+                .map((executor) => {
+                  const isDefault =
+                    config?.executor_profile?.executor === executor;
+                  return (
+                    <TwoColumnPickerItem
+                      key={executor}
+                      selected={selectedExecutorType === executor}
+                      onClick={() => {
+                        setSelectedExecutorType(executor as BaseCodingAgent);
+                        // Select first config for this executor
+                        const configs = Object.keys(
+                          localParsedProfiles.executors[
+                            executor as BaseCodingAgent
+                          ] || {}
+                        );
+                        if (configs.length > 0) {
+                          setSelectedConfiguration(configs[0]);
+                        }
+                      }}
+                      leading={
+                        <AgentIcon
+                          agent={executor as BaseCodingAgent}
+                          className="size-icon-sm shrink-0"
+                        />
                       }
-                    }}
-                    leading={
-                      <AgentIcon
-                        agent={executor as BaseCodingAgent}
-                        className="size-icon-sm shrink-0"
-                      />
-                    }
-                    trailing={
-                      isDefault && (
-                        <TwoColumnPickerBadge variant="brand">
-                          {t('settings.agents.editor.isDefault')}
-                        </TwoColumnPickerBadge>
-                      )
-                    }
-                  >
-                    {toPrettyCase(executor)}
-                  </TwoColumnPickerItem>
-                );
-              })}
+                      trailing={
+                        isDefault && (
+                          <TwoColumnPickerBadge variant="brand">
+                            {t('settings.agents.editor.isDefault')}
+                          </TwoColumnPickerBadge>
+                        )
+                      }
+                    >
+                      {toPrettyCase(executor)}
+                    </TwoColumnPickerItem>
+                  );
+                })}
             </TwoColumnPickerColumn>
 
             {/* Variants column */}
@@ -438,43 +441,43 @@ export function AgentsSettingsSection() {
             >
               {selectedExecutorType &&
               localParsedProfiles.executors[selectedExecutorType] ? (
-                Object.keys(
-                  localParsedProfiles.executors[selectedExecutorType]
-                ).map((configName) => {
-                  const isDefault =
-                    config?.executor_profile?.executor ===
-                      selectedExecutorType &&
-                    config?.executor_profile?.variant === configName;
-                  const configCount = Object.keys(
-                    localParsedProfiles.executors[selectedExecutorType] || {}
-                  ).length;
-                  return (
-                    <TwoColumnPickerItem
-                      key={configName}
-                      selected={selectedConfiguration === configName}
-                      onClick={() => setSelectedConfiguration(configName)}
-                      trailing={
-                        <>
-                          {isDefault && (
-                            <TwoColumnPickerBadge variant="brand">
-                              {t('settings.agents.editor.isDefault')}
-                            </TwoColumnPickerBadge>
-                          )}
-                          <ConfigActionsDropdown
-                            executorType={selectedExecutorType}
-                            configName={configName}
-                            isDefault={isDefault}
-                            configCount={configCount}
-                            onMakeDefault={handleMakeDefault}
-                            onDelete={handleDeleteConfig}
-                          />
-                        </>
-                      }
-                    >
-                      {toPrettyCase(configName)}
-                    </TwoColumnPickerItem>
-                  );
-                })
+                Object.keys(localParsedProfiles.executors[selectedExecutorType])
+                  .sort(compareProfileKeys)
+                  .map((configName) => {
+                    const isDefault =
+                      config?.executor_profile?.executor ===
+                        selectedExecutorType &&
+                      config?.executor_profile?.variant === configName;
+                    const configCount = Object.keys(
+                      localParsedProfiles.executors[selectedExecutorType] || {}
+                    ).length;
+                    return (
+                      <TwoColumnPickerItem
+                        key={configName}
+                        selected={selectedConfiguration === configName}
+                        onClick={() => setSelectedConfiguration(configName)}
+                        trailing={
+                          <>
+                            {isDefault && (
+                              <TwoColumnPickerBadge variant="brand">
+                                {t('settings.agents.editor.isDefault')}
+                              </TwoColumnPickerBadge>
+                            )}
+                            <ConfigActionsDropdown
+                              executorType={selectedExecutorType}
+                              configName={configName}
+                              isDefault={isDefault}
+                              configCount={configCount}
+                              onMakeDefault={handleMakeDefault}
+                              onDelete={handleDeleteConfig}
+                            />
+                          </>
+                        }
+                      >
+                        {toPrettyCase(configName)}
+                      </TwoColumnPickerItem>
+                    );
+                  })
               ) : (
                 <TwoColumnPickerEmpty>
                   {t('settings.agents.selectAgent')}

@@ -7,6 +7,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Label } from '@/components/ui/label';
+import { compareProfileKeys } from '@/utils/executor';
 import type { ExecutorProfileId } from 'shared/types';
 
 interface ConfigSelectorProps {
@@ -28,7 +29,9 @@ export function ConfigSelector({
 }: ConfigSelectorProps) {
   const selectedAgent = selectedExecutorProfile?.executor;
   const configs = selectedAgent && profiles ? profiles[selectedAgent] : null;
-  const configOptions = configs ? Object.keys(configs).sort() : [];
+  const configOptions = configs
+    ? Object.keys(configs).sort(compareProfileKeys)
+    : [];
   const selectedVariant = selectedExecutorProfile?.variant || 'DEFAULT';
 
   if (

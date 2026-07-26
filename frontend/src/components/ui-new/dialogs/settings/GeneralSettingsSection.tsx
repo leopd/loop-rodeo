@@ -21,6 +21,7 @@ import {
 import { getModifierKey } from '@/utils/platform';
 import { getLanguageOptions } from '@/i18n/languages';
 import { toPrettyCase } from '@/utils/string';
+import { compareProfileKeys } from '@/utils/executor';
 import { useTheme } from '@/components/ThemeProvider';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { TagManager } from '@/components/TagManager';
@@ -70,7 +71,7 @@ export function GeneralSettingsSection() {
   // Executor options for the default coding agent dropdown
   const executorOptions = profiles
     ? Object.keys(profiles)
-        .sort()
+        .sort(compareProfileKeys)
         .map((key) => ({ value: key, label: toPrettyCase(key) }))
     : [];
 
@@ -438,20 +439,22 @@ export function GeneralSettingsSection() {
                   />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="w-[var(--radix-dropdown-menu-trigger-width)]">
-                  {Object.keys(selectedAgentProfile).map((variantLabel) => (
-                    <DropdownMenuItem
-                      key={variantLabel}
-                      onClick={() => {
-                        const newProfile: ExecutorProfileId = {
-                          executor: draft!.executor_profile!.executor,
-                          variant: variantLabel,
-                        };
-                        updateDraft({ executor_profile: newProfile });
-                      }}
-                    >
-                      {toPrettyCase(variantLabel)}
-                    </DropdownMenuItem>
-                  ))}
+                  {Object.keys(selectedAgentProfile)
+                    .sort(compareProfileKeys)
+                    .map((variantLabel) => (
+                      <DropdownMenuItem
+                        key={variantLabel}
+                        onClick={() => {
+                          const newProfile: ExecutorProfileId = {
+                            executor: draft!.executor_profile!.executor,
+                            variant: variantLabel,
+                          };
+                          updateDraft({ executor_profile: newProfile });
+                        }}
+                      >
+                        {toPrettyCase(variantLabel)}
+                      </DropdownMenuItem>
+                    ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : selectedAgentProfile ? (

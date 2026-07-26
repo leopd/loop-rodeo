@@ -7,6 +7,27 @@ description: Update vibe-kanban's Cursor Agent model selection when new models a
 
 This skill documents how to update vibe-kanban's Cursor Agent executor to support new models from `cursor-agent`.
 
+## Step 0: Skip Entirely If `cursor-agent` Is Not Installed
+
+This whole skill depends on introspecting the live model list from the
+`cursor-agent` CLI. If that binary is not installed in the current environment,
+**do not proceed** — abort the update.
+
+```bash
+command -v cursor-agent || echo "cursor-agent NOT installed"
+```
+
+If `cursor-agent` is not found, **skip this skill entirely**. Do **not**:
+
+- guess, fabricate, or hand-copy model IDs from memory or other sources,
+- edit `cursor.rs` or `default_profiles.json` for Cursor,
+- infer new models from the Claude Code / OpenCode updates.
+
+The skill explicitly requires copying model IDs verbatim from
+`cursor-agent --list-models` (see Step 1 and "Model Naming Conventions"), so
+without the binary there is no safe source of truth. Tell the user the update
+was skipped because `cursor-agent` isn't installed, and stop.
+
 ## Step 1: Introspect Available Models
 
 Run either command to get the current list of available models:
@@ -63,26 +84,43 @@ Key considerations:
 - Model IDs must exactly match output from `cursor-agent --list-models`
 - Add new models, update renamed models, remove deprecated ones
 
-## Step 5: Understand UI Display Ordering
+## Step 5: Understand UI Display Ordering (and keep lists sorted)
 
 The order presets appear in `default_profiles.json` does **NOT** control the UI
-order. Two reasons:
+order: profiles are deserialized into a Rust `HashMap`
+(`ExecutorConfig.configurations` in `crates/executors/src/profile.rs`), so
+serialization order is non-deterministic. Every UI list must therefore be
+sorted client-side.
 
-1. Profiles are deserialized into a Rust `HashMap`
-   (`ExecutorConfig.configurations` in `crates/executors/src/profile.rs`), so
-   serialization order is non-deterministic.
-2. The task-creation chat box sorts variants in
-   `frontend/src/utils/executor.ts` (`getVariantOptions`): **DEFAULT first, then
-   alphabetically** by preset name via `localeCompare`.
+**Shared sorting helpers** live in `frontend/src/utils/executor.ts`:
 
-Practical implication: to influence the displayed order, choose the
-SCREAMING_SNAKE_CASE **preset name** so it sorts where you want alphabetically.
-The `model` value and JSON position are irrelevant to ordering. Example:
-`OPUS_4_8` sorts before `OPUS_4_8_THINKING`, and both sort after `GPT_5_5`.
+- `compareProfileKeys(a, b)` — the canonical comparator. Sorts **DEFAULT first**,
+  then by the **displayed label** (`toPrettyCase`), with **effort-aware
+  ordering** so trailing `Low/Medium/High/Max/...` segments order low → high
+  instead of alphabetically (High, Low, Medium).
+- `getExecutorOptions(profiles)` — sorted executor list.
+- `getVariantOptions(executor, profiles)` — sorted variant list.
 
-Note: the settings panels (`AgentsSettingsSection.tsx`, legacy
-`AgentSettings.tsx`) render `Object.keys(...)` without sorting, so their order is
-whatever the HashMap yields. Don't rely on those being sorted.
+**Rule:** any place that renders executors, variants, or model presets as a
+list/dropdown MUST sort via one of these helpers. Do **not**:
+
+- render `Object.keys(...)` / `Object.entries(...)` of profiles directly, or
+- use a bare `.sort()` (that sorts the raw SCREAMING_SNAKE_CASE key, which
+  mis-orders effort levels and ignores `toPrettyCase`).
+
+Known selector sites that must stay sorted (non-exhaustive): the task chat box
+(`ChatBoxBase.tsx` via `SessionChatBoxContainer` / `CreateChatBoxContainer`),
+`VariantSelector.tsx`, `ConfigSelector.tsx`, `AgentSelector.tsx`,
+`OnboardingDialog.tsx`, and the settings panels
+(`GeneralSettingsSection.tsx`, `AgentsSettingsSection.tsx`,
+`AgentConfigTree.tsx`, legacy `AgentSettings.tsx`).
+
+After adding/renaming presets, sanity-check the task-creation chat box variant
+dropdown actually shows them in sorted order.
+
+Practical implication for naming: choose the SCREAMING_SNAKE_CASE **preset
+name** so its pretty label sorts where you want; the `model` value and JSON
+position are irrelevant to ordering.
 
 ## Step 6: Verify Changes
 

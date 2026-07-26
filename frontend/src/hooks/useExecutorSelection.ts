@@ -1,6 +1,10 @@
 import { useState, useMemo, useCallback } from 'react';
-import type { BaseCodingAgent, ExecutorConfig } from 'shared/types';
-import { getVariantOptions } from '@/utils/executor';
+import type {
+  BaseCodingAgent,
+  ExecutorConfig,
+  ExecutorConfigs,
+} from 'shared/types';
+import { getVariantOptions, getExecutorOptions } from '@/utils/executor';
 import { useVariant } from './useVariant';
 
 interface ExecutorProfileId {
@@ -46,7 +50,7 @@ export function useExecutorSelection({
     useState<BaseCodingAgent | null>(null);
 
   const executorOptions = useMemo(
-    () => Object.keys(profiles ?? {}) as BaseCodingAgent[],
+    () => getExecutorOptions(profiles as ExecutorConfigs['executors'] | null),
     [profiles]
   );
 

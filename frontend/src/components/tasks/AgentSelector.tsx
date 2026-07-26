@@ -7,6 +7,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Label } from '@/components/ui/label';
+import { compareProfileKeys } from '@/utils/executor';
 import type { ExecutorProfileId, BaseCodingAgent } from 'shared/types';
 
 interface AgentSelectorProps {
@@ -27,7 +28,7 @@ export function AgentSelector({
   showLabel = false,
 }: AgentSelectorProps) {
   const agents = profiles
-    ? (Object.keys(profiles).sort() as BaseCodingAgent[])
+    ? (Object.keys(profiles).sort(compareProfileKeys) as BaseCodingAgent[])
     : [];
   const selectedAgent = selectedExecutorProfile?.executor;
 

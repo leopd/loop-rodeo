@@ -81,6 +81,23 @@ so `OPUS_4_8_HIGH` renders as **"Opus 4.8 High"**. Keys cannot contain literal
 dots — they are normalized to SCREAMING_SNAKE_CASE by `canonical_variant_key`
 when profiles load.
 
+### UI ordering — keep model/variant lists sorted
+
+The order in `default_profiles.json` does **not** control UI order (profiles
+deserialize into a Rust `HashMap`). The frontend sorts these lists via shared
+helpers in `frontend/src/utils/executor.ts`:
+
+- `compareProfileKeys(a, b)` — DEFAULT first, then by displayed label
+  (`toPrettyCase`), with effort-aware ordering so `LOW/MEDIUM/HIGH/...` sort
+  low → high (not alphabetically).
+- `getExecutorOptions(profiles)` and `getVariantOptions(executor, profiles)`.
+
+Any UI list of executors/variants/models MUST sort through one of these. Never
+render `Object.keys(profiles)` directly into a dropdown, and never use a bare
+`.sort()` (it mis-orders effort levels). Picking effort suffixes like
+`_LOW/_MEDIUM/_HIGH` lets the comparator order them intuitively. After adding
+presets, verify the task chat box variant dropdown shows them sorted.
+
 ## Step 3: (Optional) Bump the pinned CLI version
 
 Only if you specifically need a newer CLI's behavior:

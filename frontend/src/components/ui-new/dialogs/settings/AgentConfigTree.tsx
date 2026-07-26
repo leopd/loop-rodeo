@@ -13,6 +13,7 @@ import {
 import type { BaseCodingAgent, ExecutorConfigs } from 'shared/types';
 import { cn } from '@/lib/utils';
 import { toPrettyCase } from '@/utils/string';
+import { compareProfileKeys } from '@/utils/executor';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -354,7 +355,9 @@ export function AgentConfigTree({
     return null;
   }
 
-  const executorEntries = Object.entries(filteredExecutors);
+  const executorEntries = Object.entries(filteredExecutors).sort(([a], [b]) =>
+    compareProfileKeys(a, b)
+  );
   const allExpanded =
     executorEntries.length > 0 &&
     executorEntries.every(([executor]) => expandedExecutors.has(executor));
@@ -388,7 +391,7 @@ export function AgentConfigTree({
             <ExecutorNode
               key={executor}
               executor={executor}
-              configs={Object.keys(configs)}
+              configs={Object.keys(configs).sort(compareProfileKeys)}
               isExpanded={expandedExecutors.has(executor)}
               selectedExecutor={selectedExecutor}
               selectedConfig={selectedConfig}

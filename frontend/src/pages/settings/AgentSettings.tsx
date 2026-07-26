@@ -29,6 +29,7 @@ import { JSONEditor } from '@/components/ui/json-editor';
 import { ChevronDown, Loader2 } from 'lucide-react';
 
 import { ExecutorConfigForm } from '@/components/ExecutorConfigForm';
+import { compareProfileKeys } from '@/utils/executor';
 import { useProfiles } from '@/hooks/useProfiles';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { CreateConfigurationDialog } from '@/components/dialogs/settings/CreateConfigurationDialog';
@@ -505,7 +506,7 @@ export function AgentSettings() {
                 <SelectContent>
                   {profiles &&
                     Object.entries(profiles)
-                      .sort((a, b) => a[0].localeCompare(b[0]))
+                      .sort(([a], [b]) => compareProfileKeys(a, b))
                       .map(([profileKey]) => (
                         <SelectItem key={profileKey} value={profileKey}>
                           {profileKey}
@@ -538,8 +539,9 @@ export function AgentSettings() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
-                        {Object.entries(selectedProfile).map(
-                          ([variantLabel]) => (
+                        {Object.keys(selectedProfile)
+                          .sort(compareProfileKeys)
+                          .map((variantLabel) => (
                             <DropdownMenuItem
                               key={variantLabel}
                               onClick={() => {
@@ -557,8 +559,7 @@ export function AgentSettings() {
                             >
                               {variantLabel}
                             </DropdownMenuItem>
-                          )
-                        )}
+                          ))}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   );
@@ -643,13 +644,13 @@ export function AgentSettings() {
                       />
                     </SelectTrigger>
                     <SelectContent>
-                      {Object.keys(localParsedProfiles.executors).map(
-                        (type) => (
+                      {Object.keys(localParsedProfiles.executors)
+                        .sort(compareProfileKeys)
+                        .map((type) => (
                           <SelectItem key={type} value={type}>
                             {type}
                           </SelectItem>
-                        )
-                      )}
+                        ))}
                     </SelectContent>
                   </Select>
                 </div>

@@ -29,6 +29,7 @@ import type { EditorConfig, ExecutorProfileId } from 'shared/types';
 import { useUserSystem } from '@/components/ConfigProvider';
 
 import { toPrettyCase } from '@/utils/string';
+import { compareProfileKeys } from '@/utils/executor';
 import NiceModal, { useModal } from '@ebay/nice-modal-react';
 import { defineModal, type NoProps } from '@/lib/modals';
 import { useEditorAvailability } from '@/hooks/useEditorAvailability';
@@ -107,7 +108,7 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
                 <SelectContent>
                   {profiles &&
                     (Object.keys(profiles) as BaseCodingAgent[])
-                      .sort()
+                      .sort(compareProfileKeys)
                       .map((agent) => (
                         <SelectItem key={agent} value={agent}>
                           {agent}
@@ -137,22 +138,24 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
-                        {Object.keys(selectedProfile).map((variant) => (
-                          <DropdownMenuItem
-                            key={variant}
-                            onClick={() =>
-                              setProfile({
-                                ...profile,
-                                variant: variant,
-                              })
-                            }
-                            className={
-                              profile.variant === variant ? 'bg-accent' : ''
-                            }
-                          >
-                            {variant}
-                          </DropdownMenuItem>
-                        ))}
+                        {Object.keys(selectedProfile)
+                          .sort(compareProfileKeys)
+                          .map((variant) => (
+                            <DropdownMenuItem
+                              key={variant}
+                              onClick={() =>
+                                setProfile({
+                                  ...profile,
+                                  variant: variant,
+                                })
+                              }
+                              className={
+                                profile.variant === variant ? 'bg-accent' : ''
+                              }
+                            >
+                              {variant}
+                            </DropdownMenuItem>
+                          ))}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   );
