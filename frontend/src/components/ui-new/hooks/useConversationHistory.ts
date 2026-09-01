@@ -47,6 +47,7 @@ export type {
 export {
   isAggregatedGroup,
   isAggregatedDiffGroup,
+  isAggregatedSystemGroup,
 } from '@/hooks/useConversationHistory/types';
 
 export const useConversationHistory = ({

@@ -1,4 +1,8 @@
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 use futures::StreamExt;
 use serde::Deserialize;
@@ -6,8 +10,8 @@ use serde_json::Value;
 use workspace_utils::{approvals::ApprovalStatus, msg_store::MsgStore, path::make_path_relative};
 
 use super::types::{
-    MessageInfo, MessageRole, OpencodeExecutorEvent, Part, PermissionAskedEvent, SdkEvent, SdkTodo,
-    SessionStatus, ToolPart, ToolStateUpdate,
+    MessageInfo, MessagePartDeltaEvent, MessageRole, OpencodeExecutorEvent, Part,
+    PermissionAskedEvent, SdkEvent, SdkTodo, SessionStatus, ToolPart, ToolStateUpdate,
 };
 use crate::{
     approvals::ToolCallMetadata,
@@ -177,6 +181,8 @@ struct LogState {
     todo_update_entry: Option<usize>,
     todo_update_fingerprint: Option<String>,
     retry_status_fingerprint: Option<String>,
+    /// Unknown SDK event types already announced once in the conversation.
+    seen_unknown_event_types: HashSet<String>,
 }
 
 impl LogState {
@@ -193,16 +199,18 @@ impl LogState {
             todo_update_entry: None,
             todo_update_fingerprint: None,
             retry_status_fingerprint: None,
+            seen_unknown_event_types: HashSet::new(),
         }
     }
 
     fn handle_sdk_event(&mut self, raw: &Value, worktree_path: &Path, msg_store: &Arc<MsgStore>) {
         let Some(event) = SdkEvent::parse(raw) else {
+            // Malformed envelopes / unparseable known types: server log only.
+            // Dumping raw payloads into the transcript floods the UI (e.g. per-token
+            // stream events) without helping the user.
             let raw_text = raw.to_string();
             if !raw_text.trim().is_empty() {
-                self.add_normalized_entry(system_message(format!(
-                    "Unrecognized OpenCode SDK event: {raw_text}"
-                )));
+                tracing::debug!("Unrecognized OpenCode SDK event: {raw_text}");
             }
             return;
         };
@@ -220,6 +228,9 @@ impl LogState {
                     worktree_path,
                     msg_store,
                 );
+            }
+            SdkEvent::MessagePartDelta(event) => {
+                self.handle_part_delta(event, msg_store);
             }
             SdkEvent::TodoUpdated(event) => {
                 self.handle_todo_updated(&event.todos, msg_store);
@@ -269,10 +280,25 @@ impl LogState {
                 );
             }
             SdkEvent::Unknown { type_, properties } => {
-                self.add_normalized_entry(system_message(format!(
-                    "Unrecognized OpenCode SDK event type `{type_}`: {properties}"
-                )));
+                self.handle_unknown_sdk_event(&type_, &properties);
             }
+        }
+    }
+
+    /// Unknown event types are protocol noise (new telemetry, TUI hooks, etc.).
+    /// Log every occurrence at debug; surface each distinct type once in chat so
+    /// SDK drift is visible without flooding the transcript.
+    fn handle_unknown_sdk_event(&mut self, type_: &str, properties: &Value) {
+        tracing::debug!(
+            event_type = %type_,
+            properties = %properties,
+            "Unrecognized OpenCode SDK event type"
+        );
+
+        if self.seen_unknown_event_types.insert(type_.to_string()) {
+            self.add_normalized_entry(system_message(format!(
+                "OpenCode emitted unknown event type `{type_}` (further events of this type suppressed; see server logs)"
+            )));
         }
     }
 
@@ -351,6 +377,56 @@ impl LogState {
             "model: {model_id}  provider: {provider_id}"
         )));
         self.model_system_message_emitted = true;
+    }
+
+    fn handle_part_delta(&mut self, event: MessagePartDeltaEvent, msg_store: &Arc<MsgStore>) {
+        if event.delta.is_empty() {
+            return;
+        }
+
+        let field = event.field.as_deref().unwrap_or("text");
+        match field {
+            "text" => {
+                if self.message_roles.get(&event.message_id) == Some(&MessageRole::User) {
+                    tracing::debug!(
+                        "Skipping text delta for user message_id {}",
+                        event.message_id
+                    );
+                    return;
+                }
+
+                let entry_index = self.entry_index.clone();
+                update_streaming_text(
+                    &entry_index,
+                    &event.delta,
+                    NormalizedEntryType::AssistantMessage,
+                    &event.message_id,
+                    &mut self.assistant_text,
+                    msg_store,
+                    UpdateMode::Append,
+                );
+            }
+            "reasoning" | "thinking" => {
+                let entry_index = self.entry_index.clone();
+                update_streaming_text(
+                    &entry_index,
+                    &event.delta,
+                    NormalizedEntryType::Thinking,
+                    &event.message_id,
+                    &mut self.thinking_text,
+                    msg_store,
+                    UpdateMode::Append,
+                );
+            }
+            other => {
+                tracing::debug!(
+                    field = other,
+                    message_id = %event.message_id,
+                    part_id = ?event.part_id,
+                    "Ignoring OpenCode part delta for unsupported field"
+                );
+            }
+        }
     }
 
     fn handle_part_update(
@@ -1201,5 +1277,159 @@ fn extract_file_path_from_permission_metadata(metadata: &Value) -> Option<&str> 
         None
     } else {
         Some(trimmed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logs::utils::patch::extract_normalized_entry_from_patch;
+    use workspace_utils::log_msg::LogMsg;
+
+    fn test_state() -> (LogState, Arc<MsgStore>, std::path::PathBuf) {
+        let msg_store = Arc::new(MsgStore::new());
+        let entry_index = EntryIndexProvider::test_new();
+        let state = LogState::new(entry_index, msg_store.clone());
+        (state, msg_store, std::path::PathBuf::from("/tmp/wt"))
+    }
+
+    fn entries(msg_store: &MsgStore) -> Vec<NormalizedEntry> {
+        msg_store
+            .get_history()
+            .into_iter()
+            .filter_map(|msg| match msg {
+                LogMsg::JsonPatch(patch) => {
+                    extract_normalized_entry_from_patch(&patch).map(|(_, e)| e)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sdk_event(type_: &str, properties: Value) -> Value {
+        serde_json::json!({
+            "type": type_,
+            "properties": properties,
+        })
+    }
+
+    #[test]
+    fn test_message_part_delta_appends_assistant_text() {
+        let (mut state, msg_store, wt) = test_state();
+
+        state.handle_sdk_event(
+            &sdk_event(
+                "message.updated",
+                serde_json::json!({
+                    "info": {
+                        "id": "msg_1",
+                        "role": "assistant",
+                        "providerID": "xai",
+                        "modelID": "grok-4.5"
+                    }
+                }),
+            ),
+            &wt,
+            &msg_store,
+        );
+
+        state.handle_sdk_event(
+            &sdk_event(
+                "message.part.delta",
+                serde_json::json!({
+                    "sessionID": "ses_1",
+                    "messageID": "msg_1",
+                    "partID": "prt_1",
+                    "field": "text",
+                    "delta": "Hel"
+                }),
+            ),
+            &wt,
+            &msg_store,
+        );
+        state.handle_sdk_event(
+            &sdk_event(
+                "message.part.delta",
+                serde_json::json!({
+                    "sessionID": "ses_1",
+                    "messageID": "msg_1",
+                    "partID": "prt_1",
+                    "field": "text",
+                    "delta": "lo"
+                }),
+            ),
+            &wt,
+            &msg_store,
+        );
+
+        let entries = entries(&msg_store);
+        let assistant: Vec<_> = entries
+            .iter()
+            .filter(|e| matches!(e.entry_type, NormalizedEntryType::AssistantMessage))
+            .collect();
+        assert_eq!(assistant.len(), 2); // add + replace (upsert)
+        assert_eq!(assistant.last().unwrap().content, "Hello");
+        assert!(
+            !entries.iter().any(|e| e.content.contains("Unrecognized")),
+            "delta events must not surface as unrecognized system messages"
+        );
+    }
+
+    #[test]
+    fn test_unknown_event_type_announced_once() {
+        let (mut state, msg_store, wt) = test_state();
+        let event = sdk_event(
+            "telemetry.ping",
+            serde_json::json!({ "n": 1 }),
+        );
+
+        state.handle_sdk_event(&event, &wt, &msg_store);
+        state.handle_sdk_event(
+            &sdk_event("telemetry.ping", serde_json::json!({ "n": 2 })),
+            &wt,
+            &msg_store,
+        );
+        state.handle_sdk_event(
+            &sdk_event("other.noise", serde_json::json!({})),
+            &wt,
+            &msg_store,
+        );
+
+        let entries = entries(&msg_store);
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].content.contains("`telemetry.ping`"));
+        assert!(entries[0].content.contains("suppressed"));
+        assert!(!entries[0].content.contains("\"n\":"));
+        assert!(entries[1].content.contains("`other.noise`"));
+    }
+
+    #[test]
+    fn test_malformed_sdk_event_produces_no_entries() {
+        let (mut state, msg_store, wt) = test_state();
+        state.handle_sdk_event(&serde_json::json!({ "not": "an envelope" }), &wt, &msg_store);
+        assert!(entries(&msg_store).is_empty());
+    }
+
+    #[test]
+    fn test_sdk_event_parse_message_part_delta() {
+        let raw = sdk_event(
+            "message.part.delta",
+            serde_json::json!({
+                "sessionID": "ses_1",
+                "messageID": "msg_1",
+                "partID": "prt_1",
+                "field": "text",
+                "delta": "4"
+            }),
+        );
+        let parsed = SdkEvent::parse(&raw).expect("parse");
+        match parsed {
+            SdkEvent::MessagePartDelta(e) => {
+                assert_eq!(e.message_id, "msg_1");
+                assert_eq!(e.delta, "4");
+                assert_eq!(e.field.as_deref(), Some("text"));
+            }
+            other => panic!("expected MessagePartDelta, got {other:?}"),
+        }
     }
 }

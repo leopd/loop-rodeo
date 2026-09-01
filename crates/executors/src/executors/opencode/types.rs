@@ -47,6 +47,7 @@ pub(super) struct SdkEventEnvelope {
 pub(super) enum SdkEvent {
     MessageUpdated(MessageUpdatedEvent),
     MessagePartUpdated(MessagePartUpdatedEvent),
+    MessagePartDelta(MessagePartDeltaEvent),
     MessageRemoved,
     MessagePartRemoved,
     PermissionAsked(PermissionAskedEvent),
@@ -72,6 +73,9 @@ impl SdkEvent {
             }
             "message.part.updated" => {
                 SdkEvent::MessagePartUpdated(serde_json::from_value(envelope.properties).ok()?)
+            }
+            "message.part.delta" => {
+                SdkEvent::MessagePartDelta(serde_json::from_value(envelope.properties).ok()?)
             }
             "message.removed" => SdkEvent::MessageRemoved,
             "message.part.removed" => SdkEvent::MessagePartRemoved,
@@ -183,6 +187,21 @@ pub(super) struct MessagePartUpdatedEvent {
     pub(super) part: Part,
     #[serde(default)]
     pub(super) delta: Option<String>,
+}
+
+/// Incremental field update emitted between `message.part.updated` snapshots.
+/// OpenCode applies these as `part[field] += delta` on an existing part.
+#[derive(Debug, Deserialize)]
+pub(super) struct MessagePartDeltaEvent {
+    #[serde(rename = "messageID")]
+    pub(super) message_id: String,
+    #[serde(rename = "partID", default)]
+    pub(super) part_id: Option<String>,
+    /// Field being streamed, typically `"text"` or `"reasoning"`.
+    #[serde(default)]
+    pub(super) field: Option<String>,
+    #[serde(default)]
+    pub(super) delta: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -30,6 +30,7 @@ import {
   DisplayEntry,
   isAggregatedGroup,
   isAggregatedDiffGroup,
+  isAggregatedSystemGroup,
   useConversationHistory,
 } from '@/components/ui-new/hooks/useConversationHistory';
 import { aggregateConsecutiveEntries } from '@/utils/aggregateEntries';
@@ -92,6 +93,7 @@ const ItemContent: VirtuosoMessageListProps<
         expansionKey={data.patchKey}
         aggregatedGroup={data}
         aggregatedDiffGroup={null}
+        aggregatedSystemGroup={null}
         entry={null}
         executionProcessId={data.executionProcessId}
         taskAttempt={attempt}
@@ -107,6 +109,23 @@ const ItemContent: VirtuosoMessageListProps<
         expansionKey={data.patchKey}
         aggregatedGroup={null}
         aggregatedDiffGroup={data}
+        aggregatedSystemGroup={null}
+        entry={null}
+        executionProcessId={data.executionProcessId}
+        taskAttempt={attempt}
+        resetAction={resetAction}
+      />
+    );
+  }
+
+  // Handle aggregated system message groups
+  if (isAggregatedSystemGroup(data)) {
+    return (
+      <NewDisplayConversationEntry
+        expansionKey={data.patchKey}
+        aggregatedGroup={null}
+        aggregatedDiffGroup={null}
+        aggregatedSystemGroup={data}
         entry={null}
         executionProcessId={data.executionProcessId}
         taskAttempt={attempt}
@@ -128,6 +147,7 @@ const ItemContent: VirtuosoMessageListProps<
         entry={data.content}
         aggregatedGroup={null}
         aggregatedDiffGroup={null}
+        aggregatedSystemGroup={null}
         executionProcessId={data.executionProcessId}
         taskAttempt={attempt}
         resetAction={resetAction}

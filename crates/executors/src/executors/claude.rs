@@ -575,6 +575,7 @@ impl ClaudeLogProcessor {
             ClaudeJson::ControlRequest { .. } => None,
             ClaudeJson::ControlResponse { .. } => None,
             ClaudeJson::ControlCancelRequest { .. } => None,
+            ClaudeJson::RateLimitEvent { session_id } => session_id.clone(),
             ClaudeJson::Unknown { .. } => None,
         }
     }
@@ -887,11 +888,14 @@ impl ClaudeLogProcessor {
                         // We'll send system initialized message with first assistant message that has a model field.
                     }
                     Some("status") => {
-                        if let Some(status) = status {
+                        if let Some(status) = status.as_ref().filter(|s| !is_transient_status(s)) {
                             patches.push(add_system_message(status.clone(), entry_index_provider));
                         }
                     }
-                    Some("compact_boundary") => {}
+                    // Live "thinking… N tokens" ticker from the CLI: emitted many
+                    // times per thinking block, meant to overwrite itself in place
+                    // rather than accumulate as conversation entries.
+                    Some("compact_boundary") | Some("thinking_tokens") => {}
                     Some(subtype) => {
                         let entry = NormalizedEntry {
                             timestamp: None,
@@ -1432,21 +1436,18 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::Unknown { data } => {
-                let entry = NormalizedEntry {
-                    timestamp: None,
-                    entry_type: NormalizedEntryType::SystemMessage,
-                    content: format!(
-                        "Unrecognized JSON message: {}",
-                        serde_json::to_value(data).unwrap_or_default()
-                    ),
-                    metadata: None,
-                };
-                let idx = entry_index_provider.next();
-                patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+                // Unknown message types are protocol noise (new telemetry events,
+                // fields we don't model yet). Surface them in the server log rather
+                // than in the conversation, where they bloat the transcript.
+                tracing::debug!(
+                    "Unrecognized Claude JSON message: {}",
+                    serde_json::to_value(data).unwrap_or_default()
+                );
             }
             ClaudeJson::ControlRequest { .. }
             | ClaudeJson::ControlResponse { .. }
-            | ClaudeJson::ControlCancelRequest { .. } => {}
+            | ClaudeJson::ControlCancelRequest { .. }
+            | ClaudeJson::RateLimitEvent { .. } => {}
         }
         patches
     }
@@ -1576,6 +1577,13 @@ fn add_system_message(
     };
     let id = entry_index_provider.next();
     ConversationPatch::add_normalized_entry(id, entry)
+}
+
+/// Transient spinner states from the CLI's `system`/`status` messages. They
+/// describe what the agent is doing *right now* and are emitted repeatedly, so
+/// they only add noise to a conversation that is read after the fact.
+fn is_transient_status(status: &str) -> bool {
+    matches!(status.trim().to_ascii_lowercase().as_str(), "requesting")
 }
 
 fn extract_model_name(
@@ -1825,6 +1833,12 @@ pub enum ClaudeJson {
     },
     ControlCancelRequest {
         request_id: String,
+    },
+    /// Periodic usage/rate-limit telemetry emitted by the CLI. Purely
+    /// informational for the transcript, so it is parsed and dropped.
+    RateLimitEvent {
+        #[serde(default)]
+        session_id: Option<String>,
     },
     // Catch-all for unknown message types
     #[serde(untagged)]
@@ -2233,6 +2247,33 @@ mod tests {
     }
 
     #[test]
+    fn test_thinking_tokens_system_message_is_suppressed() {
+        // The CLI emits this many times per thinking block as a live progress
+        // ticker; it must not accumulate as conversation entries.
+        let json = r#"{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50,"session_id":"abc123"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
+
+        let entries = normalize(&parsed, "");
+        assert_eq!(entries.len(), 0);
+    }
+
+    #[test]
+    fn test_unrecognized_system_subtype_still_surfaces() {
+        // Unknown subtypes stay visible (grouped in the UI) so new CLI events
+        // aren't silently dropped.
+        let json = r#"{"type":"system","subtype":"task_started","task_id":"bzm2cvo3q","session_id":"abc123"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
+
+        let entries = normalize(&parsed, "");
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::SystemMessage
+        ));
+        assert_eq!(entries[0].content, "System: task_started");
+    }
+
+    #[test]
     fn test_assistant_message_parsing() {
         let assistant_json = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello world"}]},"session_id":"abc123"}"#;
         let parsed: ClaudeJson = serde_json::from_str(assistant_json).unwrap();
@@ -2631,6 +2672,42 @@ mod tests {
         // ToolResult content items should be ignored (produce no entries) until proper support is added
         let entries = normalize(&parsed, "");
         assert_eq!(entries.len(), 0);
+    }
+
+    #[test]
+    fn test_requesting_status_suppressed_other_statuses_kept() {
+        let requesting =
+            r#"{"type":"system","subtype":"status","status":"Requesting","session_id":"abc123"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(requesting).unwrap();
+        assert_eq!(normalize(&parsed, "").len(), 0);
+
+        let other = r#"{"type":"system","subtype":"status","status":"Compacting conversation","session_id":"abc123"}"#;
+        let parsed_other: ClaudeJson = serde_json::from_str(other).unwrap();
+        let entries = normalize(&parsed_other, "");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].content, "Compacting conversation");
+    }
+
+    #[test]
+    fn test_rate_limit_event_ignored() {
+        let rate_limit_json = r#"{"rate_limit_info":{"status":"allowed","resetsAt":1785997200,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false},"uuid":"b99ced48-dc04-444e-aaa2-c0cc4b0364f4","session_id":"test123","type":"rate_limit_event"}"#;
+        let parsed: ClaudeJson = serde_json::from_str(rate_limit_json).unwrap();
+
+        assert!(matches!(parsed, ClaudeJson::RateLimitEvent { .. }));
+        assert_eq!(
+            ClaudeLogProcessor::extract_session_id(&parsed),
+            Some("test123".to_string())
+        );
+        assert_eq!(normalize(&parsed, "").len(), 0);
+    }
+
+    #[test]
+    fn test_unknown_message_produces_no_entries() {
+        let unknown_json = r#"{"type":"some_future_event","payload":{"a":1}}"#;
+        let parsed: ClaudeJson = serde_json::from_str(unknown_json).unwrap();
+
+        assert!(matches!(parsed, ClaudeJson::Unknown { .. }));
+        assert_eq!(normalize(&parsed, "").len(), 0);
     }
 
     #[test]

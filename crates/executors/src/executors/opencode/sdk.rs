@@ -563,6 +563,58 @@ pub async fn fork_session(
     Ok(session.id)
 }
 
+/// Best-effort explanation of why a model request may have failed, based on the providers the
+/// OpenCode server actually has connected. Returns `None` when the model looks usable (or when the
+/// provider list can't be fetched), so callers keep their original error text.
+async fn describe_model_availability(
+    client: &reqwest::Client,
+    base_url: &str,
+    directory: &str,
+    model: &ModelSpec,
+) -> Option<String> {
+    let resp = client
+        .get(format!("{base_url}/provider"))
+        .query(&[("directory", directory)])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let providers = resp.json::<ProviderListResponse>().await.ok()?;
+
+    let known = providers.all.iter().find(|p| p.id == model.provider_id);
+    let connected = providers
+        .connected
+        .iter()
+        .any(|id| *id == model.provider_id);
+    let mut connected_ids = providers.connected.clone();
+    connected_ids.sort();
+    let connected_list = if connected_ids.is_empty() {
+        "none".to_string()
+    } else {
+        connected_ids.join(", ")
+    };
+
+    match known {
+        None => Some(format!(
+            "Provider '{}' is unknown to this OpenCode server (connected providers: {connected_list}).",
+            model.provider_id
+        )),
+        Some(provider) if !connected => Some(format!(
+            "Provider '{}' is not authenticated in this OpenCode server (connected providers: \
+             {connected_list}). Run `opencode auth login` for it, or check that the credentials \
+             OpenCode stores are readable by vibe-kanban.",
+            model.provider_id
+        )),
+        Some(provider) if !provider.models.contains_key(&model.model_id) => Some(format!(
+            "Provider '{}' does not expose model '{}'.",
+            model.provider_id, model.model_id
+        )),
+        Some(_) => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn prompt(
     client: &reqwest::Client,
@@ -574,6 +626,7 @@ async fn prompt(
     model_variant: Option<String>,
     agent: Option<String>,
 ) -> Result<(), ExecutorError> {
+    let requested_model = model.clone();
     let req = PromptRequest {
         model,
         agent,
@@ -608,9 +661,17 @@ async fn prompt(
 
     let trimmed = body.trim();
     if trimmed.is_empty() {
-        return Err(ExecutorError::Io(io::Error::other(
-            "OpenCode session.prompt returned empty response body",
-        )));
+        // An empty body means the server threw before writing a response (the actual stack trace
+        // goes to its stderr). The most common cause is a model whose provider isn't available in
+        // the pinned OpenCode server, so add that diagnostic when we can.
+        let hint = match requested_model {
+            Some(model) => describe_model_availability(client, base_url, directory, &model).await,
+            None => None,
+        };
+        return Err(ExecutorError::Io(io::Error::other(match hint {
+            Some(hint) => format!("OpenCode session.prompt returned empty response body. {hint}"),
+            None => "OpenCode session.prompt returned empty response body".to_string(),
+        })));
     }
 
     let parsed: Value =
@@ -1412,6 +1473,9 @@ fn event_matches_session(event_type: &str, event: &Value, session_id: &str) -> b
             .and_then(Value::as_str),
         "message.part.updated" => event
             .pointer("/properties/part/sessionID")
+            .and_then(Value::as_str),
+        "message.part.delta" => event
+            .pointer("/properties/sessionID")
             .and_then(Value::as_str),
         "permission.asked" | "permission.replied" | "session.idle" | "session.error" => event
             .pointer("/properties/sessionID")
