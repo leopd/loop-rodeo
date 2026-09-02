@@ -6,7 +6,7 @@ import {
   VirtuosoMessageListMethods,
   VirtuosoMessageListProps,
 } from '@virtuoso.dev/message-list';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import DisplayConversationEntry from '../NormalizedConversation/DisplayConversationEntry';
 import { useEntries } from '@/contexts/EntriesContext';
@@ -19,6 +19,7 @@ import { Loader2 } from 'lucide-react';
 import { TaskWithAttemptStatus } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import { ApprovalFormProvider } from '@/contexts/ApprovalFormContext';
+import { useConversationScroll } from '@/contexts/ConversationScrollContext';
 
 interface VirtualizedListProps {
   attempt: WorkspaceWithSession;
@@ -35,6 +36,14 @@ const INITIAL_TOP_ITEM = { index: 'LAST' as const, align: 'end' as const };
 const InitialDataScrollModifier: ScrollModifier = {
   type: 'item-location',
   location: INITIAL_TOP_ITEM,
+  purgeItemSizes: true,
+};
+
+// Jumps straight to the last entry, discarding measured item sizes so the list
+// doesn't have to walk (and re-measure) its way down through a long history.
+const JumpToBottomScrollModifier: ScrollModifier = {
+  type: 'item-location',
+  location: { index: 'LAST', align: 'end', behavior: 'auto' },
   purgeItemSizes: true,
 };
 
@@ -114,6 +123,28 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     () => ({ attempt, task }),
     [attempt, task]
   );
+
+  const registerScrollToBottom =
+    useConversationScroll()?.registerScrollToBottom;
+
+  const scrollToBottom = useCallback(() => {
+    messageListRef.current?.scrollToItem({
+      index: 'LAST',
+      align: 'end',
+      behavior: 'auto',
+    });
+    setChannelData((prev) =>
+      prev
+        ? { data: prev.data, scrollModifier: JumpToBottomScrollModifier }
+        : prev
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!registerScrollToBottom) return;
+    registerScrollToBottom(scrollToBottom);
+    return () => registerScrollToBottom(null);
+  }, [registerScrollToBottom, scrollToBottom]);
 
   return (
     <ApprovalFormProvider>

@@ -496,6 +496,8 @@
   "attemptHeaderActions": {
     "preview": "Preview",
     "diffs": "Diffs",
+    "scrollToBottom": "Scroll to bottom",
+    "copyWorktreePath": "Copy worktree path",
     "relatedTasks": "Related tasks",
     "tryNewUI": "try the new UI"
   },

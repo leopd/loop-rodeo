@@ -31,6 +31,7 @@ import { paths } from '@/lib/paths';
 import { ExecutionProcessesProvider } from '@/contexts/ExecutionProcessesContext';
 import { ClickedElementsProvider } from '@/contexts/ClickedElementsProvider';
 import { ReviewProvider } from '@/contexts/ReviewProvider';
+import { ConversationScrollProvider } from '@/contexts/ConversationScrollContext';
 import {
   GitOperationsProvider,
   useGitOperationsError,
@@ -903,26 +904,28 @@ export function ProjectTasks() {
     );
 
   const attemptArea = (
-    <GitOperationsProvider attemptId={attempt?.id}>
-      <ClickedElementsProvider attempt={attempt}>
-        <ReviewProvider attemptId={attempt?.id}>
-          <ExecutionProcessesProvider
-            attemptId={attempt?.id}
-            sessionId={attempt?.session?.id}
-          >
-            <TasksLayout
-              kanban={kanbanContent}
-              attempt={attemptContent}
-              aux={auxContent}
-              isPanelOpen={isPanelOpen}
-              mode={mode}
-              isMobile={isMobile}
-              rightHeader={rightHeader}
-            />
-          </ExecutionProcessesProvider>
-        </ReviewProvider>
-      </ClickedElementsProvider>
-    </GitOperationsProvider>
+    <ConversationScrollProvider>
+      <GitOperationsProvider attemptId={attempt?.id}>
+        <ClickedElementsProvider attempt={attempt}>
+          <ReviewProvider attemptId={attempt?.id}>
+            <ExecutionProcessesProvider
+              attemptId={attempt?.id}
+              sessionId={attempt?.session?.id}
+            >
+              <TasksLayout
+                kanban={kanbanContent}
+                attempt={attemptContent}
+                aux={auxContent}
+                isPanelOpen={isPanelOpen}
+                mode={mode}
+                isMobile={isMobile}
+                rightHeader={rightHeader}
+              />
+            </ExecutionProcessesProvider>
+          </ReviewProvider>
+        </ClickedElementsProvider>
+      </GitOperationsProvider>
+    </ConversationScrollProvider>
   );
 
   return (

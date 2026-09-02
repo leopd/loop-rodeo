@@ -1,5 +1,13 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, FileDiff, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  Check,
+  CodeXml,
+  Eye,
+  FileDiff,
+  X,
+} from 'lucide-react';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group';
 import {
@@ -13,6 +21,7 @@ import type { TaskWithAttemptStatus } from 'shared/types';
 import { ActionsDropdown } from '../ui/actions-dropdown';
 import { usePostHog } from 'posthog-js/react';
 import { WorkspaceWithSession } from '@/types/attempt';
+import { useConversationScroll } from '@/contexts/ConversationScrollContext';
 
 interface AttemptHeaderActionsProps {
   onClose: () => void;
@@ -31,9 +40,76 @@ export const AttemptHeaderActions = ({
 }: AttemptHeaderActionsProps) => {
   const { t } = useTranslation('tasks');
   const posthog = usePostHog();
+  const scrollToBottom = useConversationScroll()?.scrollToBottom;
+
+  const containerRef = attempt?.container_ref ?? null;
+  const [copied, setCopied] = useState(false);
+  const copiedTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimeout.current) clearTimeout(copiedTimeout.current);
+    },
+    []
+  );
+
+  const handleCopyContainerRef = useCallback(async () => {
+    if (!containerRef) return;
+
+    try {
+      await navigator.clipboard.writeText(containerRef);
+      setCopied(true);
+      if (copiedTimeout.current) clearTimeout(copiedTimeout.current);
+      copiedTimeout.current = setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.warn('Copy to clipboard failed:', err);
+    }
+  }, [containerRef]);
 
   return (
     <>
+      {scrollToBottom && (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="icon"
+                aria-label="Scroll to bottom"
+                onClick={scrollToBottom}
+              >
+                <ArrowDownToLine className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t('attemptHeaderActions.scrollToBottom')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
+      {containerRef && (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="icon"
+                aria-label="Copy worktree path"
+                onClick={handleCopyContainerRef}
+              >
+                {copied ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <CodeXml className="h-4 w-4" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {copied
+                ? t('attempt.copied')
+                : t('attemptHeaderActions.copyWorktreePath')}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
       {typeof mode !== 'undefined' && onModeChange && (
         <TooltipProvider>
           <ToggleGroup
