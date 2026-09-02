@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import {
   ArrowDownToLine,
   Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CodeXml,
-  Eye,
   FileDiff,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { ActionsDropdown } from '../ui/actions-dropdown';
 import { usePostHog } from 'posthog-js/react';
 import { WorkspaceWithSession } from '@/types/attempt';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
+import { useTurnCollapseControls } from '@/stores/useTurnCollapseStore';
 
 interface AttemptHeaderActionsProps {
   onClose: () => void;
@@ -41,6 +43,7 @@ export const AttemptHeaderActions = ({
   const { t } = useTranslation('tasks');
   const posthog = usePostHog();
   const scrollToBottom = useConversationScroll()?.scrollToBottom;
+  const { hasTurns, setAllCollapsed } = useTurnCollapseControls();
 
   const containerRef = attempt?.container_ref ?? null;
   const [copied, setCopied] = useState(false);
@@ -68,6 +71,41 @@ export const AttemptHeaderActions = ({
 
   return (
     <>
+      {hasTurns && (
+        <TooltipProvider>
+          <div className="inline-flex gap-4">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="icon"
+                  aria-label={t('attemptHeaderActions.collapseAll')}
+                  onClick={() => setAllCollapsed(true)}
+                >
+                  <ChevronsDownUp className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {t('attemptHeaderActions.collapseAll')}
+              </TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="icon"
+                  aria-label={t('attemptHeaderActions.expandAll')}
+                  onClick={() => setAllCollapsed(false)}
+                >
+                  <ChevronsUpDown className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {t('attemptHeaderActions.expandAll')}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </TooltipProvider>
+      )}
       {scrollToBottom && (
         <TooltipProvider>
           <Tooltip>
@@ -146,21 +184,6 @@ export const AttemptHeaderActions = ({
             className="inline-flex gap-4"
             aria-label="Layout mode"
           >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <ToggleGroupItem
-                  value="preview"
-                  aria-label="Preview"
-                  active={mode === 'preview'}
-                >
-                  <Eye className="h-4 w-4" />
-                </ToggleGroupItem>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {t('attemptHeaderActions.preview')}
-              </TooltipContent>
-            </Tooltip>
-
             <Tooltip>
               <TooltipTrigger asChild>
                 <ToggleGroupItem

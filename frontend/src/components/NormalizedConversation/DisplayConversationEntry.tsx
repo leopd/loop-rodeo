@@ -749,6 +749,7 @@ function DisplayConversationEntry({
         content={entry.content}
         executionProcessId={executionProcessId}
         taskAttempt={taskAttempt}
+        turnKey={expansionKey}
       />
     );
   }

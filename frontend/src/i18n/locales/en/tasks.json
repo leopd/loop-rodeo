@@ -254,6 +254,12 @@
     }
   },
   "conversation": {
+    "turn": {
+      "collapse": "Collapse response",
+      "expand": "Expand response",
+      "hidden_one": "{{count}} entry hidden",
+      "hidden_other": "{{count}} entries hidden"
+    },
     "executors": "Executors",
     "saveAsDefault": "Save as default",
     "you": "You",
@@ -496,6 +502,8 @@
   },
   "attemptHeaderActions": {
     "preview": "Preview",
+    "collapseAll": "Collapse all responses",
+    "expandAll": "Expand all responses",
     "diffs": "Diffs",
     "scrollToBottom": "Scroll to bottom",
     "copyWorktreePath": "Copy worktree path",

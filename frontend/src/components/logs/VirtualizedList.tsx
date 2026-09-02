@@ -20,6 +20,10 @@ import { TaskWithAttemptStatus } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import { ApprovalFormProvider } from '@/contexts/ApprovalFormContext';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
+import {
+  useTurnCollapseStore,
+  type ConversationTurn,
+} from '@/stores/useTurnCollapseStore';
 
 interface VirtualizedListProps {
   attempt: WorkspaceWithSession;
@@ -85,17 +89,83 @@ const computeItemKey: VirtuosoMessageListProps<
   MessageListContext
 >['computeItemKey'] = ({ data }) => `l-${data.patchKey}`;
 
+const isUserMessage = (entry: PatchTypeWithKey) =>
+  entry.type === 'NORMALIZED_ENTRY' &&
+  entry.content.entry_type.type === 'user_message';
+
+/** Entries that render nothing, so they shouldn't inflate the hidden count. */
+const isInvisible = (entry: PatchTypeWithKey) =>
+  entry.type === 'NORMALIZED_ENTRY' &&
+  entry.content.entry_type.type === 'token_usage_info';
+
+/**
+ * Split the flat entry list into turns: each user message opens a turn that
+ * owns every following entry until the next user message. Entries before the
+ * first user message (setup script output and friends) belong to no turn and
+ * are never collapsible.
+ */
+const computeTurns = (entries: PatchTypeWithKey[]): ConversationTurn[] => {
+  const turns: ConversationTurn[] = [];
+  for (const entry of entries) {
+    if (isUserMessage(entry)) {
+      turns.push({ key: entry.patchKey, hiddenCount: 0 });
+    } else if (turns.length > 0 && !isInvisible(entry)) {
+      turns[turns.length - 1].hiddenCount++;
+    }
+  }
+  return turns;
+};
+
+const filterEntries = (
+  entries: PatchTypeWithKey[],
+  collapsed: Record<string, boolean>
+): PatchTypeWithKey[] => {
+  let turnKey: string | null = null;
+  return entries.filter((entry) => {
+    if (isUserMessage(entry)) {
+      turnKey = entry.patchKey;
+      return true;
+    }
+    return !(turnKey && collapsed[turnKey]);
+  });
+};
+
+/** The user message whose turn owns `key`, or null if it precedes every turn. */
+const turnKeyOf = (entries: PatchTypeWithKey[], key: string): string | null => {
+  let turnKey: string | null = null;
+  for (const entry of entries) {
+    if (isUserMessage(entry)) turnKey = entry.patchKey;
+    if (entry.patchKey === key) return turnKey;
+  }
+  return null;
+};
+
 const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
   const [channelData, setChannelData] =
     useState<DataWithScrollModifier<PatchTypeWithKey> | null>(null);
   const [loading, setLoading] = useState(true);
   const { setEntries, reset } = useEntries();
+  const messageListRef = useRef<VirtuosoMessageListMethods | null>(null);
+
+  // Turn collapse state. `channelData` holds the *filtered* list; the unfiltered
+  // entries are kept in a ref so a collapse toggle can re-filter without waiting
+  // for the next stream update.
+  const collapsed = useTurnCollapseStore((s) => s.collapsed);
+  const revision = useTurnCollapseStore((s) => s.revision);
+  const anchorKey = useTurnCollapseStore((s) => s.anchorKey);
+  const setTurns = useTurnCollapseStore((s) => s.setTurns);
+  const resetTurns = useTurnCollapseStore((s) => s.reset);
+  const rawEntriesRef = useRef<PatchTypeWithKey[]>([]);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
 
   useEffect(() => {
     setLoading(true);
     setChannelData(null);
+    rawEntriesRef.current = [];
+    resetTurns();
     reset();
-  }, [attempt.id, reset]);
+  }, [attempt.id, reset, resetTurns]);
 
   const onEntriesUpdated = (
     newEntries: PatchTypeWithKey[],
@@ -108,7 +178,12 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
       scrollModifier = AutoScrollToBottom;
     }
 
-    setChannelData({ data: newEntries, scrollModifier });
+    rawEntriesRef.current = newEntries;
+    setTurns(computeTurns(newEntries));
+    setChannelData({
+      data: filterEntries(newEntries, collapsedRef.current),
+      scrollModifier,
+    });
     setEntries(newEntries);
 
     if (loading) {
@@ -118,7 +193,35 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
 
   useConversationHistory({ attempt, onEntriesUpdated });
 
-  const messageListRef = useRef<VirtuosoMessageListMethods | null>(null);
+  // Re-filter when a turn is collapsed or expanded, keeping the viewport
+  // anchored so the prompt you clicked doesn't jump out from under the cursor.
+  useEffect(() => {
+    if (revision === 0) return;
+    const entries = rawEntriesRef.current;
+    if (entries.length === 0) return;
+
+    const data = filterEntries(entries, collapsed);
+    const topKey =
+      messageListRef.current?.data.getCurrentlyRendered()[0]?.patchKey;
+    const anchor = anchorKey ?? topKey;
+
+    let index = anchor ? data.findIndex((d) => d.patchKey === anchor) : -1;
+    if (index < 0 && topKey) {
+      // The item we were looking at just got collapsed away — fall back to the
+      // prompt that owns it, which is always still visible.
+      const owner = turnKeyOf(entries, topKey);
+      index = owner ? data.findIndex((d) => d.patchKey === owner) : -1;
+    }
+
+    setChannelData({
+      data,
+      scrollModifier:
+        index >= 0
+          ? { type: 'item-location', location: { index, align: 'start' } }
+          : InitialDataScrollModifier,
+    });
+  }, [revision, collapsed, anchorKey]);
+
   const messageListContext = useMemo(
     () => ({ attempt, task }),
     [attempt, task]
