@@ -10,6 +10,13 @@ interface DenyParams extends ApproveParams {
   reason?: string;
 }
 
+interface AnswerParams extends ApproveParams {
+  /** Labels of the options the user picked. */
+  selected: string[];
+  /** A typed answer, which may accompany or replace the selected options. */
+  freeText?: string;
+}
+
 export function useApprovalMutation() {
   const approveMutation = useMutation({
     mutationFn: ({ approvalId, executionProcessId }: ApproveParams) =>
@@ -36,19 +43,43 @@ export function useApprovalMutation() {
     },
   });
 
+  const answerMutation = useMutation({
+    mutationFn: ({
+      approvalId,
+      executionProcessId,
+      selected,
+      freeText,
+    }: AnswerParams) =>
+      approvalsApi.respond(approvalId, {
+        execution_process_id: executionProcessId,
+        status: { status: 'answered', selected, free_text: freeText },
+      }),
+    onError: (err) => {
+      console.error('Failed to answer question:', err);
+    },
+  });
+
   return {
     approve: approveMutation.mutate,
     approveAsync: approveMutation.mutateAsync,
     deny: denyMutation.mutate,
     denyAsync: denyMutation.mutateAsync,
+    answer: answerMutation.mutate,
+    answerAsync: answerMutation.mutateAsync,
     isApproving: approveMutation.isPending,
     isDenying: denyMutation.isPending,
-    isResponding: approveMutation.isPending || denyMutation.isPending,
+    isAnswering: answerMutation.isPending,
+    isResponding:
+      approveMutation.isPending ||
+      denyMutation.isPending ||
+      answerMutation.isPending,
     approveError: approveMutation.error,
     denyError: denyMutation.error,
+    answerError: answerMutation.error,
     reset: () => {
       approveMutation.reset();
       denyMutation.reset();
+      answerMutation.reset();
     },
   };
 }

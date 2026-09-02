@@ -656,6 +656,7 @@
       "queue": "加入队列",
       "cancelQueue": "取消队列",
       "requestChanges": "请求更改",
+      "answer": "回答",
       "approve": "批准",
       "clearReviewComments": "清除审查评论",
       "edit": "编辑消息",

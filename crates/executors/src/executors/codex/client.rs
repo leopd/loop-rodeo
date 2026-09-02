@@ -348,7 +348,11 @@ impl AppServerClient {
             return Ok((ReviewDecision::ApprovedForSession, None));
         }
 
+        // Codex has no question channel yet; if an answer arrives, hand it back as
+        // feedback rather than dropping it.
+        let answer = status.answer_text();
         let outcome = match status {
+            ApprovalStatus::Answered { .. } => (ReviewDecision::Abort, answer),
             ApprovalStatus::Approved => (ReviewDecision::Approved, None),
             ApprovalStatus::Denied { reason } => {
                 let feedback = reason

@@ -18,6 +18,7 @@ import {
   type Session,
   type TodoItem,
   type TokenUsageInfo,
+  type QuestionOption,
 } from 'shared/types';
 import type { LocalImageMetadata } from '@/components/ui/wysiwyg/context/task-attempt-context';
 import { formatDateShortWithTime } from '@/utils/date';
@@ -120,6 +121,23 @@ interface ApprovalModeProps {
   error?: string | null;
 }
 
+interface QuestionModeProps {
+  isActive: boolean;
+  /** Short label for the question, shown above the input. */
+  header: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  /** Labels currently selected (multi-select only); controlled by the container. */
+  selected: string[];
+  /** Toggles an option in the multi-select selection. */
+  onToggleOption: (label: string) => void;
+  /** Submits the answer. `selected` holds the chosen option labels. */
+  onAnswer: (selected: string[]) => void;
+  isSubmitting: boolean;
+  isTimedOut: boolean;
+  error?: string | null;
+}
+
 interface ReviewCommentsProps {
   /** Number of review comments */
   count: number;
@@ -139,6 +157,7 @@ interface SessionChatBoxProps {
   feedbackMode?: FeedbackModeProps;
   editMode?: EditModeProps;
   approvalMode?: ApprovalModeProps;
+  questionMode?: QuestionModeProps;
   reviewComments?: ReviewCommentsProps;
   toolbarActions?: ToolbarActionsProps;
   error?: string | null;
@@ -169,6 +188,7 @@ export function SessionChatBox({
   feedbackMode,
   editMode,
   approvalMode,
+  questionMode,
   reviewComments,
   toolbarActions,
   error,
@@ -195,15 +215,18 @@ export function SessionChatBox({
   const isInFeedbackMode = feedbackMode?.isActive ?? false;
   const isInEditMode = editMode?.isActive ?? false;
   const isInApprovalMode = approvalMode?.isActive ?? false;
+  const isInQuestionMode = questionMode?.isActive ?? false;
 
-  // Key to force editor remount when entering feedback/edit/approval mode (triggers auto-focus)
+  // Key to force editor remount when entering feedback/edit/approval/question mode (triggers auto-focus)
   const focusKey = isInFeedbackMode
     ? 'feedback'
     : isInEditMode
       ? 'edit'
       : isInApprovalMode
         ? 'approval'
-        : 'normal';
+        : isInQuestionMode
+          ? 'question'
+          : 'normal';
 
   // Derived state from status
   const isDisabled =
@@ -211,7 +234,8 @@ export function SessionChatBox({
     status === 'stopping' ||
     feedbackMode?.isSubmitting ||
     editMode?.isSubmitting ||
-    approvalMode?.isSubmitting;
+    approvalMode?.isSubmitting ||
+    questionMode?.isSubmitting;
   const hasContent =
     editor.value.trim().length > 0 || (reviewComments?.count ?? 0) > 0;
   const canSend =
@@ -221,6 +245,7 @@ export function SessionChatBox({
   const showRunningAnimation =
     (status === 'running' || status === 'queued' || status === 'sending') &&
     !isInApprovalMode &&
+    !isInQuestionMode &&
     editor.value.trim().length === 0;
 
   const placeholder = isInFeedbackMode
@@ -229,12 +254,22 @@ export function SessionChatBox({
       ? 'Edit your message...'
       : isInApprovalMode
         ? 'Provide feedback to request changes...'
-        : session.isNewSessionMode
-          ? 'Start a new conversation...'
-          : 'Continue working on this task...';
+        : isInQuestionMode
+          ? 'Pick an option, or type your own answer...'
+          : session.isNewSessionMode
+            ? 'Start a new conversation...'
+            : 'Continue working on this task...';
 
   // Cmd+Enter handler
   const handleCmdEnter = () => {
+    // Question mode: Cmd+Enter submits the typed answer plus any selected options
+    if (isInQuestionMode && !questionMode?.isTimedOut) {
+      const selected = questionMode?.selected ?? [];
+      if (canSend || selected.length > 0) {
+        questionMode?.onAnswer(selected);
+      }
+      return;
+    }
     // Approval mode: Cmd+Enter triggers approve or request changes based on input
     if (isInApprovalMode && !approvalMode?.isTimedOut) {
       if (canSend) {
@@ -335,6 +370,59 @@ export function SessionChatBox({
             actionIcon={editMode?.isSubmitting ? 'spinner' : undefined}
             value={t('conversation.retry')}
           />
+        </>
+      );
+    }
+
+    // Question mode: one button per option, plus a submit for typed answers
+    if (isInQuestionMode) {
+      if (questionMode?.isTimedOut) {
+        return (
+          <PrimaryButton
+            variant="secondary"
+            onClick={actions.onStop}
+            value={t('conversation.actions.stop')}
+          />
+        );
+      }
+
+      const multiSelect = questionMode?.multiSelect ?? false;
+      const hasTypedAnswer = editor.value.trim().length > 0;
+      const selected = questionMode?.selected ?? [];
+
+      return (
+        <>
+          {questionMode?.options.map((option, i) => (
+            <PrimaryButton
+              key={option.label}
+              variant={
+                multiSelect && selected.includes(option.label)
+                  ? undefined
+                  : 'secondary'
+              }
+              onClick={() => {
+                if (multiSelect) {
+                  // Accumulate; the user submits explicitly.
+                  questionMode?.onToggleOption(option.label);
+                } else {
+                  questionMode?.onAnswer([option.label]);
+                }
+              }}
+              disabled={questionMode?.isSubmitting}
+              value={`${i + 1} ${option.label}`}
+            />
+          ))}
+          {(multiSelect || hasTypedAnswer) && (
+            <PrimaryButton
+              onClick={() => questionMode?.onAnswer(selected)}
+              disabled={
+                questionMode?.isSubmitting ||
+                (selected.length === 0 && !hasTypedAnswer)
+              }
+              actionIcon={questionMode?.isSubmitting ? 'spinner' : undefined}
+              value={t('conversation.actions.answer')}
+            />
+          )}
         </>
       );
     }
@@ -501,13 +589,14 @@ export function SessionChatBox({
   };
 
   // Combine errors
-  const displayError = feedbackMode?.error ?? approvalMode?.error ?? error;
+  const displayError =
+    feedbackMode?.error ?? approvalMode?.error ?? questionMode?.error ?? error;
 
   // Determine visual variant
   const getVisualVariant = () => {
     if (isInFeedbackMode) return VisualVariant.FEEDBACK;
     if (isInEditMode) return VisualVariant.EDIT;
-    if (isInApprovalMode) return VisualVariant.PLAN;
+    if (isInApprovalMode || isInQuestionMode) return VisualVariant.PLAN;
     return VisualVariant.NORMAL;
   };
 
@@ -655,7 +744,12 @@ export function SessionChatBox({
           )}
           <ToolbarDropdown
             label={sessionLabel}
-            disabled={isInFeedbackMode || isInEditMode || isInApprovalMode}
+            disabled={
+              isInFeedbackMode ||
+              isInEditMode ||
+              isInApprovalMode ||
+              isInQuestionMode
+            }
             className="min-w-0 max-w-[120px]"
           >
             {/* New Session option */}

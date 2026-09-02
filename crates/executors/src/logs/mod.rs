@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use workspace_utils::approvals::ApprovalStatus;
+use workspace_utils::approvals::{ApprovalStatus, QuestionOption};
 
 pub mod plain_text_processor;
 pub mod stderr_processor;
@@ -151,6 +151,11 @@ pub enum ToolStatus {
         requested_at: DateTime<Utc>,
         timeout_at: DateTime<Utc>,
     },
+    /// A question posed to the user was answered. Carries the answer so the
+    /// conversation can render a compact record of what was chosen.
+    Answered {
+        answer: String,
+    },
     TimedOut,
 }
 
@@ -161,6 +166,9 @@ impl ToolStatus {
             ApprovalStatus::Denied { reason } => Some(ToolStatus::Denied {
                 reason: reason.clone(),
             }),
+            ApprovalStatus::Answered { .. } => status
+                .answer_text()
+                .map(|answer| ToolStatus::Answered { answer }),
             ApprovalStatus::TimedOut => Some(ToolStatus::TimedOut),
             ApprovalStatus::Pending => None, // this should not happen
         }
@@ -216,6 +224,16 @@ pub enum ActionType {
     },
     PlanPresentation {
         plan: String,
+    },
+    /// A multiple-choice question the agent is asking the user. Rendered as an
+    /// answerable card while the accompanying `ToolStatus` is `PendingApproval`.
+    UserQuestion {
+        /// Short label for the question, used as the card title.
+        header: String,
+        question: String,
+        options: Vec<QuestionOption>,
+        #[serde(default)]
+        multi_select: bool,
     },
     TodoManagement {
         todos: Vec<TodoItem>,

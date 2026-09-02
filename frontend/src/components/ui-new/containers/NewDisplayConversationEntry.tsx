@@ -7,6 +7,7 @@ import {
   ToolStatus,
   ToolResult,
   TodoItem,
+  QuestionOption,
   type RepoWithTargetBranch,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
@@ -30,6 +31,7 @@ import { ChatToolSummary } from '../primitives/conversation/ChatToolSummary';
 import { ChatTodoList } from '../primitives/conversation/ChatTodoList';
 import { ChatFileEntry } from '../primitives/conversation/ChatFileEntry';
 import { ChatApprovalCard } from '../primitives/conversation/ChatApprovalCard';
+import { ChatQuestionCard } from '../primitives/conversation/ChatQuestionCard';
 import { ChatUserMessage } from '../primitives/conversation/ChatUserMessage';
 import { ChatAssistantMessage } from '../primitives/conversation/ChatAssistantMessage';
 import { ChatSystemMessage } from '../primitives/conversation/ChatSystemMessage';
@@ -178,6 +180,21 @@ function renderToolUseEntry(
     return (
       <PlanEntry
         plan={action_type.plan}
+        expansionKey={expansionKey}
+        workspaceId={taskAttempt?.id}
+        status={status}
+      />
+    );
+  }
+
+  // Agent question - use ChatQuestionCard
+  if (action_type.action === 'user_question') {
+    return (
+      <QuestionEntry
+        header={action_type.header}
+        question={action_type.question}
+        options={action_type.options}
+        multiSelect={action_type.multi_select}
         expansionKey={expansionKey}
         workspaceId={taskAttempt?.id}
         status={status}
@@ -485,6 +502,46 @@ function PlanEntry({
     <ChatApprovalCard
       title={title}
       content={plan}
+      expanded={expanded}
+      onToggle={toggle}
+      workspaceId={workspaceId}
+      status={status}
+    />
+  );
+}
+
+/**
+ * Question entry - renders the question and its options. Auto-expanded while
+ * the answer is outstanding.
+ */
+function QuestionEntry({
+  header,
+  question,
+  options,
+  multiSelect,
+  expansionKey,
+  workspaceId,
+  status,
+}: {
+  header: string;
+  question: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  expansionKey: string;
+  workspaceId: string | undefined;
+  status: ToolStatus;
+}) {
+  const [expanded, toggle] = usePersistedExpanded(
+    `question:${expansionKey}`,
+    status.status === 'pending_approval'
+  );
+
+  return (
+    <ChatQuestionCard
+      header={header}
+      question={question}
+      options={options}
+      multiSelect={multiSelect}
       expanded={expanded}
       onToggle={toggle}
       workspaceId={workspaceId}

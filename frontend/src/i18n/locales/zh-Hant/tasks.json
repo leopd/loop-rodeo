@@ -656,6 +656,7 @@
       "queue": "加入佇列",
       "cancelQueue": "取消佇列",
       "requestChanges": "請求變更",
+      "answer": "回答",
       "approve": "核准",
       "clearReviewComments": "清除審查評論",
       "edit": "編輯訊息",

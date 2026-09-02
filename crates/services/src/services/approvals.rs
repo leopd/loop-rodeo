@@ -170,10 +170,13 @@ impl Approvals {
                 execution_process_id: p.execution_process_id,
             };
 
-            // If approved or denied, and task is still InReview, move back to InProgress
+            // If resolved (approved, denied, or a question answered), and the task is
+            // still InReview, move it back to InProgress
             if matches!(
                 req.status,
-                ApprovalStatus::Approved | ApprovalStatus::Denied { .. }
+                ApprovalStatus::Approved
+                    | ApprovalStatus::Denied { .. }
+                    | ApprovalStatus::Answered { .. }
             ) && let Ok(ctx) =
                 ExecutionProcess::load_context(pool, tool_ctx.execution_process_id).await
                 && ctx.task.status == TaskStatus::InReview

@@ -280,6 +280,7 @@
       "queue": "Queue",
       "cancelQueue": "Cancel Queue",
       "requestChanges": "Request Changes",
+      "answer": "Answer",
       "approve": "Approve",
       "clearReviewComments": "Clear review comments",
       "edit": "Edit message",

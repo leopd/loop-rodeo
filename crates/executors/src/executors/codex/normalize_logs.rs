@@ -1253,6 +1253,16 @@ impl ToNormalizedEntryOpt for Approval {
                     .to_string(),
                 metadata: None,
             }),
+            ApprovalStatus::Answered { .. } => {
+                approval_status.answer_text().map(|answer| NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::UserFeedback {
+                        denied_tool: tool_name.clone(),
+                    },
+                    content: answer,
+                    metadata: None,
+                })
+            }
             ApprovalStatus::TimedOut => Some(NormalizedEntry {
                 timestamp: None,
                 entry_type: NormalizedEntryType::ErrorMessage {

@@ -656,6 +656,7 @@
       "queue": "キューに追加",
       "cancelQueue": "キューをキャンセル",
       "requestChanges": "変更を依頼",
+      "answer": "回答",
       "approve": "承認",
       "clearReviewComments": "レビューコメントをクリア",
       "edit": "メッセージを編集",

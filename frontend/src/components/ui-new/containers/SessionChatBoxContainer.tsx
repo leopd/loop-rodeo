@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
@@ -173,10 +173,21 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           ToolStatus,
           { status: 'pending_approval' }
         >;
+        // A question is answered rather than approved/denied, so carry its
+        // options through for the chat box to render.
+        const action = entryType.action_type;
         return {
           approvalId: status.approval_id,
           timeoutAt: status.timeout_at,
           executionProcessId: entry.executionProcessId,
+          question:
+            action.action === 'user_question'
+              ? {
+                  header: action.header,
+                  options: action.options,
+                  multiSelect: action.multi_select,
+                }
+              : null,
         };
       }
     }
@@ -220,8 +231,16 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const hasReviewComments = (reviewContext?.comments.length ?? 0) > 0;
 
   // Approval mutation for approve/deny actions
-  const { approveAsync, denyAsync, isApproving, isDenying, denyError } =
-    useApprovalMutation();
+  const {
+    approveAsync,
+    denyAsync,
+    answerAsync,
+    isApproving,
+    isDenying,
+    isAnswering,
+    denyError,
+    answerError,
+  } = useApprovalMutation();
 
   // Branch status for edit retry and conflict detection
   const { data: branchStatus } = useBranchStatus(workspaceId);
@@ -651,6 +670,75 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     onScrollToBottom,
   ]);
 
+  // Multi-select questions accumulate choices until the user submits. Keyed by
+  // approval id so a new question always starts from an empty selection.
+  const [questionSelection, setQuestionSelection] = useState<{
+    approvalId: string;
+    selected: string[];
+  } | null>(null);
+
+  const selectedOptions =
+    questionSelection &&
+    questionSelection.approvalId === pendingApproval?.approvalId
+      ? questionSelection.selected
+      : [];
+
+  const handleToggleQuestionOption = useCallback(
+    (label: string) => {
+      const approvalId = pendingApproval?.approvalId;
+      if (!approvalId) return;
+      setQuestionSelection((prev) => {
+        const current = prev?.approvalId === approvalId ? prev.selected : [];
+        return {
+          approvalId,
+          selected: current.includes(label)
+            ? current.filter((l) => l !== label)
+            : [...current, label],
+        };
+      });
+    },
+    [pendingApproval?.approvalId]
+  );
+
+  // Handle answering a question. `selected` holds chosen option labels; any text
+  // typed in the box is sent alongside them as a free-form answer.
+  const handleAnswerQuestion = useCallback(
+    async (selected: string[]) => {
+      if (!pendingApproval) return;
+      const freeText = localMessage.trim();
+      if (selected.length === 0 && !freeText) return;
+
+      try {
+        await answerAsync({
+          approvalId: pendingApproval.approvalId,
+          executionProcessId: pendingApproval.executionProcessId,
+          selected,
+          freeText: freeText || undefined,
+        });
+        cancelDebouncedSave();
+        setLocalMessage('');
+        setQuestionSelection(null);
+        await clearDraft();
+
+        // Invalidate workspace summary cache to update sidebar
+        queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
+        onScrollToBottom();
+      } catch {
+        // Error is handled by mutation
+      }
+    },
+    [
+      pendingApproval,
+      localMessage,
+      answerAsync,
+      cancelDebouncedSave,
+      setLocalMessage,
+      clearDraft,
+      queryClient,
+      onScrollToBottom,
+    ]
+  );
+
   // Check if approval is timed out
   const isApprovalTimedOut = pendingApproval
     ? new Date() > new Date(pendingApproval.timeoutAt)
@@ -785,8 +873,24 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
             }
           : undefined
       }
+      questionMode={
+        pendingApproval?.question
+          ? {
+              isActive: true,
+              header: pendingApproval.question.header,
+              options: pendingApproval.question.options,
+              multiSelect: pendingApproval.question.multiSelect,
+              selected: selectedOptions,
+              onToggleOption: handleToggleQuestionOption,
+              onAnswer: handleAnswerQuestion,
+              isSubmitting: isAnswering,
+              isTimedOut: isApprovalTimedOut,
+              error: answerError?.message ?? null,
+            }
+          : undefined
+      }
       approvalMode={
-        pendingApproval
+        pendingApproval && !pendingApproval.question
           ? {
               isActive: true,
               onApprove: handleApprove,

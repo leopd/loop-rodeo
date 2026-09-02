@@ -21,8 +21,15 @@ use crate::{
 };
 
 const EXIT_PLAN_MODE_NAME: &str = "ExitPlanMode";
+pub const ASK_USER_QUESTION_NAME: &str = "AskUserQuestion";
 pub const AUTO_APPROVE_CALLBACK_ID: &str = "AUTO_APPROVE_CALLBACK_ID";
+pub const QUESTION_CALLBACK_ID: &str = "QUESTION_CALLBACK_ID";
 pub const STOP_GIT_CHECK_CALLBACK_ID: &str = "STOP_GIT_CHECK_CALLBACK_ID";
+// Answers are delivered through the `deny` channel: `allow` would let the CLI run
+// AskUserQuestion headlessly, which resolves it as unanswered. Denying with the
+// answer as the message puts the user's choice in the tool result the model reads.
+const QUESTION_ANSWER_PREFIX: &str = "The user answered your question: ";
+const QUESTION_UNANSWERED: &str = "The user did not answer the question. Do not ask again; proceed with your best judgement, or stop and explain what you need.";
 // Prefix for denial messages from the user, mirrors claude code CLI behavior
 const TOOL_DENY_PREFIX: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said: ";
 
@@ -124,11 +131,68 @@ impl ClaudeAgentClient {
                 message: "Approval request timed out".to_string(),
                 interrupt: Some(true),
             }),
+            // Only reachable if a question answer is routed to a plain approval;
+            // pass the text through rather than dropping it.
+            ApprovalStatus::Answered { .. } => Ok(PermissionResult::Deny {
+                message: format!(
+                    "{QUESTION_ANSWER_PREFIX}{}",
+                    status.answer_text().unwrap_or_default()
+                ),
+                interrupt: Some(false),
+            }),
             ApprovalStatus::Pending => Ok(PermissionResult::Deny {
                 message: "Approval still pending (unexpected)".to_string(),
                 interrupt: Some(false),
             }),
         }
+    }
+
+    /// Puts a question to the user and feeds the answer back through the deny
+    /// channel. Runs even when `auto_approve` is set: a question is a request for
+    /// information, not for permission, so there is nothing to auto-approve.
+    async fn handle_question(
+        &self,
+        tool_use_id: String,
+        tool_input: serde_json::Value,
+    ) -> Result<PermissionResult, ExecutorError> {
+        let approval_service = self
+            .approvals
+            .as_ref()
+            .ok_or(ExecutorApprovalError::ServiceUnavailable)?;
+
+        let status = approval_service
+            .request_tool_approval(
+                ASK_USER_QUESTION_NAME,
+                tool_input,
+                &tool_use_id,
+                self.cancel.clone(),
+            )
+            .await
+            .map_err(|err| {
+                if !matches!(err, ExecutorApprovalError::Cancelled) {
+                    tracing::error!("Claude question failed for call_id={tool_use_id}: {err}");
+                }
+                err
+            })?;
+
+        self.log_writer
+            .log_raw(&serde_json::to_string(&ClaudeJson::ApprovalResponse {
+                call_id: tool_use_id,
+                tool_name: ASK_USER_QUESTION_NAME.to_string(),
+                approval_status: status.clone(),
+            })?)
+            .await?;
+
+        let message = match status.answer_text() {
+            Some(answer) => format!("{QUESTION_ANSWER_PREFIX}{answer}"),
+            // Denied/timed out/anything else: the user declined to answer.
+            None => QUESTION_UNANSWERED.to_string(),
+        };
+
+        Ok(PermissionResult::Deny {
+            message,
+            interrupt: Some(false),
+        })
     }
 
     pub async fn on_can_use_tool(
@@ -138,6 +202,13 @@ impl ClaudeAgentClient {
         _permission_suggestions: Option<Vec<PermissionUpdate>>,
         tool_use_id: Option<String>,
     ) -> Result<PermissionResult, ExecutorError> {
+        if tool_name == ASK_USER_QUESTION_NAME
+            && self.approvals.is_some()
+            && let Some(id) = tool_use_id.clone()
+        {
+            return self.handle_question(id, input).await;
+        }
+
         if self.auto_approve {
             Ok(PermissionResult::Allow {
                 updated_input: input,
@@ -184,6 +255,18 @@ impl ClaudeAgentClient {
                     "reason": format!("{}\n{}", self.commit_reminder_prompt, status)
                 })
             });
+        }
+
+        // Questions must reach can_use_tool even in auto-approve mode, so this is
+        // checked before the auto-approve short-circuit below.
+        if callback_id == QUESTION_CALLBACK_ID {
+            return Ok(serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "ask",
+                    "permissionDecisionReason": "Forwarding question to the user"
+                }
+            }));
         }
 
         if self.auto_approve {

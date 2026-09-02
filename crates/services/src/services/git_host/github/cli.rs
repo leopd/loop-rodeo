@@ -10,12 +10,12 @@ use std::{
     process::Command,
 };
 
-use tracing::{error, info, trace};
 use chrono::{DateTime, Utc};
 use db::models::merge::{MergeStatus, PullRequestInfo};
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 use thiserror::Error;
+use tracing::{error, info, trace};
 use url::Url;
 use utils::shell::resolve_executable_path_blocking;
 
@@ -168,12 +168,10 @@ impl GhCli {
 
         info!("Executing gh command: gh {}", args_vec.join(" "));
 
-        let output = cmd
-            .output()
-            .map_err(|err| {
-                error!("Failed to execute gh command: {}", err);
-                GhCliError::CommandFailed(err.to_string())
-            })?;
+        let output = cmd.output().map_err(|err| {
+            error!("Failed to execute gh command: {}", err);
+            GhCliError::CommandFailed(err.to_string())
+        })?;
 
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout).to_string();

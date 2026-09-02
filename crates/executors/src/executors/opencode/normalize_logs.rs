@@ -1282,9 +1282,10 @@ fn extract_file_path_from_permission_metadata(metadata: &Value) -> Option<&str> 
 
 #[cfg(test)]
 mod tests {
+    use workspace_utils::log_msg::LogMsg;
+
     use super::*;
     use crate::logs::utils::patch::extract_normalized_entry_from_patch;
-    use workspace_utils::log_msg::LogMsg;
 
     fn test_state() -> (LogState, Arc<MsgStore>, std::path::PathBuf) {
         let msg_store = Arc::new(MsgStore::new());
@@ -1378,10 +1379,7 @@ mod tests {
     #[test]
     fn test_unknown_event_type_announced_once() {
         let (mut state, msg_store, wt) = test_state();
-        let event = sdk_event(
-            "telemetry.ping",
-            serde_json::json!({ "n": 1 }),
-        );
+        let event = sdk_event("telemetry.ping", serde_json::json!({ "n": 1 }));
 
         state.handle_sdk_event(&event, &wt, &msg_store);
         state.handle_sdk_event(
@@ -1406,7 +1404,11 @@ mod tests {
     #[test]
     fn test_malformed_sdk_event_produces_no_entries() {
         let (mut state, msg_store, wt) = test_state();
-        state.handle_sdk_event(&serde_json::json!({ "not": "an envelope" }), &wt, &msg_store);
+        state.handle_sdk_event(
+            &serde_json::json!({ "not": "an envelope" }),
+            &wt,
+            &msg_store,
+        );
         assert!(entries(&msg_store).is_empty());
     }
 

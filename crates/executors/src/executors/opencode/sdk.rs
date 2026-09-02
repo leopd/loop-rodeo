@@ -1413,7 +1413,12 @@ async fn process_event_stream(
                         })
                         .await;
 
+                    // OpenCode's question tool is not wired to this channel yet; if an
+                    // answer arrives, return it as the rejection message so the text
+                    // still reaches the agent.
+                    let answer = status.answer_text();
                     let (reply, message) = match status {
+                        ApprovalStatus::Answered { .. } => ("reject", answer),
                         ApprovalStatus::Approved => ("once", None),
                         ApprovalStatus::Denied { reason } => {
                             let msg = reason

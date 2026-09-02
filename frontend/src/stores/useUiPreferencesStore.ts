@@ -125,6 +125,7 @@ export type PersistKey =
   | `diff:${string}`
   | `edit:${string}`
   | `plan:${string}`
+  | `question:${string}`
   | `tool:${string}`
   | `todo:${string}`
   | `subagent:${string}`

@@ -20,12 +20,18 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 use workspace_utils::{
-    approvals::ApprovalStatus, diff::create_unified_diff, log_msg::LogMsg, msg_store::MsgStore,
+    approvals::{ApprovalStatus, QuestionOption},
+    diff::create_unified_diff,
+    log_msg::LogMsg,
+    msg_store::MsgStore,
     path::make_path_relative,
 };
 
 use self::{
-    client::{AUTO_APPROVE_CALLBACK_ID, ClaudeAgentClient, STOP_GIT_CHECK_CALLBACK_ID},
+    client::{
+        AUTO_APPROVE_CALLBACK_ID, ClaudeAgentClient, QUESTION_CALLBACK_ID,
+        STOP_GIT_CHECK_CALLBACK_ID,
+    },
     protocol::ProtocolPeer,
     types::{ControlRequestType, ControlResponseType, PermissionMode},
 };
@@ -105,12 +111,17 @@ impl ClaudeCode {
         }
         if plan || approvals {
             // Enable bypass at startup, otherwise we cannot change to it after exiting plan mode
-            builder = builder.extend_params(["--permission-prompt-tool=stdio"]);
             builder = builder.extend_params([format!(
                 "--permission-mode={}",
                 PermissionMode::BypassPermissions
             )]);
         }
+        // The stdio permission channel is what lets us intercept AskUserQuestion.
+        // It is required in every mode, not just plan/approvals: without it the CLI
+        // runs the question tool headlessly and immediately resolves it with
+        // "The user did not answer the questions." It coexists with
+        // --dangerously-skip-permissions, which still routes hooked tools here.
+        builder = builder.extend_params(["--permission-prompt-tool=stdio"]);
         if self.dangerously_skip_permissions.unwrap_or(false) {
             builder = builder.extend_params(["--dangerously-skip-permissions"]);
         }
@@ -123,7 +134,6 @@ impl ClaudeCode {
             "--input-format=stream-json",
             "--include-partial-messages",
             "--replay-user-messages",
-            "--disallowedTools=AskUserQuestion",
         ]);
 
         apply_overrides(builder, &self.cmd)
@@ -151,28 +161,45 @@ impl ClaudeCode {
             );
         }
 
-        // Add PreToolUse hooks based on plan/approvals settings
+        // Add PreToolUse hooks based on plan/approvals settings.
+        //
+        // AskUserQuestion is always hooked, in every mode. Forwarding it to
+        // can_use_tool is the only way to answer it: left to run headlessly the
+        // CLI resolves it instantly with "The user did not answer the questions."
         if self.plan.unwrap_or(false) {
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
                     {
-                        "matcher": "^ExitPlanMode$",
+                        "matcher": "^(ExitPlanMode|AskUserQuestion)$",
                         "hookCallbackIds": ["tool_approval"],
                     },
                     {
-                        "matcher": "^(?!ExitPlanMode$).*",
+                        "matcher": "^(?!(ExitPlanMode|AskUserQuestion)$).*",
                         "hookCallbackIds": [AUTO_APPROVE_CALLBACK_ID],
                     }
                 ]),
             );
         } else if self.approvals.unwrap_or(false) {
+            // AskUserQuestion is not in the exclusion list, so it is already hooked.
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
                     {
                         "matcher": "^(?!(Glob|Grep|NotebookRead|Read|Task|TodoWrite)$).*",
                         "hookCallbackIds": ["tool_approval"],
+                    }
+                ]),
+            );
+        } else {
+            // Auto-approve mode: hook nothing except questions, so permission
+            // behaviour for every other tool is unchanged.
+            hooks.insert(
+                "PreToolUse".to_string(),
+                serde_json::json!([
+                    {
+                        "matcher": "^AskUserQuestion$",
+                        "hookCallbackIds": [QUESTION_CALLBACK_ID],
                     }
                 ]),
             );
@@ -784,6 +811,37 @@ impl ClaudeLogProcessor {
             }
             ClaudeToolData::ExitPlanMode { plan } => {
                 ActionType::PlanPresentation { plan: plan.clone() }
+            }
+            // Claude can batch several questions into one call; VK answers them as a
+            // single card, so the extras are folded into the question text.
+            ClaudeToolData::AskUserQuestion { questions } => {
+                let first = questions.first();
+                let question = match questions.len() {
+                    0 | 1 => first.map(|q| q.question.clone()).unwrap_or_default(),
+                    _ => questions
+                        .iter()
+                        .map(|q| format!("- {}", q.question))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                };
+                ActionType::UserQuestion {
+                    header: first
+                        .and_then(|q| q.header.clone())
+                        .unwrap_or_else(|| "Question".to_string()),
+                    question,
+                    options: first
+                        .map(|q| {
+                            q.options
+                                .iter()
+                                .map(|o| QuestionOption {
+                                    label: o.label.clone(),
+                                    description: o.description.clone(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    multi_select: first.map(|q| q.multi_select).unwrap_or(false),
+                }
             }
             ClaudeToolData::NotebookEdit { .. } => ActionType::Tool {
                 tool_name: "NotebookEdit".to_string(),
@@ -1420,6 +1478,9 @@ impl ClaudeLogProcessor {
                             .unwrap_or_else(|| "User denied this tool use request".to_string()),
                         metadata: None,
                     }),
+                    // The answer is already shown on the question card itself, so no
+                    // separate conversation entry is emitted for it.
+                    ApprovalStatus::Answered { .. } => None,
                     ApprovalStatus::TimedOut => Some(NormalizedEntry {
                         timestamp: None,
                         entry_type: NormalizedEntryType::ErrorMessage {
@@ -1487,6 +1548,7 @@ impl ClaudeLogProcessor {
                 _ => tool_data.get_name().to_string(),
             },
             ActionType::PlanPresentation { plan } => plan.clone(),
+            ActionType::UserQuestion { question, .. } => question.clone(),
             ActionType::TodoManagement { .. } => "TODO list updated".to_string(),
             ActionType::Other { description: _ } => match tool_data {
                 ClaudeToolData::LS { path } => {
@@ -2030,6 +2092,10 @@ pub enum ClaudeToolData {
     ExitPlanMode {
         plan: String,
     },
+    AskUserQuestion {
+        #[serde(default)]
+        questions: Vec<ClaudeQuestion>,
+    },
     #[serde(rename = "Edit", alias = "edit_file")]
     Edit {
         #[serde(alias = "path")]
@@ -2146,6 +2212,24 @@ struct ClaudeToolCallInfo {
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct ClaudeQuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct ClaudeQuestion {
+    pub question: String,
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub options: Vec<ClaudeQuestionOption>,
+    #[serde(default, rename = "multiSelect")]
+    pub multi_select: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct ClaudeTodoItem {
     #[serde(default)]
     pub id: Option<String>,
@@ -2172,6 +2256,7 @@ impl ClaudeToolData {
             ClaudeToolData::Bash { .. } => "Bash",
             ClaudeToolData::Grep { .. } => "Grep",
             ClaudeToolData::ExitPlanMode { .. } => "ExitPlanMode",
+            ClaudeToolData::AskUserQuestion { .. } => "AskUserQuestion",
             ClaudeToolData::Edit { .. } => "Edit",
             ClaudeToolData::MultiEdit { .. } => "MultiEdit",
             ClaudeToolData::Write { .. } => "Write",
@@ -2329,6 +2414,97 @@ mod tests {
         );
 
         assert_eq!(result, "TODO list updated");
+    }
+
+    /// The payload shape Claude actually sends, captured from a live
+    /// `AskUserQuestion` control request.
+    fn ask_user_question_json() -> serde_json::Value {
+        serde_json::json!({
+            "questions": [{
+                "question": "Which authentication approach do you want?",
+                "header": "Auth method",
+                "multiSelect": false,
+                "options": [
+                    {"label": "Session cookies", "description": "Server-side sessions"},
+                    {"label": "JWT", "description": "Stateless tokens"}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn test_ask_user_question_parses_into_user_question_action() {
+        let tool_data: ClaudeToolData = serde_json::from_value(serde_json::json!({
+            "name": "AskUserQuestion",
+            "input": ask_user_question_json(),
+        }))
+        .expect("AskUserQuestion should deserialize");
+
+        assert_eq!(tool_data.get_name(), "AskUserQuestion");
+
+        let action_type = ClaudeLogProcessor::extract_action_type(&tool_data, "/tmp/worktree");
+        match action_type {
+            ActionType::UserQuestion {
+                header,
+                question,
+                options,
+                multi_select,
+            } => {
+                assert_eq!(header, "Auth method");
+                assert_eq!(question, "Which authentication approach do you want?");
+                assert!(!multi_select);
+                assert_eq!(options.len(), 2);
+                assert_eq!(options[0].label, "Session cookies");
+                assert_eq!(options[1].description.as_deref(), Some("Stateless tokens"));
+            }
+            other => panic!("expected UserQuestion, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_ask_user_question_is_hooked_in_every_mode() {
+        fn executor(plan: Option<bool>, approvals: Option<bool>) -> ClaudeCode {
+            ClaudeCode {
+                claude_code_router: Some(false),
+                plan,
+                approvals,
+                model: None,
+                append_prompt: AppendPrompt::default(),
+                dangerously_skip_permissions: None,
+                cmd: crate::command::CmdOverrides {
+                    base_command_override: None,
+                    additional_params: None,
+                    env: None,
+                },
+                approvals_service: None,
+                disable_api_key: None,
+            }
+        }
+
+        // Auto-approve mode hooks questions and nothing else, so permission
+        // behaviour for other tools is unchanged.
+        let auto = executor(None, None);
+        let hooks = auto.get_hooks(false).expect("hooks");
+        let pre_tool_use = hooks["PreToolUse"].as_array().expect("PreToolUse");
+        assert_eq!(pre_tool_use.len(), 1);
+        assert_eq!(pre_tool_use[0]["matcher"], "^AskUserQuestion$");
+
+        // Plan mode routes questions to approval rather than auto-approving them.
+        let plan = executor(Some(true), None);
+        let hooks = plan.get_hooks(false).expect("hooks");
+        let matchers: Vec<String> = hooks["PreToolUse"]
+            .as_array()
+            .expect("PreToolUse")
+            .iter()
+            .map(|h| h["matcher"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert!(matchers.iter().any(|m| m.contains("AskUserQuestion")));
+        // The auto-approve catch-all must exclude questions, or they get swallowed.
+        assert!(
+            matchers
+                .iter()
+                .any(|m| m.starts_with("^(?!") && m.contains("AskUserQuestion"))
+        );
     }
 
     #[test]

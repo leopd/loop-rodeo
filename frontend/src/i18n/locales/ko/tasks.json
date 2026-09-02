@@ -656,6 +656,7 @@
       "queue": "대기열에 추가",
       "cancelQueue": "대기열 취소",
       "requestChanges": "변경 요청",
+      "answer": "답변",
       "approve": "승인",
       "clearReviewComments": "리뷰 댓글 지우기",
       "edit": "메시지 편집",

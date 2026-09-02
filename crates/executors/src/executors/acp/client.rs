@@ -163,6 +163,14 @@ impl acp::Client for AcpClient {
                     acp::RequestPermissionOutcome::Cancelled
                 }
             }
+            // ACP question support is not wired up yet; queue the answer as feedback so
+            // it is not silently lost.
+            ApprovalStatus::Answered { .. } => {
+                if let Some(answer) = status.answer_text() {
+                    self.enqueue_feedback(answer).await;
+                }
+                acp::RequestPermissionOutcome::Cancelled
+            }
             ApprovalStatus::TimedOut => {
                 warn!("Approval timed out");
                 acp::RequestPermissionOutcome::Cancelled
