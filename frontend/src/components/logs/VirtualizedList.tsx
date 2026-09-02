@@ -217,7 +217,17 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
       data,
       scrollModifier:
         index >= 0
-          ? { type: 'item-location', location: { index, align: 'start' } }
+          ? {
+              type: 'item-location',
+              // 'start-no-overflow' instead of 'start': collapsing can shorten
+              // the list below the anchor to less than a viewport, and plain
+              // 'start' happily scrolls past the end into empty space.
+              location: { index, align: 'start-no-overflow' },
+              // Collapsing removes a lot of items at once. Without purging, the
+              // list keeps the sizes it measured while expanded and computes
+              // offsets from them, so items land off-screen.
+              purgeItemSizes: true,
+            }
           : InitialDataScrollModifier,
     });
   }, [revision, collapsed, anchorKey]);
