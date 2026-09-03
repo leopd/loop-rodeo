@@ -36,8 +36,25 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 - Keep functions small, add `Debug`/`Serialize`/`Deserialize` where useful.
 
 ## Testing Guidelines
+- Everything: `pnpm run test` (frontend Vitest suite + `cargo test --workspace`).
 - Rust: prefer unit tests alongside code (`#[cfg(test)]`), run `cargo test --workspace`. Add tests for new logic and edge cases.
-- Frontend: ensure `pnpm run check` and `pnpm run lint` pass. If adding runtime logic, include lightweight tests (e.g., Vitest) in the same directory.
+- Frontend: ensure `pnpm run check` and `pnpm run lint` pass. If adding runtime logic, include lightweight tests in the same directory.
+
+### Frontend tests (Vitest)
+- Run once: `pnpm run frontend:test` from the repo root, or `pnpm run test` from `frontend/`.
+- Watch mode while developing: `cd frontend && pnpm run test:watch`.
+- A single file: `cd frontend && npx vitest run src/lib/MessageList.test.tsx`.
+- Runner config lives in `frontend/vitest.config.ts` — deliberately separate from
+  `vite.config.ts`, which pulls in the Sentry plugin and the React compiler babel
+  pass that tests don't need. Environment is `jsdom`; `@/` and `shared/` aliases work.
+- Place tests next to the code as `<Thing>.test.ts(x)`; `frontend/vitest.config.ts`
+  picks up `src/**/*.test.{ts,tsx}`. Import `describe`/`it`/`expect`/`vi` from
+  `vitest` explicitly (globals are not enabled).
+- Render with `@testing-library/react`. Note that jsdom reports every element as
+  zero-height, so components that virtualize on measured size (anything built on
+  `react-virtuoso`) render no rows — stub the list and assert on the props it
+  receives instead. `src/lib/MessageList.test.tsx` is the worked example.
+- CI runs the suite in the `Test frontend` step of `.github/workflows/test.yml`.
 
 ## Security & Config Tips
 - Use `.env` for local overrides; never commit secrets. Key envs: `FRONTEND_PORT`, `BACKEND_PORT`, `HOST` 

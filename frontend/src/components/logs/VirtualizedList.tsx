@@ -2,10 +2,9 @@ import {
   DataWithScrollModifier,
   ScrollModifier,
   VirtuosoMessageList,
-  VirtuosoMessageListLicense,
   VirtuosoMessageListMethods,
   VirtuosoMessageListProps,
-} from '@virtuoso.dev/message-list';
+} from '@/lib/MessageList';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import DisplayConversationEntry from '../NormalizedConversation/DisplayConversationEntry';
@@ -145,7 +144,10 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     useState<DataWithScrollModifier<PatchTypeWithKey> | null>(null);
   const [loading, setLoading] = useState(true);
   const { setEntries, reset } = useEntries();
-  const messageListRef = useRef<VirtuosoMessageListMethods | null>(null);
+  const messageListRef = useRef<VirtuosoMessageListMethods<
+    PatchTypeWithKey,
+    MessageListContext
+  > | null>(null);
 
   // Turn collapse state. `channelData` holds the *filtered* list; the unfiltered
   // entries are kept in a ref so a collapse toggle can re-filter without waiting
@@ -261,21 +263,17 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
 
   return (
     <ApprovalFormProvider>
-      <VirtuosoMessageListLicense
-        licenseKey={import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY}
-      >
-        <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
-          ref={messageListRef}
-          className="flex-1"
-          data={channelData}
-          initialLocation={INITIAL_TOP_ITEM}
-          context={messageListContext}
-          computeItemKey={computeItemKey}
-          ItemContent={ItemContent}
-          Header={() => <div className="h-2"></div>}
-          Footer={() => <div className="h-2"></div>}
-        />
-      </VirtuosoMessageListLicense>
+      <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
+        ref={messageListRef}
+        className="flex-1"
+        data={channelData}
+        initialLocation={INITIAL_TOP_ITEM}
+        context={messageListContext}
+        computeItemKey={computeItemKey}
+        ItemContent={ItemContent}
+        Header={() => <div className="h-2"></div>}
+        Footer={() => <div className="h-2"></div>}
+      />
       {loading && (
         <div className="float-left top-0 left-0 w-full h-full bg-primary flex flex-col gap-2 justify-center items-center">
           <Loader2 className="h-8 w-8 animate-spin" />

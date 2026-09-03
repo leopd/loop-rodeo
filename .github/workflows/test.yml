@@ -44,6 +44,9 @@ jobs:
       - name: Type check frontend
         run: cd frontend && npx tsc --noEmit
 
+      - name: Test frontend
+        run: cd frontend && npm run test
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

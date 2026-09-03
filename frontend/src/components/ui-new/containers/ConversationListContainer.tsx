@@ -2,10 +2,9 @@ import {
   DataWithScrollModifier,
   ScrollModifier,
   VirtuosoMessageList,
-  VirtuosoMessageListLicense,
   VirtuosoMessageListMethods,
   VirtuosoMessageListProps,
-} from '@virtuoso.dev/message-list';
+} from '@/lib/MessageList';
 import {
   forwardRef,
   useCallback,
@@ -292,7 +291,10 @@ export const ConversationList = forwardRef<
     !hasRunningProcess &&
     hasEntries;
 
-  const messageListRef = useRef<VirtuosoMessageListMethods | null>(null);
+  const messageListRef = useRef<VirtuosoMessageListMethods<
+    DisplayEntry,
+    MessageListContext
+  > | null>(null);
   const messageListContext = useMemo(
     () => ({
       attempt,
@@ -378,43 +380,39 @@ export const ConversationList = forwardRef<
           hasContent ? 'opacity-100' : 'opacity-0'
         )}
       >
-        <VirtuosoMessageListLicense
-          licenseKey={import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY}
-        >
-          <VirtuosoMessageList<DisplayEntry, MessageListContext>
-            ref={messageListRef}
-            className="h-full scrollbar-none"
-            data={channelData}
-            initialLocation={INITIAL_TOP_ITEM}
-            context={messageListContext}
-            computeItemKey={computeItemKey}
-            ItemContent={ItemContent}
-            Header={({ context }) => (
-              <div className="pt-2">
-                {context?.showSetupPlaceholder && (
-                  <div className="my-base px-double">
-                    <ChatScriptPlaceholder
-                      type="setup"
-                      onConfigure={context.onConfigureSetup}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-            Footer={({ context }) => (
-              <div className="pb-2">
-                {context?.showCleanupPlaceholder && (
-                  <div className="my-base px-double">
-                    <ChatScriptPlaceholder
-                      type="cleanup"
-                      onConfigure={context.onConfigureCleanup}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          />
-        </VirtuosoMessageListLicense>
+        <VirtuosoMessageList<DisplayEntry, MessageListContext>
+          ref={messageListRef}
+          className="h-full scrollbar-none"
+          data={channelData}
+          initialLocation={INITIAL_TOP_ITEM}
+          context={messageListContext}
+          computeItemKey={computeItemKey}
+          ItemContent={ItemContent}
+          Header={({ context }) => (
+            <div className="pt-2">
+              {context?.showSetupPlaceholder && (
+                <div className="my-base px-double">
+                  <ChatScriptPlaceholder
+                    type="setup"
+                    onConfigure={context.onConfigureSetup}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+          Footer={({ context }) => (
+            <div className="pb-2">
+              {context?.showCleanupPlaceholder && (
+                <div className="my-base px-double">
+                  <ChatScriptPlaceholder
+                    type="cleanup"
+                    onConfigure={context.onConfigureCleanup}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        />
       </div>
     </ApprovalFormProvider>
   );

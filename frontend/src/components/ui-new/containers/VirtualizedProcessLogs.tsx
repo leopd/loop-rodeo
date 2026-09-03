@@ -4,10 +4,9 @@ import {
   DataWithScrollModifier,
   ScrollModifier,
   VirtuosoMessageList,
-  VirtuosoMessageListLicense,
   VirtuosoMessageListMethods,
   VirtuosoMessageListProps,
-} from '@virtuoso.dev/message-list';
+} from '@/lib/MessageList';
 import { WarningCircleIcon } from '@phosphor-icons/react/dist/ssr';
 import RawLogText from '@/components/common/RawLogText';
 import type { PatchType } from 'shared/types';
@@ -163,19 +162,15 @@ export function VirtualizedProcessLogs({
 
   return (
     <div className="h-full">
-      <VirtuosoMessageListLicense
-        licenseKey={import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY}
-      >
-        <VirtuosoMessageList<LogEntryWithKey, SearchContext>
-          ref={messageListRef}
-          className="h-full"
-          data={channelData}
-          context={context}
-          initialLocation={INITIAL_TOP_ITEM}
-          computeItemKey={computeItemKey}
-          ItemContent={ItemContent}
-        />
-      </VirtuosoMessageListLicense>
+      <VirtuosoMessageList<LogEntryWithKey, SearchContext>
+        ref={messageListRef}
+        className="h-full"
+        data={channelData}
+        context={context}
+        initialLocation={INITIAL_TOP_ITEM}
+        computeItemKey={computeItemKey}
+        ItemContent={ItemContent}
+      />
     </div>
   );
 }

@@ -173,6 +173,13 @@ module.exports = {
       },
     },
     {
+      // Test doubles and module mocks legitimately need loose typing.
+      files: ['**/*.test.{ts,tsx}'],
+      rules: {
+        '@typescript-eslint/no-explicit-any': 'off',
+      },
+    },
+    {
       // Disable type-aware linting for config files
       files: ['*.config.{ts,js,cjs,mjs}', '.eslintrc.cjs'],
       parserOptions: {
