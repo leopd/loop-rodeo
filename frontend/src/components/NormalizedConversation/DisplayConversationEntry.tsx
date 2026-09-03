@@ -449,16 +449,24 @@ const QuestionCard: React.FC<{
   expansionKey: string;
   defaultExpanded?: boolean;
   statusAppearance?: ToolStatusAppearance;
+  /**
+   * While an answer is outstanding the question is the one thing on screen the
+   * user has to read, so it is pinned open: no chevron, no collapsed state to
+   * get stuck in, and no persisted preference that could hide it.
+   */
+  pinnedOpen?: boolean;
 }> = ({
   questions,
   expansionKey,
   defaultExpanded = false,
   statusAppearance = 'default',
+  pinnedOpen = false,
 }) => {
-  const [expanded, toggle] = useExpandable(
+  const [storedExpanded, toggle] = useExpandable(
     `question-entry:${expansionKey}`,
     defaultExpanded
   );
+  const expanded = pinnedOpen || storedExpanded;
   const tone = PLAN_APPEARANCE[statusAppearance];
   const title =
     questions.length === 1
@@ -470,29 +478,44 @@ const QuestionCard: React.FC<{
       <div
         className={cn('border w-full overflow-hidden rounded-sm', tone.border)}
       >
-        <button
-          onClick={(e: React.MouseEvent) => {
-            e.preventDefault();
-            toggle();
-          }}
-          className={cn(
-            'w-full px-2 py-1.5 flex items-center gap-1.5 text-left border-b',
-            tone.headerBg,
-            tone.headerText,
-            tone.border
-          )}
-        >
-          <span className="min-w-0 truncate">
-            <span className="font-semibold">{title}</span>
-          </span>
-          <div className="ml-auto flex items-center gap-2">
-            <ExpandChevron
-              expanded={expanded}
-              onClick={toggle}
-              variant={statusAppearance === 'denied' ? 'error' : 'system'}
-            />
+        {pinnedOpen ? (
+          <div
+            className={cn(
+              'w-full px-2 py-1.5 flex items-center gap-1.5 text-left border-b',
+              tone.headerBg,
+              tone.headerText,
+              tone.border
+            )}
+          >
+            <span className="min-w-0 truncate">
+              <span className="font-semibold">{title}</span>
+            </span>
           </div>
-        </button>
+        ) : (
+          <button
+            onClick={(e: React.MouseEvent) => {
+              e.preventDefault();
+              toggle();
+            }}
+            className={cn(
+              'w-full px-2 py-1.5 flex items-center gap-1.5 text-left border-b',
+              tone.headerBg,
+              tone.headerText,
+              tone.border
+            )}
+          >
+            <span className="min-w-0 truncate">
+              <span className="font-semibold">{title}</span>
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <ExpandChevron
+                expanded={expanded}
+                onClick={toggle}
+                variant={statusAppearance === 'denied' ? 'error' : 'system'}
+              />
+            </div>
+          </button>
+        )}
 
         {expanded && (
           <div className={cn('px-3 py-2 space-y-3', tone.contentBg)}>
@@ -921,6 +944,7 @@ function DisplayConversationEntry({
             expansionKey={expansionKey}
             defaultExpanded={defaultExpanded}
             statusAppearance={statusAppearance}
+            pinnedOpen={isPendingApproval}
           />
         );
       }
