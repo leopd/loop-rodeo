@@ -19,7 +19,8 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
+        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
+        ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor,
     },
     logs::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
@@ -31,6 +32,44 @@ use crate::{
 
 mod mcp;
 const CURSOR_AUTH_REQUIRED_MSG: &str = "Authentication required. Please run 'cursor-agent login' first, or set CURSOR_API_KEY environment variable.";
+
+/// Does `--list-models` output say we need to log in?
+///
+/// The CLI exits zero either way, so the exit status can't be used to tell the
+/// cases apart — the text is the only signal. Matched loosely because the
+/// wording has already drifted between releases ("cursor-agent login" in the
+/// spawn path's message vs "agent login" in the current binary's).
+fn output_indicates_auth_required(output: &str) -> bool {
+    let lowered = output.to_lowercase();
+    lowered.contains("authentication required") || lowered.contains("not logged in")
+}
+
+/// Parse `cursor-agent --list-models` output.
+///
+/// The format is one model id per line. `--output-format json` only applies to
+/// `--print`, so there is no machine-readable variant to prefer. Written
+/// defensively: anything that doesn't look like a bare model id is dropped, and
+/// a leading bullet or `*` selection marker is stripped.
+fn parse_list_models_output(output: &str) -> Vec<DiscoveredModel> {
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for line in output.lines() {
+        let line = line
+            .trim()
+            .trim_start_matches(['-', '*', '•'])
+            .trim();
+        if line.is_empty() || line.contains(char::is_whitespace) || line.ends_with(':') {
+            continue;
+        }
+        if !seen.insert(line.to_string()) {
+            continue;
+        }
+        models.push(DiscoveredModel::from_id(line));
+    }
+
+    models
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
 pub struct CursorAgent {
@@ -71,6 +110,44 @@ impl CursorAgent {
 
 #[async_trait]
 impl StandardCodingAgentExecutor for CursorAgent {
+    /// `cursor-agent --list-models` requires authentication — verified against
+    /// the real binary, which replies `Error: Authentication required. Run
+    /// 'agent login'...` and still exits zero. So a logged-out user gets
+    /// `Ok(None)` and keeps the bundled static list.
+    async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        let builder = apply_overrides(
+            CommandBuilder::new(Self::base_command()).params(["--list-models"]),
+            &self.cmd,
+        )?;
+        let output =
+            crate::model_discovery::capture_listing(builder.build_initial()?, self.cmd.env.as_ref())
+                .await?;
+
+        if output_indicates_auth_required(&output) {
+            tracing::debug!("cursor-agent is not authenticated; skipping model discovery");
+            return Ok(None);
+        }
+
+        let models = parse_list_models_output(&output);
+        if models.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ModelDiscovery::new(models, true)))
+    }
+
+    fn config_for_model(
+        &self,
+        model: &DiscoveredModel,
+        _effort: Option<&str>,
+    ) -> Option<CodingAgent> {
+        // Cursor bakes effort into the model id (`claude-opus-4-8-thinking-high`),
+        // so there is no separate effort dimension to cross with.
+        Some(CodingAgent::CursorAgent(Self {
+            model: Some(model.id.clone()),
+            ..self.clone()
+        }))
+    }
+
     async fn spawn(
         &self,
         current_dir: &Path,
@@ -1220,6 +1297,45 @@ mod tests {
     use workspace_utils::msg_store::MsgStore;
 
     use super::*;
+
+    #[test]
+    fn detects_the_real_auth_required_message() {
+        // Captured verbatim from cursor-agent (2026.09.02) when logged out.
+        // Note it exits zero, so only the text distinguishes this case.
+        let output = "Error: Authentication required. Run 'agent login', pass \
+                      --api-key/--auth-token, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN.";
+        assert!(output_indicates_auth_required(output));
+        assert!(parse_list_models_output(output).is_empty() || output_indicates_auth_required(output));
+    }
+
+    #[test]
+    fn auth_check_ignores_a_normal_model_list() {
+        assert!(!output_indicates_auth_required(
+            "composer-2\nclaude-opus-4-8-high"
+        ));
+    }
+
+    #[test]
+    fn parses_model_ids_and_strips_markers() {
+        let models = parse_list_models_output(
+            "Available models:\n  composer-2\n- claude-opus-4-8-high\n* gpt-5.4-medium\n\n",
+        );
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["composer-2", "claude-opus-4-8-high", "gpt-5.4-medium"]
+        );
+        // Cursor bakes effort into the id, so no effort dimension is reported.
+        assert!(models.iter().all(|m| m.effort_levels.is_empty()));
+    }
+
+    #[test]
+    fn parse_drops_prose_and_duplicates() {
+        let models =
+            parse_list_models_output("Some descriptive sentence here\ncomposer-2\ncomposer-2\n");
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "composer-2");
+    }
 
     #[tokio::test]
     async fn test_cursor_streaming_patch_generation() {

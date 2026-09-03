@@ -10,8 +10,9 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use thiserror::Error;
 use ts_rs::TS;
 
-use crate::executors::{
-    AvailabilityInfo, BaseCodingAgent, CodingAgent, StandardCodingAgentExecutor,
+use crate::{
+    executors::{AvailabilityInfo, BaseCodingAgent, CodingAgent, StandardCodingAgentExecutor},
+    model_discovery::DiscoveredVariant,
 };
 
 /// Return the canonical form for variant keys.
@@ -284,6 +285,42 @@ impl ExecutorConfigs {
         defaults
     }
 
+    /// Merge runtime-discovered variants into the cached profiles.
+    ///
+    /// User overrides still win: a variant the user has explicitly configured is
+    /// left alone, so editing a profile in settings is never clobbered by a
+    /// later discovery pass.
+    pub fn apply_discovered(executor: BaseCodingAgent, variants: &[DiscoveredVariant]) {
+        let user_overrides = Self::load_user_overrides();
+        let mut cache = EXECUTOR_PROFILES_CACHE.write().unwrap();
+        let Some(profile) = cache.executors.get_mut(&executor) else {
+            tracing::warn!("Discovered models for unknown executor {executor}");
+            return;
+        };
+
+        for variant in variants {
+            let user_owns_key = user_overrides
+                .as_ref()
+                .and_then(|overrides| overrides.executors.get(&executor))
+                .map(|profile| profile.configurations.contains_key(&variant.key))
+                .unwrap_or(false);
+            if user_owns_key {
+                continue;
+            }
+            profile
+                .configurations
+                .insert(variant.key.clone(), variant.config.clone());
+        }
+    }
+
+    /// Read the user's `profiles.json` without merging in defaults.
+    fn load_user_overrides() -> Option<Self> {
+        let content = fs::read_to_string(workspace_utils::assets::profiles_path()).ok()?;
+        let mut parsed = serde_json::from_str::<Self>(&content).ok()?;
+        parsed.canonicalise();
+        Some(parsed)
+    }
+
     /// Compute what overrides are needed to transform defaults into current config
     fn compute_overrides(defaults: &Self, current: &Self) -> Result<Self, ProfileError> {
         let mut overrides = Self {
@@ -324,7 +361,11 @@ impl ExecutorConfigs {
                             override_configurations
                                 .insert(config_name.clone(), current_config.clone());
                         }
-                    } else {
+                    } else if !Self::is_unmodified_discovered(
+                        *executor_key,
+                        config_name,
+                        current_config,
+                    ) {
                         // New configuration, always include
                         override_configurations.insert(config_name.clone(), current_config.clone());
                     }
@@ -348,6 +389,26 @@ impl ExecutorConfigs {
         }
 
         Ok(overrides)
+    }
+
+    /// Is this variant one that runtime discovery contributed, still exactly as
+    /// discovered?
+    ///
+    /// Discovered variants live in the merged read-model but must not be written
+    /// to the user's `profiles.json`. Without this check, the first settings save
+    /// would freeze every discovered model as a permanent user override —
+    /// immune to later discovery passes, and impossible to remove afterwards
+    /// because `compute_overrides` rejects deleting known configurations.
+    ///
+    /// If the user *edits* a discovered variant, the configs diverge and it is
+    /// persisted like any other user override.
+    fn is_unmodified_discovered(
+        executor: BaseCodingAgent,
+        variant: &str,
+        current: &CodingAgent,
+    ) -> bool {
+        crate::model_discovery::discovered_config(executor, variant)
+            .is_some_and(|discovered| discovered == *current)
     }
 
     /// Validate that merged profiles are consistent and valid
@@ -480,5 +541,181 @@ pub fn to_default_variant(id: &ExecutorProfileId) -> ExecutorProfileId {
     ExecutorProfileId {
         executor: id.executor,
         variant: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, MutexGuard};
+
+    use super::*;
+    use crate::model_discovery::{DiscoveredVariant, set_discovered_for_test};
+
+    /// `set_discovered_for_test` writes a process-wide map, so these tests must
+    /// not run concurrently or they clobber each other's fixtures.
+    static DISCOVERY_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_discovery() -> MutexGuard<'static, ()> {
+        DISCOVERY_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn agent(json: serde_json::Value) -> CodingAgent {
+        serde_json::from_value(json).expect("valid coding agent")
+    }
+
+    fn configs(pairs: Vec<(&str, CodingAgent)>) -> ExecutorConfig {
+        ExecutorConfig {
+            configurations: pairs
+                .into_iter()
+                .map(|(key, config)| (key.to_string(), config))
+                .collect(),
+        }
+    }
+
+    fn single_executor(executor: BaseCodingAgent, profile: ExecutorConfig) -> ExecutorConfigs {
+        ExecutorConfigs {
+            executors: HashMap::from([(executor, profile)]),
+        }
+    }
+
+    fn claude(model: &str) -> CodingAgent {
+        agent(serde_json::json!({ "CLAUDE_CODE": { "model": model } }))
+    }
+
+    fn discovered_variant(key: &str, config: CodingAgent) -> DiscoveredVariant {
+        DiscoveredVariant {
+            key: key.to_string(),
+            label: key.to_string(),
+            description: None,
+            model_id: "model".to_string(),
+            effort: None,
+            is_default: false,
+            config,
+        }
+    }
+
+    /// The central hazard of layering discovery onto profiles: the frontend PUTs
+    /// the whole merged config back, and `compute_overrides` would otherwise
+    /// treat every discovered variant as a brand-new user override and freeze it
+    /// into profiles.json forever.
+    #[test]
+    fn discovered_variants_are_not_persisted_as_user_overrides() {
+        let _guard = lock_discovery();
+        let default_config = claude("default-model");
+        let discovered_config = claude("discovered-model");
+
+        set_discovered_for_test(
+            BaseCodingAgent::ClaudeCode,
+            vec![discovered_variant(
+                "DISCOVERED_ONLY",
+                discovered_config.clone(),
+            )],
+        );
+
+        let defaults = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![("DEFAULT", default_config.clone())]),
+        );
+        // What the frontend would send back: defaults plus the merged-in
+        // discovered variant, unedited.
+        let current = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![
+                ("DEFAULT", default_config),
+                ("DISCOVERED_ONLY", discovered_config),
+            ]),
+        );
+
+        let overrides = ExecutorConfigs::compute_overrides(&defaults, &current).unwrap();
+        assert!(
+            overrides.executors.is_empty(),
+            "discovered variants must not be written to profiles.json, got {:?}",
+            overrides.executors
+        );
+    }
+
+    /// ...but a user who actually edits a discovered variant must keep that edit.
+    #[test]
+    fn edited_discovered_variants_are_persisted() {
+        let _guard = lock_discovery();
+        let default_config = claude("default-model");
+        let discovered_config = claude("discovered-model");
+        let edited_config = claude("user-edited-model");
+
+        set_discovered_for_test(
+            BaseCodingAgent::ClaudeCode,
+            vec![discovered_variant("EDITED", discovered_config)],
+        );
+
+        let defaults = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![("DEFAULT", default_config.clone())]),
+        );
+        let current = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![
+                ("DEFAULT", default_config),
+                ("EDITED", edited_config.clone()),
+            ]),
+        );
+
+        let overrides = ExecutorConfigs::compute_overrides(&defaults, &current).unwrap();
+        let saved = overrides
+            .executors
+            .get(&BaseCodingAgent::ClaudeCode)
+            .expect("edited variant should be saved");
+        assert_eq!(saved.configurations.get("EDITED"), Some(&edited_config));
+    }
+
+    /// Genuinely new user variants are unaffected by the discovery carve-out.
+    #[test]
+    fn user_authored_variants_are_still_persisted() {
+        let _guard = lock_discovery();
+        set_discovered_for_test(BaseCodingAgent::ClaudeCode, vec![]);
+
+        let default_config = claude("default-model");
+        let user_config = claude("my-own-model");
+
+        let defaults = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![("DEFAULT", default_config.clone())]),
+        );
+        let current = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![("DEFAULT", default_config), ("MINE", user_config.clone())]),
+        );
+
+        let overrides = ExecutorConfigs::compute_overrides(&defaults, &current).unwrap();
+        assert_eq!(
+            overrides
+                .executors
+                .get(&BaseCodingAgent::ClaudeCode)
+                .and_then(|profile| profile.configurations.get("MINE")),
+            Some(&user_config)
+        );
+    }
+
+    /// Deleting a built-in is still rejected; discovery must not weaken this.
+    #[test]
+    fn deleting_a_builtin_variant_is_still_rejected() {
+        let _guard = lock_discovery();
+        set_discovered_for_test(BaseCodingAgent::ClaudeCode, vec![]);
+
+        let defaults = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![
+                ("DEFAULT", claude("default-model")),
+                ("PLAN", claude("plan-model")),
+            ]),
+        );
+        let current = single_executor(
+            BaseCodingAgent::ClaudeCode,
+            configs(vec![("DEFAULT", claude("default-model"))]),
+        );
+
+        assert!(matches!(
+            ExecutorConfigs::compute_overrides(&defaults, &current),
+            Err(ProfileError::CannotDeleteBuiltInConfig { .. })
+        ));
     }
 }

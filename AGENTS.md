@@ -71,7 +71,14 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 ## Testing Guidelines
 - Everything: `pnpm run test` (frontend Vitest suite + `cargo test --workspace`).
 - Rust: prefer unit tests alongside code (`#[cfg(test)]`), run `cargo test --workspace`. Add tests for new logic and edge cases.
-- Frontend: ensure `pnpm run check` and `pnpm run lint` pass. If adding runtime logic, include lightweight tests in the same directory.
+- **All new frontend code should have unit tests.** Add them in the same commit as
+  the code, next to it. The existing suite is thin, so treat every new or touched
+  module as an opportunity to close the gap — but don't retrofit tests for
+  unrelated code you happen to be reading.
+- Frontend: ensure `pnpm run check` and `pnpm run lint` pass.
+- Prefer extracting pure logic (option building, filtering, formatting) into a
+  `utils/` module and testing that directly; it's cheaper and more durable than
+  driving the same logic through a rendered component.
 
 ### Frontend tests (Vitest)
 - Run once: `pnpm run frontend:test` from the repo root, or `pnpm run test` from `frontend/`.
@@ -86,7 +93,25 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 - Render with `@testing-library/react`. Note that jsdom reports every element as
   zero-height, so components that virtualize on measured size (anything built on
   `react-virtuoso`) render no rows — stub the list and assert on the props it
-  receives instead. `src/lib/MessageList.test.tsx` is the worked example.
+  receives instead. `src/lib/MessageList.test.tsx` is the worked example, and
+  `src/components/tasks/VariantSelector.test.tsx` applies the same trick to a
+  Virtuoso-backed dropdown.
+- Because globals are off, Testing Library's automatic cleanup never registers:
+  add `afterEach(cleanup)` in any file that renders more than once, or leaked DOM
+  from an earlier test will break `getByRole` with "found multiple elements".
+- `@testing-library/jest-dom` is **not** installed, so matchers like
+  `toBeDisabled` / `toBeEmptyDOMElement` don't exist. Assert on the DOM directly
+  (`el.disabled`, `el.textContent`, `container.innerHTML`).
+- ESLint's `check-file` rule uses `ignoreMiddleExtensions`, so `.test.` is
+  invisible to it: a `Thing.test.tsx` is named as if it were `Thing.tsx` and must
+  be **PascalCase**. Hook and util tests should therefore be `.ts`, not `.tsx`
+  (use `createElement` if you need a provider wrapper) so they can keep the
+  camelCase name of the module they cover.
+- Check that a test can actually fail. After writing one, break the code it
+  covers and confirm it goes red — async assertions are especially prone to
+  passing vacuously (e.g. a "does not retry" test whose wait window is shorter
+  than react-query's 1s retry backoff; set `retryDelay: 0` on the test's
+  `QueryClient` so a retry would be observable immediately).
 - CI runs the suite in the `Test frontend` step of `.github/workflows/test.yml`.
 
 ## Security & Config Tips

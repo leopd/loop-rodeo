@@ -198,6 +198,44 @@ impl CodingAgent {
     }
 }
 
+/// A model reported by an agent's own runtime model listing.
+///
+/// The shape mirrors Codex's `model/list` response, which is the richest source
+/// available; other agents populate a subset and leave the rest `None`/empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveredModel {
+    /// Exact string to pass to the agent's `--model` (or equivalent).
+    pub id: String,
+    /// Human label for the UI. Falls back to `id` when the agent gives no label.
+    pub display_name: Option<String>,
+    /// One-line blurb, when the agent supplies one.
+    pub description: Option<String>,
+    /// Reasoning/effort levels this model supports, when the agent exposes them
+    /// as a dimension separate from the model id. Empty means "not a dimension"
+    /// (e.g. Cursor bakes effort into the model id itself).
+    pub effort_levels: Vec<String>,
+    pub default_effort: Option<String>,
+    pub is_default: bool,
+}
+
+impl DiscoveredModel {
+    /// Minimal model with only an id, for agents whose listing is a bare list.
+    pub fn from_id(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            display_name: None,
+            description: None,
+            effort_levels: Vec::new(),
+            default_effort: None,
+            is_default: false,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.id)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 #[ts(export)]
@@ -282,6 +320,52 @@ pub trait StandardCodingAgentExecutor {
             AvailabilityInfo::InstallationFound
         } else {
             AvailabilityInfo::NotFound
+        }
+    }
+
+    /// Ask the installed agent which models it supports.
+    ///
+    /// `Ok(None)` means this agent has no discovery mechanism, so the bundled
+    /// static list in `default_profiles.json` remains authoritative. `Err` means
+    /// discovery was attempted and failed — callers also fall back to the static
+    /// list, but log the failure.
+    ///
+    /// Implementations must not block: they are run concurrently behind a
+    /// timeout during startup.
+    async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        Ok(None)
+    }
+
+    /// Build a concrete agent config for a discovered (model, effort) pair.
+    ///
+    /// Effort selection is agent-specific (env var for Claude Code, a config key
+    /// for Codex, baked into the model id for Cursor), so each executor owns this
+    /// mapping. Returning `None` rejects the combination.
+    fn config_for_model(
+        &self,
+        _model: &DiscoveredModel,
+        _effort: Option<&str>,
+    ) -> Option<CodingAgent> {
+        None
+    }
+}
+
+/// Outcome of a successful `discover_models` call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelDiscovery {
+    pub models: Vec<DiscoveredModel>,
+    /// Whether the agent was authenticated when it produced this list.
+    ///
+    /// Codex serves a stale baked-in list when logged out, so an unauthenticated
+    /// result must not be cached as though it were authoritative.
+    pub authenticated: bool,
+}
+
+impl ModelDiscovery {
+    pub fn new(models: Vec<DiscoveredModel>, authenticated: bool) -> Self {
+        Self {
+            models,
+            authenticated,
         }
     }
 }

@@ -186,6 +186,7 @@ fn generate_types_content() -> String {
         executors::executors::CodingAgent::decl(),
         executors::executors::SlashCommandDescription::decl(),
         executors::executors::AvailabilityInfo::decl(),
+        executors::model_discovery::DiscoveredModelInfo::decl(),
         executors::command::CommandBuilder::decl(),
         executors::profile::ExecutorProfileId::decl(),
         executors::profile::ExecutorConfig::decl(),

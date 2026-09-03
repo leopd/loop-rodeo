@@ -32,6 +32,12 @@ pub fn profiles_path() -> std::path::PathBuf {
     asset_dir().join("profiles.json")
 }
 
+/// Cached results of runtime model discovery, so the model list is available at
+/// startup without re-probing every agent.
+pub fn models_cache_path() -> std::path::PathBuf {
+    asset_dir().join("models_cache.json")
+}
+
 pub fn credentials_path() -> std::path::PathBuf {
     asset_dir().join("credentials.json")
 }

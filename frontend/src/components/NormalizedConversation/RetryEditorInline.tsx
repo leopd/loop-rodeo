@@ -15,6 +15,7 @@ import { useBranchStatus } from '@/hooks/useBranchStatus';
 import { useVariant } from '@/hooks/useVariant';
 import { useRetryProcess } from '@/hooks/useRetryProcess';
 import { extractProfileFromAction } from '@/utils/executor';
+import type { BaseCodingAgent } from 'shared/types';
 
 export function RetryEditorInline({
   attempt,
@@ -157,6 +158,7 @@ export function RetryEditorInline({
         <VariantSelector
           selectedVariant={selectedVariant}
           onChange={setSelectedVariant}
+          executor={(attempt.session?.executor as BaseCodingAgent) ?? null}
           currentProfile={profiles?.[attempt.session?.executor ?? ''] ?? null}
         />
         <input

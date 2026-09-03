@@ -794,6 +794,7 @@ export function TaskFollowUpSection({
           <div className="flex-1 flex gap-2">
             <VariantSelector
               currentProfile={currentProfile}
+              executor={latestProfileId?.executor ?? null}
               selectedVariant={selectedVariant}
               onChange={setSelectedVariant}
               disabled={!isEditable}

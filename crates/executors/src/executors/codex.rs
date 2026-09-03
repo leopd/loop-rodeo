@@ -1,5 +1,6 @@
 pub mod client;
 pub mod jsonrpc;
+pub mod model_list;
 pub mod normalize_logs;
 pub mod review;
 pub mod session;
@@ -50,8 +51,9 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, CommandParts, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, ExecutorExitResult, SlashCommandDescription,
-        SpawnedChild, StandardCodingAgentExecutor,
+        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
+        ExecutorExitResult, ModelDiscovery, SlashCommandDescription, SpawnedChild,
+        StandardCodingAgentExecutor,
     },
     logs::utils::patch,
     stdout_dup::create_stdout_pipe_writer,
@@ -256,6 +258,43 @@ impl StandardCodingAgentExecutor for Codex {
         } else {
             AvailabilityInfo::NotFound
         }
+    }
+
+    async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        let command_parts = self.build_command_builder()?.build_initial()?;
+        let models = model_list::fetch_models(command_parts).await?;
+        if models.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ModelDiscovery::new(
+            models,
+            model_list::codex_authenticated(),
+        )))
+    }
+
+    fn config_for_model(
+        &self,
+        model: &DiscoveredModel,
+        effort: Option<&str>,
+    ) -> Option<CodingAgent> {
+        // Codex takes effort as a config value, so unknown levels are rejected
+        // rather than silently dropped — a variant labelled "High" that doesn't
+        // actually request high effort would be worse than no variant.
+        let model_reasoning_effort = match effort {
+            Some("low") => Some(ReasoningEffort::Low),
+            Some("medium") => Some(ReasoningEffort::Medium),
+            Some("high") => Some(ReasoningEffort::High),
+            Some("xhigh") => Some(ReasoningEffort::Xhigh),
+            // `none`/`minimal` appear in the protocol enum but aren't accepted
+            // by this executor's config, so skip those combinations.
+            Some(_) => return None,
+            None => None,
+        };
+        Some(CodingAgent::Codex(Self {
+            model: Some(model.id.clone()),
+            model_reasoning_effort,
+            ..self.clone()
+        }))
     }
 
     async fn spawn_review(

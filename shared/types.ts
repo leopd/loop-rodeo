@@ -509,6 +509,8 @@ name: string, description?: string | null, };
 
 export type AvailabilityInfo = { "type": "LOGIN_DETECTED", last_auth_timestamp: bigint, } | { "type": "INSTALLATION_FOUND" } | { "type": "NOT_FOUND" };
 
+export type DiscoveredModelInfo = { executor: BaseCodingAgent, variant: string, label: string, description: string | null, model_id: string, effort: string | null, is_default: boolean, };
+
 export type CommandBuilder = { 
 /**
  * Base executable command (e.g., "npx -y @anthropic-ai/claude-code@latest")

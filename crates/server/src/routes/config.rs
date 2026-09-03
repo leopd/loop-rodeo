@@ -9,7 +9,7 @@ use axum::{
     },
     http,
     response::{IntoResponse, Json as ResponseJson, Response},
-    routing::{get, put},
+    routing::{get, post, put},
 };
 use deployment::{Deployment, DeploymentError};
 use executors::{
@@ -17,6 +17,7 @@ use executors::{
         AvailabilityInfo, BaseAgentCapability, BaseCodingAgent, StandardCodingAgentExecutor,
     },
     mcp_config::{McpConfig, read_agent_config, write_agent_config},
+    model_discovery::{self, DiscoveredModelInfo},
     profile::{ExecutorConfigs, ExecutorProfileId},
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ pub fn router() -> Router<DeploymentImpl> {
             get(check_editor_availability),
         )
         .route("/agents/check-availability", get(check_agent_availability))
+        .route("/agents/models", get(get_discovered_models))
+        .route("/agents/models/refresh", post(refresh_discovered_models))
         .route(
             "/agents/slash-commands/ws",
             get(stream_agent_slash_commands_ws),
@@ -500,6 +503,27 @@ async fn check_agent_availability(
     };
 
     ResponseJson(ApiResponse::success(info))
+}
+
+/// Models contributed by runtime discovery, for the searchable model selector.
+///
+/// Returns metadata only — the synthesized variants are already merged into the
+/// profiles response, so the UI joins the two on `(executor, variant)`.
+async fn get_discovered_models(
+    State(_deployment): State<DeploymentImpl>,
+) -> ResponseJson<ApiResponse<Vec<DiscoveredModelInfo>>> {
+    ResponseJson(ApiResponse::success(model_discovery::discovered_info()))
+}
+
+/// Force a re-probe of every installed agent, ignoring the cache TTL.
+///
+/// The escape hatch for "a model shipped an hour ago and I don't want to restart
+/// VK".
+async fn refresh_discovered_models(
+    State(_deployment): State<DeploymentImpl>,
+) -> ResponseJson<ApiResponse<Vec<DiscoveredModelInfo>>> {
+    model_discovery::refresh_all(true).await;
+    ResponseJson(ApiResponse::success(model_discovery::discovered_info()))
 }
 
 #[derive(Debug, Deserialize)]

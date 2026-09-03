@@ -70,6 +70,11 @@ impl Deployment for LocalDeployment {
     async fn new() -> Result<Self, DeploymentError> {
         let mut raw_config = load_config_from_file(&config_path()).await;
 
+        // Apply cached model discovery synchronously so the model list is
+        // already current at t=0, then re-probe installed agents in the
+        // background. Startup is never blocked on an agent CLI.
+        executors::model_discovery::init_on_startup();
+
         let profiles = ExecutorConfigs::get_cached();
         if !raw_config.onboarding_acknowledged
             && let Ok(recommended_executor) = profiles.get_recommended_executor_profile().await

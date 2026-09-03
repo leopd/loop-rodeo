@@ -16,8 +16,9 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, ExecutorExitResult, SpawnedChild,
-        StandardCodingAgentExecutor, opencode::types::OpencodeExecutorEvent,
+        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
+        ExecutorExitResult, ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor,
+        opencode::types::OpencodeExecutorEvent,
     },
     logs::utils::patch,
     stdout_dup::create_stdout_pipe_writer,
@@ -31,6 +32,35 @@ mod types;
 
 use sdk::{LogWriter, RunConfig, generate_server_password, run_session, run_slash_command};
 use slash_commands::{OpencodeSlashCommand, hardcoded_slash_commands};
+
+const OPENCODE_BASE_COMMAND: &str = "npx -y opencode-ai@1.18.15";
+
+/// Parse the output of `opencode models`, one `provider/model` per line.
+///
+/// OpenCode lists every model of every configured provider — hundreds of
+/// entries, including non-coding ones — so the UI selector is searchable rather
+/// than a flat dropdown. Deliberately no provider allow-list here: filtering
+/// would reintroduce exactly the hand-maintained staleness runtime discovery
+/// exists to remove.
+fn parse_model_lines(output: &str) -> Vec<DiscoveredModel> {
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for line in output.lines() {
+        let line = line.trim();
+        // Entries are always `provider/model`; anything else is a banner,
+        // warning or npx noise.
+        if line.is_empty() || !line.contains('/') || line.contains(char::is_whitespace) {
+            continue;
+        }
+        if !seen.insert(line.to_string()) {
+            continue;
+        }
+        models.push(DiscoveredModel::from_id(line));
+    }
+
+    models
+}
 
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
@@ -80,7 +110,7 @@ type ServerPassword = String;
 
 impl Opencode {
     fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
-        let builder = CommandBuilder::new("npx -y opencode-ai@1.18.15")
+        let builder = CommandBuilder::new(OPENCODE_BASE_COMMAND)
             // Pass hostname/port as separate args so OpenCode treats them as explicitly set
             // (it checks `process.argv.includes(\"--port\")` / `\"--hostname\"`).
             .extend_params(["serve", "--hostname", "127.0.0.1", "--port", "0"]);
@@ -393,6 +423,34 @@ impl StandardCodingAgentExecutor for Opencode {
         }
     }
 
+    async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        let builder = apply_overrides(
+            CommandBuilder::new(OPENCODE_BASE_COMMAND).extend_params(["models"]),
+            &self.cmd,
+        )?;
+        let output =
+            crate::model_discovery::capture_listing(builder.build_initial()?, self.cmd.env.as_ref())
+                .await?;
+        let models = parse_model_lines(&output);
+        if models.is_empty() {
+            return Ok(None);
+        }
+        // OpenCode resolves provider credentials from its own config, so the
+        // list it prints is already the authoritative one for this machine.
+        Ok(Some(ModelDiscovery::new(models, true)))
+    }
+
+    fn config_for_model(
+        &self,
+        model: &DiscoveredModel,
+        _effort: Option<&str>,
+    ) -> Option<CodingAgent> {
+        Some(CodingAgent::Opencode(Self {
+            model: Some(model.id.clone()),
+            ..self.clone()
+        }))
+    }
+
     fn get_availability_info(&self) -> AvailabilityInfo {
         let mcp_config_found = self
             .default_mcp_config_path()
@@ -509,4 +567,95 @@ fn merge_compaction_config(existing_json: Option<&str>) -> String {
     config.insert("compaction".to_string(), Value::Object(compaction));
 
     serde_json::to_string(&config).unwrap_or_else(|_| r#"{"compaction":{"auto":true}}"#.to_string())
+}
+
+#[cfg(test)]
+mod model_discovery_tests {
+    use super::*;
+
+    /// Excerpt captured verbatim from `opencode models` (opencode-ai 1.18.15).
+    const SAMPLE: &str = "opencode/big-pickle
+opencode/deepseek-v4-flash-free
+xai/grok-4.5
+xai/grok-imagine-video-1.5
+";
+
+    #[test]
+    fn parses_provider_slash_model_lines() {
+        let models = parse_model_lines(SAMPLE);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "opencode/big-pickle",
+                "opencode/deepseek-v4-flash-free",
+                "xai/grok-4.5",
+                // No allow-list: non-coding models come through too, and the
+                // searchable selector is what makes that usable.
+                "xai/grok-imagine-video-1.5",
+            ]
+        );
+    }
+
+    #[test]
+    fn ignores_banners_blank_lines_and_duplicates() {
+        let models = parse_model_lines(
+            "\nFetching models...\nAvailable:\nxai/grok-4.5\nxai/grok-4.5\nnot-a-model\n",
+        );
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["xai/grok-4.5"]);
+    }
+
+    #[test]
+    fn opencode_models_have_no_effort_dimension() {
+        // OpenCode selects models by full `provider/model` id; effort isn't a
+        // separate axis, so variants must not be crossed with effort levels.
+        let models = parse_model_lines(SAMPLE);
+        assert!(models.iter().all(|m| m.effort_levels.is_empty()));
+    }
+}
+
+/// Live smoke test against the installed OpenCode CLI. Ignored by default; run with
+/// `cargo test -p executors opencode_models_live -- --ignored --nocapture`.
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+    use crate::model_discovery::{expand_variants, variant_key};
+
+    #[tokio::test]
+    #[ignore = "spawns the real opencode CLI"]
+    async fn opencode_models_live() {
+        let agent = Opencode {
+            append_prompt: Default::default(),
+            model: None,
+            variant: None,
+            agent: None,
+            auto_approve: true,
+            auto_compact: true,
+            cmd: Default::default(),
+            approvals: None,
+        };
+
+        let discovery = agent
+            .discover_models()
+            .await
+            .expect("discovery runs")
+            .expect("opencode supports discovery");
+        assert!(!discovery.models.is_empty());
+
+        let variants = expand_variants(&CodingAgent::Opencode(agent), &discovery.models);
+        assert_eq!(variants.len(), discovery.models.len());
+
+        println!("{} models -> {} variants", discovery.models.len(), variants.len());
+        for variant in variants.iter().take(5) {
+            println!("  {} = {} ({})", variant.key, variant.label, variant.model_id);
+        }
+
+        // Synthesized keys must be fixed points of the load-time normalisation,
+        // or they would be silently rewritten and stop matching their configs.
+        for variant in &variants {
+            assert_eq!(variant.key, variant_key(&variant.model_id, None));
+            assert_ne!(variant.key, "DEFAULT");
+        }
+    }
 }

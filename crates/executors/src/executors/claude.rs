@@ -40,8 +40,9 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, CommandParts, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
-        codex::client::LogWriter, utils::reorder_slash_commands,
+        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
+        ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor, codex::client::LogWriter,
+        utils::reorder_slash_commands,
     },
     logs::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
@@ -91,7 +92,77 @@ pub struct ClaudeCode {
     approvals_service: Option<Arc<dyn ExecutorApprovalService>>,
 }
 
+/// Effort levels Claude Code accepts via `CLAUDE_CODE_EFFORT_LEVEL`.
+///
+/// Unlike Codex, the API doesn't report per-model effort support, so this stays
+/// a hardcoded rule. It changes on the order of once a year, unlike model names.
+const CLAUDE_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+/// Minimal view of `GET https://api.anthropic.com/v1/models`.
+#[derive(Debug, Deserialize)]
+struct AnthropicModelsResponse {
+    #[serde(default)]
+    data: Vec<AnthropicModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AnthropicModel {
+    id: String,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+async fn fetch_anthropic_models(api_key: &str) -> Result<Vec<DiscoveredModel>, ExecutorError> {
+    let response = reqwest::Client::new()
+        .get("https://api.anthropic.com/v1/models?limit=100")
+        .header("x-api-key", api_key)
+        .header("anthropic-version", "2023-06-01")
+        .send()
+        .await
+        .map_err(|e| ExecutorError::Io(std::io::Error::other(e.to_string())))?;
+
+    if !response.status().is_success() {
+        return Err(ExecutorError::Io(std::io::Error::other(format!(
+            "Anthropic models API returned HTTP {}",
+            response.status()
+        ))));
+    }
+
+    let parsed: AnthropicModelsResponse = response
+        .json()
+        .await
+        .map_err(|e| ExecutorError::Io(std::io::Error::other(e.to_string())))?;
+
+    Ok(parsed
+        .data
+        .into_iter()
+        .map(|model| DiscoveredModel {
+            id: model.id,
+            display_name: model.display_name,
+            description: None,
+            effort_levels: CLAUDE_EFFORT_LEVELS.map(String::from).to_vec(),
+            default_effort: Some("medium".to_string()),
+            is_default: false,
+        })
+        .collect())
+}
+
 impl ClaudeCode {
+    /// Look for an API key in the profile's env overrides first, then the
+    /// process environment, matching how the spawned CLI would resolve it.
+    fn resolve_anthropic_api_key(&self) -> Option<String> {
+        if self.disable_api_key.unwrap_or(false) {
+            return None;
+        }
+        self.cmd
+            .env
+            .as_ref()
+            .and_then(|env| env.get("ANTHROPIC_API_KEY"))
+            .cloned()
+            .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
+            .filter(|key| !key.trim().is_empty())
+    }
+
     async fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
         // If base_command_override is provided and claude_code_router is also set, log a warning
         if self.cmd.base_command_override.is_some() && self.claude_code_router.is_some() {
@@ -286,6 +357,45 @@ impl StandardCodingAgentExecutor for ClaudeCode {
             };
         }
         AvailabilityInfo::NotFound
+    }
+
+    /// Claude Code has no `--list-models` command, so discovery falls back to
+    /// the Anthropic models API — which needs an API key.
+    ///
+    /// Most VK users authenticate through an OAuth subscription and have no key,
+    /// in which case this returns `Ok(None)` and the bundled static list stays
+    /// authoritative. That's the main reason the static layer can't be deleted.
+    async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        let Some(api_key) = self.resolve_anthropic_api_key() else {
+            tracing::debug!("No ANTHROPIC_API_KEY available; skipping Claude Code discovery");
+            return Ok(None);
+        };
+
+        let models = fetch_anthropic_models(&api_key).await?;
+        if models.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ModelDiscovery::new(models, true)))
+    }
+
+    fn config_for_model(
+        &self,
+        model: &DiscoveredModel,
+        effort: Option<&str>,
+    ) -> Option<CodingAgent> {
+        let mut cmd = self.cmd.clone();
+        // Claude Code selects reasoning depth through an env var rather than a
+        // flag; `--effort` doesn't exist on older pinned CLIs but this does.
+        if let Some(effort) = effort {
+            cmd.env
+                .get_or_insert_with(Default::default)
+                .insert("CLAUDE_CODE_EFFORT_LEVEL".to_string(), effort.to_string());
+        }
+        Some(CodingAgent::ClaudeCode(Self {
+            model: Some(model.id.clone()),
+            cmd,
+            ..self.clone()
+        }))
     }
 
     async fn available_slash_commands(

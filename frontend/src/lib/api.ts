@@ -47,6 +47,7 @@ import {
   RenameBranchResponse,
   CheckEditorAvailabilityResponse,
   AvailabilityInfo,
+  DiscoveredModelInfo,
   BaseCodingAgent,
   ExecutorProfileId,
   RunAgentSetupRequest,
@@ -960,6 +961,16 @@ export const configApi = {
       `/api/agents/check-availability?executor=${encodeURIComponent(agent)}`
     );
     return handleApiResponse<AvailabilityInfo>(response);
+  },
+  getDiscoveredModels: async (): Promise<DiscoveredModelInfo[]> => {
+    const response = await makeRequest('/api/agents/models');
+    return handleApiResponse<DiscoveredModelInfo[]>(response);
+  },
+  refreshDiscoveredModels: async (): Promise<DiscoveredModelInfo[]> => {
+    const response = await makeRequest('/api/agents/models/refresh', {
+      method: 'POST',
+    });
+    return handleApiResponse<DiscoveredModelInfo[]>(response);
   },
 };
 

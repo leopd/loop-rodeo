@@ -584,10 +584,7 @@ async fn describe_model_availability(
     let providers = resp.json::<ProviderListResponse>().await.ok()?;
 
     let known = providers.all.iter().find(|p| p.id == model.provider_id);
-    let connected = providers
-        .connected
-        .iter()
-        .any(|id| *id == model.provider_id);
+    let connected = providers.connected.contains(&model.provider_id);
     let mut connected_ids = providers.connected.clone();
     connected_ids.sort();
     let connected_list = if connected_ids.is_empty() {
