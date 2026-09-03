@@ -12,6 +12,10 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       shared: path.resolve(__dirname, '../shared'),
+      'virtual:executor-schemas': path.resolve(
+        __dirname,
+        './src/test/executorSchemasStub.ts'
+      ),
     },
   },
   test: {

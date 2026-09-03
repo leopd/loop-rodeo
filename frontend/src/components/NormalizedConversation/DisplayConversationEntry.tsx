@@ -8,6 +8,7 @@ import {
   type NormalizedEntryType,
   type TaskWithAttemptStatus,
   type JsonValue,
+  type QuestionSpec,
 } from 'shared/types.ts';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import type { ProcessStartPayload } from '@/types/logs';
@@ -23,6 +24,7 @@ import {
   Edit,
   Eye,
   Globe,
+  MessageCircleQuestion,
   Plus,
   Search,
   Settings,
@@ -105,6 +107,8 @@ const getEntryIcon = (entryType: NormalizedEntryType) => {
       return <Plus className={iconSize} />;
     } else if (action_type.action === 'plan_presentation') {
       return <CheckSquare className={iconSize} />;
+    } else if (action_type.action === 'user_question') {
+      return <MessageCircleQuestion className={iconSize} />;
     } else if (action_type.action === 'tool') {
       return <Hammer className={iconSize} />;
     }
@@ -433,6 +437,103 @@ const PlanPresentationCard: React.FC<{
                 taskAttemptId={taskAttemptId}
               />
             </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const QuestionCard: React.FC<{
+  questions: QuestionSpec[];
+  expansionKey: string;
+  defaultExpanded?: boolean;
+  statusAppearance?: ToolStatusAppearance;
+}> = ({
+  questions,
+  expansionKey,
+  defaultExpanded = false,
+  statusAppearance = 'default',
+}) => {
+  const [expanded, toggle] = useExpandable(
+    `question-entry:${expansionKey}`,
+    defaultExpanded
+  );
+  const tone = PLAN_APPEARANCE[statusAppearance];
+  const title =
+    questions.length === 1
+      ? questions[0].header
+      : `${questions.length} questions`;
+
+  return (
+    <div className="inline-block w-full">
+      <div
+        className={cn('border w-full overflow-hidden rounded-sm', tone.border)}
+      >
+        <button
+          onClick={(e: React.MouseEvent) => {
+            e.preventDefault();
+            toggle();
+          }}
+          className={cn(
+            'w-full px-2 py-1.5 flex items-center gap-1.5 text-left border-b',
+            tone.headerBg,
+            tone.headerText,
+            tone.border
+          )}
+        >
+          <span className="min-w-0 truncate">
+            <span className="font-semibold">{title}</span>
+          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <ExpandChevron
+              expanded={expanded}
+              onClick={toggle}
+              variant={statusAppearance === 'denied' ? 'error' : 'system'}
+            />
+          </div>
+        </button>
+
+        {expanded && (
+          <div className={cn('px-3 py-2 space-y-3', tone.contentBg)}>
+            {questions.map((q, qi) => (
+              <div key={`${q.header}-${qi}`}>
+                {questions.length > 1 && (
+                  <p className={cn('text-xs font-semibold', tone.headerText)}>
+                    {q.header}
+                  </p>
+                )}
+                <p
+                  className={cn(
+                    'text-sm font-medium whitespace-pre-wrap break-words',
+                    tone.contentText
+                  )}
+                >
+                  {q.question}
+                </p>
+                {q.options.length > 0 && (
+                  <ol className="mt-1 space-y-0.5">
+                    {q.options.map((option, i) => (
+                      <li
+                        key={option.label}
+                        className={cn('text-sm flex gap-2', tone.contentText)}
+                      >
+                        <span className="tabular-nums opacity-70">{i + 1}</span>
+                        <span>
+                          <span className="font-medium">{option.label}</span>
+                          {option.description && (
+                            <span className="opacity-80">
+                              {' '}
+                              &mdash; {option.description}
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -788,7 +889,8 @@ function DisplayConversationEntry({
     const status = toolEntry.status;
     const statusAppearance = getToolStatusAppearance(status);
     const isPlanPresentation =
-      toolEntry.action_type.action === 'plan_presentation';
+      toolEntry.action_type.action === 'plan_presentation' ||
+      toolEntry.action_type.action === 'user_question';
     const isPendingApproval = status.status === 'pending_approval';
     const defaultExpanded = isPendingApproval || isPlanPresentation;
 
@@ -809,6 +911,17 @@ function DisplayConversationEntry({
               />
             ))}
           </div>
+        );
+      }
+
+      if (toolEntry.action_type.action === 'user_question') {
+        return (
+          <QuestionCard
+            questions={toolEntry.action_type.questions}
+            expansionKey={expansionKey}
+            defaultExpanded={defaultExpanded}
+            statusAppearance={statusAppearance}
+          />
         );
       }
 

@@ -142,6 +142,8 @@ function DenyReasonForm({
   onCancel,
   onSubmit,
   projectId,
+  /** Answering a question rather than denying a request changes the wording. */
+  isQuestion = false,
 }: {
   isResponding: boolean;
   value: string;
@@ -149,13 +151,18 @@ function DenyReasonForm({
   onCancel: () => void;
   onSubmit: () => void;
   projectId?: string;
+  isQuestion?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2 p-4">
       <WYSIWYGEditor
         value={value}
         onChange={onChange}
-        placeholder="Let the agent know why this request was denied... Type @ to insert tags or search files."
+        placeholder={
+          isQuestion
+            ? 'Type your answer... Type @ to insert tags or search files.'
+            : 'Let the agent know why this request was denied... Type @ to insert tags or search files.'
+        }
         disabled={isResponding}
         className="min-h-[80px]"
         projectId={projectId}
@@ -171,7 +178,7 @@ function DenyReasonForm({
           Cancel
         </Button>
         <Button size="sm" onClick={onSubmit} disabled={isResponding}>
-          Deny
+          {isQuestion ? 'Send answer' : 'Deny'}
         </Button>
       </div>
     </div>
@@ -487,6 +494,7 @@ const PendingApprovalEntry = ({
                 onCancel={handleCancelDeny}
                 onSubmit={handleSubmitDeny}
                 projectId={projectId}
+                isQuestion={current != null}
               />
             )}
           </TooltipProvider>
