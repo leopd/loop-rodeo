@@ -1,13 +1,10 @@
 import { ChatMarkdown } from './ChatMarkdown';
 import { ChatEntryContainer } from './ChatEntryContainer';
-import { ToolStatus, QuestionOption } from 'shared/types';
+import { ToolStatus, QuestionSpec } from 'shared/types';
 import { cn } from '@/lib/utils';
 
 interface ChatQuestionCardProps {
-  header: string;
-  question: string;
-  options: QuestionOption[];
-  multiSelect: boolean;
+  questions: QuestionSpec[];
   expanded?: boolean;
   onToggle?: () => void;
   className?: string;
@@ -16,15 +13,12 @@ interface ChatQuestionCardProps {
 }
 
 /**
- * Renders a question an agent asked the user. The options are shown here for
+ * Renders the question(s) an agent asked the user. Options are shown here for
  * context; answering happens in the chat box, which is always on screen even
  * when the conversation is scrolled away from this card.
  */
 export function ChatQuestionCard({
-  header,
-  question,
-  options,
-  multiSelect,
+  questions,
   expanded = false,
   onToggle,
   className,
@@ -34,61 +28,74 @@ export function ChatQuestionCard({
   const answer = status.status === 'answered' ? status.answer : null;
   const isPending = status.status === 'pending_approval';
 
+  // A single question uses its header as the card title; a batch gets a count,
+  // since no one header describes the whole set.
+  const title =
+    questions.length === 1
+      ? questions[0].header
+      : `${questions.length} questions`;
+
   return (
     <ChatEntryContainer
       variant="plan"
-      title={header}
+      title={title}
       expanded={expanded}
       onToggle={onToggle}
       className={className}
       status={status}
     >
-      <ChatMarkdown content={question} workspaceId={workspaceId} />
+      <div className="space-y-3">
+        {questions.map((q, qi) => {
+          return (
+            <div
+              key={`${q.header}-${qi}`}
+              className={cn(
+                questions.length > 1 && 'border-l-2 border-border pl-2'
+              )}
+            >
+              {questions.length > 1 && (
+                <p className="text-low font-medium">{q.header}</p>
+              )}
+              <ChatMarkdown content={q.question} workspaceId={workspaceId} />
 
-      {options.length > 0 && (
-        <ol className="mt-2 space-y-1.5">
-          {options.map((option, i) => {
-            const isChosen = answer?.includes(option.label) ?? false;
-            return (
-              <li
-                key={option.label}
-                className={cn(
-                  'flex gap-2 text-sm',
-                  answer && !isChosen && 'opacity-50'
-                )}
-              >
-                <span className="text-secondary tabular-nums">{i + 1}</span>
-                <span>
-                  <span className={cn('font-medium', isChosen && 'text-brand')}>
-                    {option.label}
-                  </span>
-                  {option.description && (
-                    <span className="text-secondary">
-                      {' '}
-                      — {option.description}
-                    </span>
-                  )}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+              {q.options.length > 0 && (
+                <ol className="mt-1.5 space-y-1">
+                  {q.options.map((option, i) => (
+                    <li key={option.label} className="flex gap-2 text-sm">
+                      <span className="text-low tabular-nums">{i + 1}</span>
+                      <span>
+                        <span className="font-medium">{option.label}</span>
+                        {option.description && (
+                          <span className="text-low">
+                            {' '}
+                            — {option.description}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
 
-      {isPending && multiSelect && (
-        <p className="mt-2 text-xs text-secondary">Select all that apply.</p>
-      )}
+              {isPending && q.multi_select && (
+                <p className="mt-1 text-xs text-low">Select all that apply.</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
       {answer && (
         <p className="mt-2 text-sm">
-          <span className="text-secondary">Your answer: </span>
+          <span className="text-low">Your answer: </span>
           {answer}
         </p>
       )}
 
       {status.status === 'timed_out' && (
-        <p className="mt-2 text-sm text-secondary">
-          This question timed out without an answer.
+        <p className="mt-2 text-sm text-low">
+          {questions.length > 1 ? 'These questions' : 'This question'} timed out
+          without an answer.
         </p>
       )}
     </ChatEntryContainer>

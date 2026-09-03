@@ -868,10 +868,16 @@ function DisplayConversationEntry({
     );
 
     if (isPendingApprovalStatus(status)) {
+      // A question is answered by picking an option rather than approved/denied.
+      const questions =
+        entryType.action_type.action === 'user_question'
+          ? entryType.action_type.questions
+          : undefined;
       return (
         <PendingApprovalEntry
           pendingStatus={status}
           executionProcessId={executionProcessId}
+          questions={questions}
         >
           {content}
         </PendingApprovalEntry>

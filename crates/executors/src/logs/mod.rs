@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use workspace_utils::approvals::{ApprovalStatus, QuestionOption};
+use workspace_utils::approvals::{ApprovalStatus, QuestionSpec};
 
 pub mod plain_text_processor;
 pub mod stderr_processor;
@@ -225,15 +225,11 @@ pub enum ActionType {
     PlanPresentation {
         plan: String,
     },
-    /// A multiple-choice question the agent is asking the user. Rendered as an
-    /// answerable card while the accompanying `ToolStatus` is `PendingApproval`.
+    /// One or more multiple-choice questions the agent is asking the user.
+    /// Rendered as an answerable card while the accompanying `ToolStatus` is
+    /// `PendingApproval`. A single tool call may batch several questions.
     UserQuestion {
-        /// Short label for the question, used as the card title.
-        header: String,
-        question: String,
-        options: Vec<QuestionOption>,
-        #[serde(default)]
-        multi_select: bool,
+        questions: Vec<QuestionSpec>,
     },
     TodoManagement {
         todos: Vec<TodoItem>,

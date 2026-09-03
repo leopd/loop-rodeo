@@ -7,7 +7,12 @@ import {
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
-import type { ApprovalStatus, ToolStatus } from 'shared/types';
+import type {
+  ApprovalStatus,
+  QuestionAnswer,
+  QuestionSpec,
+  ToolStatus,
+} from 'shared/types';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -31,6 +36,12 @@ const DEFAULT_DENIAL_REASON = 'User denied this tool use request.';
 interface PendingApprovalEntryProps {
   pendingStatus: Extract<ToolStatus, { status: 'pending_approval' }>;
   executionProcessId?: string;
+  /**
+   * Present when the pending tool is a question rather than a permission
+   * request. Questions are answered by picking an option, not approved/denied.
+   * A batched call asks several at once; they are answered in order.
+   */
+  questions?: QuestionSpec[];
   children: ReactNode;
 }
 
@@ -171,9 +182,13 @@ function DenyReasonForm({
 const PendingApprovalEntry = ({
   pendingStatus,
   executionProcessId,
+  questions,
   children,
 }: PendingApprovalEntryProps) => {
   const [isResponding, setIsResponding] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [answers, setAnswers] = useState<QuestionAnswer[]>([]);
+  const current = questions?.[answers.length];
   const [hasResponded, setHasResponded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -274,6 +289,60 @@ const PendingApprovalEntry = ({
     [disabled, executionProcessId, pendingStatus.approval_id, clear]
   );
 
+  // Records the answer to the current question, then advances to the next one
+  // or submits once every question in the batch has an answer.
+  const answer = useCallback(
+    async (selectedLabels: string[], freeText?: string) => {
+      if (disabled || !questions || !current) return;
+      if (!executionProcessId) {
+        setError('Missing executionProcessId');
+        return;
+      }
+
+      const next: QuestionAnswer[] = [
+        ...answers,
+        {
+          header: current.header,
+          selected: selectedLabels,
+          free_text: freeText,
+        },
+      ];
+
+      setSelected([]);
+      if (next.length < questions.length) {
+        setAnswers(next);
+        clear();
+        return;
+      }
+
+      setIsResponding(true);
+      setError(null);
+
+      try {
+        await approvalsApi.respond(pendingStatus.approval_id, {
+          execution_process_id: executionProcessId,
+          status: { status: 'answered', answers: next },
+        });
+        setHasResponded(true);
+        clear();
+      } catch (e: unknown) {
+        console.error('Answer respond failed:', e);
+        setError(e instanceof Error ? e.message : 'Failed to send answer');
+      } finally {
+        setIsResponding(false);
+      }
+    },
+    [
+      disabled,
+      questions,
+      current,
+      answers,
+      executionProcessId,
+      pendingStatus.approval_id,
+      clear,
+    ]
+  );
+
   const handleApprove = useCallback(() => respond(true), [respond]);
   const handleStartDeny = useCallback(() => {
     if (disabled) return;
@@ -288,8 +357,13 @@ const PendingApprovalEntry = ({
 
   const handleSubmitDeny = useCallback(() => {
     const trimmed = denyReason.trim();
+    if (current) {
+      // For a question the typed text is the answer, not a denial reason.
+      answer(selected, trimmed || undefined);
+      return;
+    }
     respond(false, trimmed || DEFAULT_DENIAL_REASON);
-  }, [denyReason, respond]);
+  }, [denyReason, respond, current, answer, selected]);
 
   const triggerDeny = useCallback(
     (event?: KeyboardEvent) => {
@@ -324,18 +398,75 @@ const PendingApprovalEntry = ({
               <div className="flex items-center gap-1.5">
                 {!isEnteringReason && (
                   <span className="text-muted-foreground">
-                    Would you like to approve this?
+                    {current
+                      ? `${
+                          questions && questions.length > 1
+                            ? `${current.header} (${answers.length + 1}/${questions.length}) - `
+                            : ''
+                        }${
+                          current.multi_select
+                            ? 'select all that apply:'
+                            : 'your answer:'
+                        }`
+                      : 'Would you like to approve this?'}
                   </span>
                 )}
               </div>
-              {!isEnteringReason && (
-                <ActionButtons
-                  disabled={disabled}
-                  isResponding={isResponding}
-                  onApprove={handleApprove}
-                  onStartDeny={handleStartDeny}
-                />
-              )}
+              {!isEnteringReason &&
+                (current ? (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {current.options.map((option, i) => (
+                      <Button
+                        key={option.label}
+                        size="sm"
+                        variant={
+                          current.multi_select &&
+                          selected.includes(option.label)
+                            ? 'default'
+                            : 'outline'
+                        }
+                        disabled={disabled}
+                        onClick={() => {
+                          if (current.multi_select) {
+                            setSelected((prev) =>
+                              prev.includes(option.label)
+                                ? prev.filter((l) => l !== option.label)
+                                : [...prev, option.label]
+                            );
+                          } else {
+                            answer([option.label]);
+                          }
+                        }}
+                      >
+                        {i + 1}. {option.label}
+                      </Button>
+                    ))}
+                    {current.multi_select && (
+                      <Button
+                        size="sm"
+                        disabled={disabled || selected.length === 0}
+                        onClick={() => answer(selected)}
+                      >
+                        Submit
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled}
+                      onClick={handleStartDeny}
+                    >
+                      Other…
+                    </Button>
+                  </div>
+                ) : (
+                  <ActionButtons
+                    disabled={disabled}
+                    isResponding={isResponding}
+                    onApprove={handleApprove}
+                    onStartDeny={handleStartDeny}
+                  />
+                ))}
             </div>
 
             {error && (

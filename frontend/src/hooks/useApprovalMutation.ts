@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { approvalsApi } from '@/lib/api';
+import type { QuestionAnswer } from 'shared/types';
 
 interface ApproveParams {
   approvalId: string;
@@ -11,10 +12,8 @@ interface DenyParams extends ApproveParams {
 }
 
 interface AnswerParams extends ApproveParams {
-  /** Labels of the options the user picked. */
-  selected: string[];
-  /** A typed answer, which may accompany or replace the selected options. */
-  freeText?: string;
+  /** One entry per question in the batch, in the order they were asked. */
+  answers: QuestionAnswer[];
 }
 
 export function useApprovalMutation() {
@@ -44,15 +43,10 @@ export function useApprovalMutation() {
   });
 
   const answerMutation = useMutation({
-    mutationFn: ({
-      approvalId,
-      executionProcessId,
-      selected,
-      freeText,
-    }: AnswerParams) =>
+    mutationFn: ({ approvalId, executionProcessId, answers }: AnswerParams) =>
       approvalsApi.respond(approvalId, {
         execution_process_id: executionProcessId,
-        status: { status: 'answered', selected, free_text: freeText },
+        status: { status: 'answered', answers },
       }),
     onError: (err) => {
       console.error('Failed to answer question:', err);

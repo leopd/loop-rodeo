@@ -20,7 +20,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 use workspace_utils::{
-    approvals::{ApprovalStatus, QuestionOption},
+    approvals::{ApprovalStatus, QuestionOption, QuestionSpec},
     diff::create_unified_diff,
     log_msg::LogMsg,
     msg_store::MsgStore,
@@ -812,37 +812,24 @@ impl ClaudeLogProcessor {
             ClaudeToolData::ExitPlanMode { plan } => {
                 ActionType::PlanPresentation { plan: plan.clone() }
             }
-            // Claude can batch several questions into one call; VK answers them as a
-            // single card, so the extras are folded into the question text.
-            ClaudeToolData::AskUserQuestion { questions } => {
-                let first = questions.first();
-                let question = match questions.len() {
-                    0 | 1 => first.map(|q| q.question.clone()).unwrap_or_default(),
-                    _ => questions
-                        .iter()
-                        .map(|q| format!("- {}", q.question))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                };
-                ActionType::UserQuestion {
-                    header: first
-                        .and_then(|q| q.header.clone())
-                        .unwrap_or_else(|| "Question".to_string()),
-                    question,
-                    options: first
-                        .map(|q| {
-                            q.options
-                                .iter()
-                                .map(|o| QuestionOption {
-                                    label: o.label.clone(),
-                                    description: o.description.clone(),
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    multi_select: first.map(|q| q.multi_select).unwrap_or(false),
-                }
-            }
+            ClaudeToolData::AskUserQuestion { questions } => ActionType::UserQuestion {
+                questions: questions
+                    .iter()
+                    .map(|q| QuestionSpec {
+                        header: q.header.clone().unwrap_or_else(|| "Question".to_string()),
+                        question: q.question.clone(),
+                        options: q
+                            .options
+                            .iter()
+                            .map(|o| QuestionOption {
+                                label: o.label.clone(),
+                                description: o.description.clone(),
+                            })
+                            .collect(),
+                        multi_select: q.multi_select,
+                    })
+                    .collect(),
+            },
             ClaudeToolData::NotebookEdit { .. } => ActionType::Tool {
                 tool_name: "NotebookEdit".to_string(),
                 arguments: Some(serde_json::to_value(tool_data).unwrap_or(serde_json::Value::Null)),
@@ -1548,7 +1535,14 @@ impl ClaudeLogProcessor {
                 _ => tool_data.get_name().to_string(),
             },
             ActionType::PlanPresentation { plan } => plan.clone(),
-            ActionType::UserQuestion { question, .. } => question.clone(),
+            ActionType::UserQuestion { questions } => match questions.as_slice() {
+                [single] => single.question.clone(),
+                many => many
+                    .iter()
+                    .map(|q| format!("- {}", q.question))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            },
             ActionType::TodoManagement { .. } => "TODO list updated".to_string(),
             ActionType::Other { description: _ } => match tool_data {
                 ClaudeToolData::LS { path } => {
@@ -2444,21 +2438,59 @@ mod tests {
 
         let action_type = ClaudeLogProcessor::extract_action_type(&tool_data, "/tmp/worktree");
         match action_type {
-            ActionType::UserQuestion {
-                header,
-                question,
-                options,
-                multi_select,
-            } => {
-                assert_eq!(header, "Auth method");
-                assert_eq!(question, "Which authentication approach do you want?");
-                assert!(!multi_select);
-                assert_eq!(options.len(), 2);
-                assert_eq!(options[0].label, "Session cookies");
-                assert_eq!(options[1].description.as_deref(), Some("Stateless tokens"));
+            ActionType::UserQuestion { questions } => {
+                assert_eq!(questions.len(), 1);
+                let q = &questions[0];
+                assert_eq!(q.header, "Auth method");
+                assert_eq!(q.question, "Which authentication approach do you want?");
+                assert!(!q.multi_select);
+                assert_eq!(q.options.len(), 2);
+                assert_eq!(q.options[0].label, "Session cookies");
+                assert_eq!(
+                    q.options[1].description.as_deref(),
+                    Some("Stateless tokens")
+                );
             }
             other => panic!("expected UserQuestion, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_batched_questions_are_all_preserved() {
+        // Claude may batch several questions into one call. Every question must
+        // survive with its own options, or the user cannot answer the later ones.
+        let tool_data: ClaudeToolData = serde_json::from_value(serde_json::json!({
+            "name": "AskUserQuestion",
+            "input": {
+                "questions": [
+                    {
+                        "question": "Which auth?",
+                        "header": "Auth method",
+                        "multiSelect": false,
+                        "options": [{"label": "JWT"}, {"label": "Cookies"}]
+                    },
+                    {
+                        "question": "Which datastores?",
+                        "header": "Storage",
+                        "multiSelect": true,
+                        "options": [{"label": "Postgres"}, {"label": "Redis"}, {"label": "S3"}]
+                    }
+                ]
+            },
+        }))
+        .expect("batched AskUserQuestion should deserialize");
+
+        let action_type = ClaudeLogProcessor::extract_action_type(&tool_data, "/tmp/worktree");
+        let ActionType::UserQuestion { questions } = action_type else {
+            panic!("expected UserQuestion, got {action_type:?}");
+        };
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].header, "Auth method");
+        assert!(!questions[0].multi_select);
+        assert_eq!(questions[1].header, "Storage");
+        assert!(questions[1].multi_select);
+        assert_eq!(questions[1].options.len(), 3);
+        assert_eq!(questions[1].options[2].label, "S3");
     }
 
     #[test]
@@ -2958,5 +2990,29 @@ mod tests {
         let control_request_json = r#"{"type":"control_request","request_id":"f559d907-b139-475b-addd-79c05591eb99","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"./gradlew :web:testApi","timeout":300000,"description":"Run API tests"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"./gradlew :web:testApi:"}],"behavior":"allow","destination":"localSettings"}],"tool_use_id":"toolu_014PR3WXsJfiftSCbjcjEbeM"}}"#;
         let parsed: ClaudeJson = serde_json::from_str(control_request_json).unwrap();
         assert!(matches!(parsed, ClaudeJson::ControlRequest { .. }));
+    }
+}
+
+#[cfg(test)]
+mod wire_format_tests {
+    use super::*;
+
+    #[test]
+    fn real_tool_use_content_block_normalizes_to_user_question() {
+        // Verbatim tool_use content block captured from the VK execution log,
+        // including the `caller` field the CLI adds.
+        let raw = r#"{"type":"tool_use","id":"toolu_013xxCXyTaghk3fPUynTguqG","name":"AskUserQuestion","input":{"questions":[{"question":"Which executor should I wire up next?","header":"Next executor","multiSelect":false,"options":[{"label":"OpenCode","description":"d1"},{"label":"ACP agents","description":"d2"}]}]},"caller":{"type":"direct"}}"#;
+        let item: ClaudeContentItem =
+            serde_json::from_str(raw).expect("content block should deserialize");
+        let ClaudeContentItem::ToolUse { tool_data, .. } = &item else {
+            panic!("expected ToolUse, got {item:?}");
+        };
+        println!("get_name = {}", tool_data.get_name());
+        let action = ClaudeLogProcessor::extract_action_type(tool_data, "/tmp/wt");
+        println!("action = {action:?}");
+        assert!(
+            matches!(action, ActionType::UserQuestion { .. }),
+            "expected UserQuestion, got {action:?}"
+        );
     }
 }

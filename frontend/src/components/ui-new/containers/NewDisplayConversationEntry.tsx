@@ -7,7 +7,7 @@ import {
   ToolStatus,
   ToolResult,
   TodoItem,
-  QuestionOption,
+  QuestionSpec,
   type RepoWithTargetBranch,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
@@ -191,10 +191,7 @@ function renderToolUseEntry(
   if (action_type.action === 'user_question') {
     return (
       <QuestionEntry
-        header={action_type.header}
-        question={action_type.question}
-        options={action_type.options}
-        multiSelect={action_type.multi_select}
+        questions={action_type.questions}
         expansionKey={expansionKey}
         workspaceId={taskAttempt?.id}
         status={status}
@@ -515,18 +512,12 @@ function PlanEntry({
  * the answer is outstanding.
  */
 function QuestionEntry({
-  header,
-  question,
-  options,
-  multiSelect,
+  questions,
   expansionKey,
   workspaceId,
   status,
 }: {
-  header: string;
-  question: string;
-  options: QuestionOption[];
-  multiSelect: boolean;
+  questions: QuestionSpec[];
   expansionKey: string;
   workspaceId: string | undefined;
   status: ToolStatus;
@@ -538,10 +529,7 @@ function QuestionEntry({
 
   return (
     <ChatQuestionCard
-      header={header}
-      question={question}
-      options={options}
-      multiSelect={multiSelect}
+      questions={questions}
       expanded={expanded}
       onToggle={toggle}
       workspaceId={workspaceId}

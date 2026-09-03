@@ -18,7 +18,7 @@ import {
   type Session,
   type TodoItem,
   type TokenUsageInfo,
-  type QuestionOption,
+  type QuestionSpec,
 } from 'shared/types';
 import type { LocalImageMetadata } from '@/components/ui/wysiwyg/context/task-attempt-context';
 import { formatDateShortWithTime } from '@/utils/date';
@@ -123,15 +123,20 @@ interface ApprovalModeProps {
 
 interface QuestionModeProps {
   isActive: boolean;
-  /** Short label for the question, shown above the input. */
-  header: string;
-  options: QuestionOption[];
-  multiSelect: boolean;
+  /**
+   * A batched call asks several questions at once. They are answered one at a
+   * time so the option row stays legible; `current` is the one in play.
+   */
+  current: QuestionSpec;
+  /** 0-based index of `current` within the batch. */
+  index: number;
+  /** Total questions in the batch. */
+  total: number;
   /** Labels currently selected (multi-select only); controlled by the container. */
   selected: string[];
   /** Toggles an option in the multi-select selection. */
   onToggleOption: (label: string) => void;
-  /** Submits the answer. `selected` holds the chosen option labels. */
+  /** Records the answer to the current question and advances, or submits if last. */
   onAnswer: (selected: string[]) => void;
   isSubmitting: boolean;
   isTimedOut: boolean;
@@ -255,7 +260,9 @@ export function SessionChatBox({
       : isInApprovalMode
         ? 'Provide feedback to request changes...'
         : isInQuestionMode
-          ? 'Pick an option, or type your own answer...'
+          ? questionMode && questionMode.total > 1
+            ? `${questionMode.current.header} (${questionMode.index + 1}/${questionMode.total}) - pick an option, or type your own answer...`
+            : 'Pick an option, or type your own answer...'
           : session.isNewSessionMode
             ? 'Start a new conversation...'
             : 'Continue working on this task...';
@@ -386,13 +393,15 @@ export function SessionChatBox({
         );
       }
 
-      const multiSelect = questionMode?.multiSelect ?? false;
+      const multiSelect = questionMode?.current.multi_select ?? false;
       const hasTypedAnswer = editor.value.trim().length > 0;
       const selected = questionMode?.selected ?? [];
+      const isLast =
+        questionMode != null && questionMode.index === questionMode.total - 1;
 
       return (
         <>
-          {questionMode?.options.map((option, i) => (
+          {questionMode?.current.options.map((option, i) => (
             <PrimaryButton
               key={option.label}
               variant={
@@ -420,7 +429,11 @@ export function SessionChatBox({
                 (selected.length === 0 && !hasTypedAnswer)
               }
               actionIcon={questionMode?.isSubmitting ? 'spinner' : undefined}
-              value={t('conversation.actions.answer')}
+              value={
+                isLast
+                  ? t('conversation.actions.answer')
+                  : t('conversation.actions.next')
+              }
             />
           )}
         </>

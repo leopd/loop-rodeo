@@ -6,6 +6,7 @@ import {
   type Session,
   type ToolStatus,
   type BaseCodingAgent,
+  type QuestionAnswer,
 } from 'shared/types';
 import { useAttemptExecution } from '@/hooks/useAttemptExecution';
 import { useAttemptRepo } from '@/hooks/useAttemptRepo';
@@ -180,14 +181,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           approvalId: status.approval_id,
           timeoutAt: status.timeout_at,
           executionProcessId: entry.executionProcessId,
-          question:
-            action.action === 'user_question'
-              ? {
-                  header: action.header,
-                  options: action.options,
-                  multiSelect: action.multi_select,
-                }
-              : null,
+          questions:
+            action.action === 'user_question' ? action.questions : null,
         };
       }
     }
@@ -670,55 +665,84 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     onScrollToBottom,
   ]);
 
-  // Multi-select questions accumulate choices until the user submits. Keyed by
-  // approval id so a new question always starts from an empty selection.
-  const [questionSelection, setQuestionSelection] = useState<{
+  // Answering a batched question is sequential: the user answers one question,
+  // it is recorded, and the box advances to the next. Keyed by approval id so a
+  // new question always starts clean.
+  const [questionProgress, setQuestionProgress] = useState<{
     approvalId: string;
+    answers: QuestionAnswer[];
     selected: string[];
   } | null>(null);
 
-  const selectedOptions =
-    questionSelection &&
-    questionSelection.approvalId === pendingApproval?.approvalId
-      ? questionSelection.selected
-      : [];
+  const progress =
+    questionProgress &&
+    questionProgress.approvalId === pendingApproval?.approvalId
+      ? questionProgress
+      : null;
+  const answeredCount = progress?.answers.length ?? 0;
+  const selectedOptions = progress?.selected ?? [];
 
   const handleToggleQuestionOption = useCallback(
     (label: string) => {
       const approvalId = pendingApproval?.approvalId;
       if (!approvalId) return;
-      setQuestionSelection((prev) => {
-        const current = prev?.approvalId === approvalId ? prev.selected : [];
+      setQuestionProgress((prev) => {
+        const base =
+          prev && prev.approvalId === approvalId
+            ? prev
+            : { approvalId, answers: [], selected: [] };
         return {
-          approvalId,
-          selected: current.includes(label)
-            ? current.filter((l) => l !== label)
-            : [...current, label],
+          ...base,
+          selected: base.selected.includes(label)
+            ? base.selected.filter((l) => l !== label)
+            : [...base.selected, label],
         };
       });
     },
     [pendingApproval?.approvalId]
   );
 
-  // Handle answering a question. `selected` holds chosen option labels; any text
-  // typed in the box is sent alongside them as a free-form answer.
+  // Records the answer to the current question, then either advances to the next
+  // one or submits the whole batch.
   const handleAnswerQuestion = useCallback(
     async (selected: string[]) => {
-      if (!pendingApproval) return;
+      const approvalId = pendingApproval?.approvalId;
+      const questions = pendingApproval?.questions;
+      if (!approvalId || !questions) return;
+
       const freeText = localMessage.trim();
       if (selected.length === 0 && !freeText) return;
 
+      const current = questions[answeredCount];
+      if (!current) return;
+
+      const answers: QuestionAnswer[] = [
+        ...(progress?.answers ?? []),
+        {
+          header: current.header,
+          selected,
+          free_text: freeText || undefined,
+        },
+      ];
+
+      // Clear the typed answer either way - it belonged to the question just
+      // answered, not to the next one.
+      cancelDebouncedSave();
+      setLocalMessage('');
+      await clearDraft();
+
+      if (answers.length < questions.length) {
+        setQuestionProgress({ approvalId, answers, selected: [] });
+        return;
+      }
+
       try {
         await answerAsync({
-          approvalId: pendingApproval.approvalId,
+          approvalId,
           executionProcessId: pendingApproval.executionProcessId,
-          selected,
-          freeText: freeText || undefined,
+          answers,
         });
-        cancelDebouncedSave();
-        setLocalMessage('');
-        setQuestionSelection(null);
-        await clearDraft();
+        setQuestionProgress(null);
 
         // Invalidate workspace summary cache to update sidebar
         queryClient.invalidateQueries({ queryKey: workspaceSummaryKeys.all });
@@ -730,6 +754,8 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     [
       pendingApproval,
       localMessage,
+      answeredCount,
+      progress,
       answerAsync,
       cancelDebouncedSave,
       setLocalMessage,
@@ -874,12 +900,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           : undefined
       }
       questionMode={
-        pendingApproval?.question
+        pendingApproval?.questions?.[answeredCount]
           ? {
               isActive: true,
-              header: pendingApproval.question.header,
-              options: pendingApproval.question.options,
-              multiSelect: pendingApproval.question.multiSelect,
+              current: pendingApproval.questions[answeredCount],
+              index: answeredCount,
+              total: pendingApproval.questions.length,
               selected: selectedOptions,
               onToggleOption: handleToggleQuestionOption,
               onAnswer: handleAnswerQuestion,
@@ -890,7 +916,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
           : undefined
       }
       approvalMode={
-        pendingApproval && !pendingApproval.question
+        pendingApproval && !pendingApproval.questions
           ? {
               isActive: true,
               onApprove: handleApprove,

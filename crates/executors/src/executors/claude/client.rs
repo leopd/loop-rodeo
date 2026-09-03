@@ -183,10 +183,26 @@ impl ClaudeAgentClient {
             })?)
             .await?;
 
-        let message = match status.answer_text() {
-            Some(answer) => format!("{QUESTION_ANSWER_PREFIX}{answer}"),
-            // Denied/timed out/anything else: the user declined to answer.
-            None => QUESTION_UNANSWERED.to_string(),
+        // A question can still be resolved through the plain approve/deny controls
+        // (an older client, or a UI that does not render the question). Treat those
+        // as answers where they carry meaning rather than discarding the response.
+        let message = match &status {
+            ApprovalStatus::Answered { .. } => status
+                .answer_text()
+                .map(|answer| format!("{QUESTION_ANSWER_PREFIX}{answer}"))
+                .unwrap_or_else(|| QUESTION_UNANSWERED.to_string()),
+            // Denial text is the user typing an answer in their own words.
+            ApprovalStatus::Denied { reason } => {
+                match reason.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+                    Some(text) => format!("{QUESTION_ANSWER_PREFIX}{text}"),
+                    None => QUESTION_UNANSWERED.to_string(),
+                }
+            }
+            // A bare "approve" carries no choice, so there is nothing to report
+            // beyond the fact that the user did not pick an option.
+            ApprovalStatus::Approved | ApprovalStatus::TimedOut | ApprovalStatus::Pending => {
+                QUESTION_UNANSWERED.to_string()
+            }
         };
 
         Ok(PermissionResult::Deny {

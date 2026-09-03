@@ -61,6 +61,8 @@ fn generate_types_content() -> String {
         db::models::merge::PullRequestInfo::decl(),
         utils::approvals::ApprovalStatus::decl(),
         utils::approvals::QuestionOption::decl(),
+        utils::approvals::QuestionSpec::decl(),
+        utils::approvals::QuestionAnswer::decl(),
         utils::approvals::CreateApprovalRequest::decl(),
         utils::approvals::ApprovalResponse::decl(),
         utils::diff::Diff::decl(),
