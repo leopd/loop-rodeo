@@ -756,6 +756,8 @@ export function GeneralSettings() {
         </CardContent>
       </Card>
 
+      {/* DOA: the Workspaces beta UI is deprecated-on-arrival. The toggle stays so
+          existing opt-ins can switch back, but the beta UI is unmaintained. */}
       <Card>
         <CardHeader>
           <CardTitle>{t('settings.general.beta.title')}</CardTitle>

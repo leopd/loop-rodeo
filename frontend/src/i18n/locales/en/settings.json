@@ -277,8 +277,8 @@
         "title": "Beta Features",
         "description": "Try out experimental features before they're released.",
         "workspaces": {
-          "label": "Enable Workspaces Beta",
-          "helper": "Use the new workspaces interface when viewing task attempts. Tasks will open in task view first, and attempts will open in the new workspaces view."
+          "label": "Enable Workspaces Beta (deprecated)",
+          "helper": "Deprecated and no longer maintained — we're focusing on the classic Kanban interface. Leave this off unless you specifically need the old workspaces view: when enabled, tasks open in task view first and attempts open in the workspaces view."
         }
       }
     },

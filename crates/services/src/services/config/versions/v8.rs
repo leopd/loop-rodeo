@@ -52,8 +52,15 @@ pub struct Config {
     pub pr_auto_description_enabled: bool,
     #[serde(default)]
     pub pr_auto_description_prompt: Option<String>,
+    /// DOA: opts into the Workspaces beta UI (`frontend/src/**/ui-new`), which is
+    /// deprecated-on-arrival. We ship the classic projects + Kanban UI; this stays
+    /// false by default and the beta UI is not maintained. Kept for config
+    /// compatibility — see the "UI direction" section in the root AGENTS.md.
     #[serde(default)]
     pub beta_workspaces: bool,
+    /// Vestigial: tracked whether the Workspaces beta invitation had been shown.
+    /// That invitation has been removed — nothing reads this any more. Kept only so
+    /// existing config files continue to deserialize.
     #[serde(default)]
     pub beta_workspaces_invitation_sent: bool,
     #[serde(default = "default_commit_reminder_enabled")]

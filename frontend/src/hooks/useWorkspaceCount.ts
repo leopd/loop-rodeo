@@ -9,6 +9,11 @@ type Options = {
   enabled?: boolean;
 };
 
+/**
+ * Currently unused: this only ever gated the Workspaces beta invitation, which we
+ * removed along with the rest of the DOA new-UI push. Kept as a thin wrapper over
+ * the attempt-count endpoint in case something else needs it.
+ */
 export function useWorkspaceCount(opts?: Options) {
   const enabled = opts?.enabled ?? true;
 

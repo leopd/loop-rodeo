@@ -10,6 +10,12 @@ import NiceModal, { useModal } from '@ebay/nice-modal-react';
 import { defineModal, type NoProps } from '@/lib/modals';
 import { useTranslation } from 'react-i18next';
 
+/**
+ * DOA — NO LONGER SHOWN. This invited users into the Workspaces beta UI, which is
+ * deprecated-on-arrival; we removed the invitation from ProjectTasks rather than
+ * push anyone into it. The component is kept (deleting it is churn we don't want)
+ * but nothing renders it. Don't wire it back up.
+ */
 const BetaWorkspacesDialogImpl = NiceModal.create<NoProps>(() => {
   const modal = useModal();
   const { t } = useTranslation('common');

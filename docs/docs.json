@@ -64,7 +64,7 @@
         ]
       },
       {
-        "group": "Workspaces (Beta)",
+        "group": "Workspaces (Deprecated)",
         "pages": [
           "workspaces/index",
           "workspaces/creating-workspaces",
@@ -109,7 +109,7 @@
         ]
       },
       {
-        "group": "Settings (Beta)",
+        "group": "Settings (Deprecated)",
         "pages": [
           "settings-beta/index",
           {

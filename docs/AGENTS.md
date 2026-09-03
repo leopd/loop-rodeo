@@ -12,6 +12,11 @@ You are an AI writing assistant specialised in creating exceptional technical do
 - Config: docs.json for navigation, theme, settings
 - Components: Mintlify components
 
+## Product direction: document the classic UI
+- The product's classic projects + Kanban UI is what we support; document it, and treat it as the default experience in examples and screenshots.
+- `docs/workspaces/**` covers the **Workspaces UI, which is deprecated-on-arrival** — unmaintained and off by default. Those pages are kept for existing beta users only. Don't write new Workspaces content, and don't route readers there as the recommended path; every page in that section carries a deprecation `<Warning>`.
+- See the "UI direction" section of the repository root `AGENTS.md` for the engineering-side policy.
+
 ## Core writing principles
 
 ### Language and style requirements

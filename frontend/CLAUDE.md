@@ -1,5 +1,11 @@
 ## New Design System Styling Guidelines
 
+> **⚠️ DOA — reference only.** The "new design" (Workspaces / `ui-new`) is
+> deprecated-on-arrival. We are focusing on the classic projects + Kanban UI, which
+> uses the legacy design system (`src/styles/legacy`, `tailwind.legacy.config.js`,
+> scoped to `.legacy-design`), not the tokens below. Keep this page for reading existing `ui-new` code; don't build new
+> screens with it. See the "UI direction" section in the root `AGENTS.md`.
+
 ### CSS Variables & Tailwind Config
 
 The new design uses custom CSS variables defined in `src/styles/new/index.css` and configured in `tailwind.new.config.js`. All styles are scoped to the `.new-design` class.

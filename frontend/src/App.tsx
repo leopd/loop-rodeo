@@ -139,7 +139,7 @@ function AppContent() {
       <ThemeProvider initialTheme={config?.theme || ThemeMode.SYSTEM}>
         <SearchProvider>
           <SentryRoutes>
-            {/* ========== LEGACY DESIGN ROUTES ========== */}
+            {/* ========== LEGACY DESIGN ROUTES (THE UI WE MAINTAIN) ========== */}
             {/* VS Code full-page logs route (outside NormalLayout for minimal UI) */}
             <Route
               path="/local-projects/:projectId/tasks/:taskId/attempts/:attemptId/full"
@@ -191,7 +191,12 @@ function AppContent() {
               />
             </Route>
 
-            {/* ========== NEW DESIGN ROUTES ========== */}
+            {/* ========== NEW DESIGN ROUTES (DOA — DEPRECATED) ==========
+                The Workspaces / "new design" UI is deprecated-on-arrival: we are
+                focusing on the legacy design routes above. These routes stay
+                mounted (removing them is churn we don't want) but are not
+                maintained — don't add or extend anything below.
+                See frontend/src/components/ui-new/README.md. */}
             {/* VS Code workspace route (standalone, no layout, no keyboard shortcuts) */}
             <Route
               path="/workspaces/:workspaceId/vscode"

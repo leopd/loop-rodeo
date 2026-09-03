@@ -15,10 +15,8 @@ import { tasksApi } from '@/lib/api';
 import type { RepoBranchStatus, Workspace } from 'shared/types';
 import { openTaskForm } from '@/lib/openTaskForm';
 import { FeatureShowcaseDialog } from '@/components/dialogs/global/FeatureShowcaseDialog';
-import { BetaWorkspacesDialog } from '@/components/dialogs/global/BetaWorkspacesDialog';
 import { showcases } from '@/config/showcases';
 import { useUserSystem } from '@/components/ConfigProvider';
-import { useWorkspaceCount } from '@/hooks/useWorkspaceCount';
 import { usePostHog } from 'posthog-js/react';
 
 import { useSearch } from '@/contexts/SearchContext';
@@ -215,37 +213,15 @@ export function ProjectTasks() {
     seenFeatures,
   ]);
 
-  // Beta workspaces invitation - only fetch count if invitation not yet sent
-  const shouldCheckBetaInvitation =
-    isLoaded && !config?.beta_workspaces_invitation_sent;
-  const { data: workspaceCount } = useWorkspaceCount({
-    enabled: shouldCheckBetaInvitation,
-  });
+  // The Workspaces beta invitation used to be shown here, prompting users with
+  // more than five workspaces to switch to the new UI. That UI is
+  // deprecated-on-arrival, so we no longer invite anyone into it: the only way in
+  // is the (deprecated) Settings toggle. BetaWorkspacesDialog is left in the tree
+  // but is no longer rendered from anywhere.
 
-  useEffect(() => {
-    if (!isLoaded) return;
-    if (config?.beta_workspaces_invitation_sent) return;
-    if (workspaceCount === undefined || workspaceCount <= 5) return;
-
-    BetaWorkspacesDialog.show().then((joinBeta) => {
-      BetaWorkspacesDialog.hide();
-      void updateAndSaveConfig({
-        beta_workspaces_invitation_sent: true,
-        beta_workspaces: joinBeta === true,
-      });
-      if (joinBeta === true) {
-        navigate('/workspaces');
-      }
-    });
-  }, [
-    isLoaded,
-    config?.beta_workspaces_invitation_sent,
-    workspaceCount,
-    updateAndSaveConfig,
-    navigate,
-  ]);
-
-  // Redirect beta users from old attempt URLs to the new workspaces UI
+  // DOA: redirect opted-in beta users from attempt URLs to the workspaces UI.
+  // The workspaces UI is deprecated-on-arrival; this only fires for the handful of
+  // users who already turned the flag on. Don't build on it.
   useEffect(() => {
     if (!isLoaded) return;
     if (!config?.beta_workspaces) return;
@@ -940,6 +916,7 @@ export function ProjectTasks() {
         </Alert>
       )}
 
+      {/* DOA: banner pointing beta opt-ins at the deprecated workspaces UI */}
       {config?.beta_workspaces && (
         <div className="mx-4 my-4 flex justify-center">
           <div className="max-w-2xl w-full p-3 border border-orange-500/30 bg-orange-500/5 rounded flex items-center gap-4">

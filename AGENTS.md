@@ -1,9 +1,42 @@
 # Repository Guidelines
 
+## ⚠️ UI direction: classic UI only, Workspaces beta is DOA
+
+This build ships two UIs. **We work on the classic UI. The new "Workspaces" UI is
+deprecated-on-arrival (DOA) and we are not investing in it.**
+
+- **Classic UI (the one we maintain)** — projects + Kanban board. Routes under
+  `/local-projects/...` and `/settings/...` (the "LEGACY DESIGN ROUTES" block in
+  `frontend/src/App.tsx`), pages in `frontend/src/pages` (e.g. `ProjectTasks.tsx`),
+  components in `frontend/src/components/{layout,panels,dialogs,tasks,...}`.
+  All new features, fixes, and tests go here.
+- **Workspaces / new UI (DOA — ignore)** — everything under
+  `frontend/src/components/ui-new/**` and `frontend/src/pages/ui-new/**`, plus the
+  "NEW DESIGN ROUTES" block in `frontend/src/App.tsx` (`/workspaces/...` and
+  `/projects/...`), gated by the `beta_workspaces` config flag
+  (`crates/services/src/services/config/versions/v8.rs`). It is off by default and
+  stays off. Nothing invites users into it — the "try the new UI" nav entries are
+  commented out and the beta invitation dialog is no longer shown; the Settings
+  toggle is the only way in. Don't add new entry points.
+
+Rules of thumb for agents working in this repo:
+
+- Do **not** add features to `ui-new`/`/workspaces`, and do not port classic-UI
+  changes into it. Leaving the two UIs out of sync is expected and fine.
+- Do **not** delete the `ui-new` code either — removing it is churn we don't want
+  right now. It stays compiling and dormant.
+- If a change to shared code (hooks, contexts, API clients, `shared/types.ts`)
+  breaks `ui-new`, do the minimum needed to keep the build/typecheck green; don't
+  redesign anything there.
+- Naming is inconsistent for historical reasons: the directory is `ui-new`, the
+  config flag is `beta_workspaces`, and i18n keys say `newUi`/`oldUi`/`tryNewUI`.
+  They all refer to the same DOA UI.
+
 ## Project Structure & Module Organization
 - `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote`.
 - `frontend/`: React + TypeScript app (Vite, Tailwind). Source in `frontend/src`.
 - `frontend/src/components/dialogs`: Dialog components for the frontend.
+- `frontend/src/components/ui-new/`, `frontend/src/pages/ui-new/`: DOA Workspaces beta UI — dormant, do not extend (see above).
 - `remote-frontend/`: Remote deployment frontend.
 - `shared/`: Generated TypeScript types (`shared/types.ts`). Do not edit directly.
 - `assets/`, `dev_assets_seed/`, `dev_assets/`: Packaged and local dev assets.
