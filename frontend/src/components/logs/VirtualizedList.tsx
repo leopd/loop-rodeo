@@ -19,10 +19,12 @@ import { TaskWithAttemptStatus } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import { ApprovalFormProvider } from '@/contexts/ApprovalFormContext';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
+import { useTurnCollapseStore } from '@/stores/useTurnCollapseStore';
 import {
-  useTurnCollapseStore,
-  type ConversationTurn,
-} from '@/stores/useTurnCollapseStore';
+  computeTurns,
+  filterEntries,
+  turnKeyOf,
+} from '@/lib/conversationTurns';
 
 interface VirtualizedListProps {
   attempt: WorkspaceWithSession;
@@ -88,57 +90,6 @@ const computeItemKey: VirtuosoMessageListProps<
   MessageListContext
 >['computeItemKey'] = ({ data }) => `l-${data.patchKey}`;
 
-const isUserMessage = (entry: PatchTypeWithKey) =>
-  entry.type === 'NORMALIZED_ENTRY' &&
-  entry.content.entry_type.type === 'user_message';
-
-/** Entries that render nothing, so they shouldn't inflate the hidden count. */
-const isInvisible = (entry: PatchTypeWithKey) =>
-  entry.type === 'NORMALIZED_ENTRY' &&
-  entry.content.entry_type.type === 'token_usage_info';
-
-/**
- * Split the flat entry list into turns: each user message opens a turn that
- * owns every following entry until the next user message. Entries before the
- * first user message (setup script output and friends) belong to no turn and
- * are never collapsible.
- */
-const computeTurns = (entries: PatchTypeWithKey[]): ConversationTurn[] => {
-  const turns: ConversationTurn[] = [];
-  for (const entry of entries) {
-    if (isUserMessage(entry)) {
-      turns.push({ key: entry.patchKey, hiddenCount: 0 });
-    } else if (turns.length > 0 && !isInvisible(entry)) {
-      turns[turns.length - 1].hiddenCount++;
-    }
-  }
-  return turns;
-};
-
-const filterEntries = (
-  entries: PatchTypeWithKey[],
-  collapsed: Record<string, boolean>
-): PatchTypeWithKey[] => {
-  let turnKey: string | null = null;
-  return entries.filter((entry) => {
-    if (isUserMessage(entry)) {
-      turnKey = entry.patchKey;
-      return true;
-    }
-    return !(turnKey && collapsed[turnKey]);
-  });
-};
-
-/** The user message whose turn owns `key`, or null if it precedes every turn. */
-const turnKeyOf = (entries: PatchTypeWithKey[], key: string): string | null => {
-  let turnKey: string | null = null;
-  for (const entry of entries) {
-    if (isUserMessage(entry)) turnKey = entry.patchKey;
-    if (entry.patchKey === key) return turnKey;
-  }
-  return null;
-};
-
 const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
   const [channelData, setChannelData] =
     useState<DataWithScrollModifier<PatchTypeWithKey> | null>(null);
@@ -174,10 +125,16 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     addType: AddEntryType,
     newLoading: boolean
   ) => {
-    let scrollModifier: ScrollModifier = InitialDataScrollModifier;
+    // While the first payload is still arriving, land at the end. Afterwards
+    // only follow output that's actually being produced — a historic backfill
+    // must not yank the viewport (or a collapse anchor) down to the bottom.
+    let scrollModifier: ScrollModifier | undefined = InitialDataScrollModifier;
 
-    if ((addType === 'running' || addType === 'plan') && !loading) {
-      scrollModifier = AutoScrollToBottom;
+    if (!loading) {
+      scrollModifier =
+        addType === 'running' || addType === 'plan'
+          ? AutoScrollToBottom
+          : undefined;
     }
 
     rawEntriesRef.current = newEntries;
@@ -217,6 +174,11 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
 
     setChannelData({
       data,
+      // No anchor means we genuinely don't know where the user was looking —
+      // the list reports its visible range asynchronously, so two quick clicks
+      // can leave the range describing the previous, taller list. Re-filter
+      // without moving rather than falling back to "scroll to the end", which
+      // throws the viewport to the last prompt for no reason the user can see.
       scrollModifier:
         index >= 0
           ? {
@@ -230,7 +192,7 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
               // offsets from them, so items land off-screen.
               purgeItemSizes: true,
             }
-          : InitialDataScrollModifier,
+          : undefined,
     });
   }, [revision, collapsed, anchorKey]);
 

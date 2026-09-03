@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -86,6 +86,9 @@ const virtuosoProps = () => {
 };
 
 beforeEach(() => {
+  // Vitest runs without globals, so RTL never registers its automatic cleanup
+  // and components from earlier tests would stay mounted.
+  cleanup();
   stub.props.current = null;
   stub.scrollToIndex.mockClear();
   // Run scroll callbacks synchronously so tests don't have to wait a frame.
