@@ -52,6 +52,11 @@ pub struct Config {
     pub pr_auto_description_enabled: bool,
     #[serde(default)]
     pub pr_auto_description_prompt: Option<String>,
+    // Keep directory globs out of the doc comment below. ts-rs copies doc comments
+    // verbatim into `shared/types.ts`, where a glob ending in a star followed by a
+    // slash closes the generated block comment and leaves the whole file
+    // syntactically invalid — breaking `generate-types:check` and `tsc`. A plain
+    // `//` comment like this one is not copied, so warnings belong here.
     /// DOA: opts into the Workspaces beta UI (the `ui-new` directories under `frontend/src`), which is
     /// deprecated-on-arrival. We ship the classic projects + Kanban UI; this stays
     /// false by default and the beta UI is not maintained. Kept for config

@@ -199,6 +199,10 @@ pub enum SDKControlRequestType {
         hooks: Option<Value>,
     },
     Interrupt {},
+    /// Ask the CLI for the models this session may select. Answered using the
+    /// CLI's own credentials, so it works for OAuth subscribers as well as API
+    /// keys, and it honours any managed-settings allowlist.
+    ListModels {},
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

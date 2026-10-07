@@ -1,11 +1,50 @@
 ---
 name: update-claude-code-models
-description: Update vibe-kanban's Claude Code CLI version and model presets. Use when the user mentions updating Claude Code models, adding new Anthropic models, or when new Claude model versions are released.
+description: Update vibe-kanban's pinned Claude Code CLI version and its static fallback model presets. Use when the user mentions updating Claude Code models, adding new Anthropic models, bumping the pinned CLI, or when new Claude model versions are released.
 ---
 
 # Update Claude Code Models
 
 This skill documents how to update vibe-kanban's Claude Code executor to support new models.
+
+## Read this first: models are discovered at runtime
+
+**You usually do not need to add a model preset by hand.** At startup VK asks the
+pinned CLI for its selectable catalogue via a `list_models` control request
+(`ClaudeCode::discover_models` in `crates/executors/src/executors/claude.rs`) and
+synthesizes profile variants from the answer. This works for OAuth subscribers and API
+key users alike, so a newly released model appears on the next VK launch with no code
+change. See `docs/design/runtime-model-discovery.md`.
+
+What that leaves for this skill:
+
+1. **The pinned CLI version** — still a manual stability decision, and now the main
+   thing gating model availability (see below). This is the common reason to run this
+   skill.
+2. **The static fallback presets** in `default_profiles.json` — used only when the CLI
+   cannot be probed at all (not installed, or an override points at a CLI too old to
+   know `list_models`). Worth refreshing occasionally, but it is no longer what most
+   users see.
+
+### The pin is now the model gate
+
+The note below about there being "no client-side model allow-list" is still true of
+`--model` resolution, but discovery adds a wrinkle: the catalogue reflects what the
+*pinned* CLI will let you select. Models that exist server-side but need a newer CLI
+come back flagged `disabled` with a `cc-update-required-*` id. VK drops them and logs:
+
+```
+Claude Code reports 1 model(s) requiring a newer CLI than the pinned one: Fable 5.1 (disabled)
+```
+
+That log line is the signal to bump the pin. To see the current catalogue directly:
+
+```bash
+cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
+```
+
+Run it before and after a pin bump — it is also the regression check that the
+control-channel response shape hasn't moved.
 
 ## How Claude Code Models Work in VK
 
@@ -42,6 +81,9 @@ silently selects an old model. Full IDs are explicit and stable.
 > "latest".
 
 ## Step 1: Find the new model's API ID
+
+> Only needed for the static fallback list. If the model already shows up in the live
+> catalogue check above, discovery handles it and you can skip to Step 3.
 
 Look up the exact API model ID (e.g. on the Anthropic docs / model pages).
 Recent IDs follow `claude-<family>-<major>-<minor>`, e.g. `claude-opus-4-8`,
@@ -98,9 +140,10 @@ render `Object.keys(profiles)` directly into a dropdown, and never use a bare
 `_LOW/_MEDIUM/_HIGH` lets the comparator order them intuitively. After adding
 presets, verify the task chat box variant dropdown shows them sorted.
 
-## Step 3: (Optional) Bump the pinned CLI version
+## Step 3: Bump the pinned CLI version
 
-Only if you specifically need a newer CLI's behavior:
+Do this when you need a newer CLI's behaviour, or when the discovery log reports
+`cc-update-required-*` models you want to make selectable:
 
 ```bash
 npm view @anthropic-ai/claude-code version
@@ -114,6 +157,9 @@ Edit `base_command()` in `crates/executors/src/executors/claude.rs`, then
 ```bash
 # Check Rust compiles
 cargo check -p executors
+
+# Catalogue parsing + probe command shape
+cargo test -p executors --lib claude::tests
 
 # Frontend type/lint (if you touched toPrettyCase or types)
 pnpm run check && pnpm run lint
@@ -133,12 +179,13 @@ The `init` event should report the requested `model`.
 
 | Aspect | Cursor Agent | Claude Code |
 |--------|-------------|-------------|
-| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Add profile with full model ID (and optional effort env) |
-| Model resolution | Exact IDs from `--list-models` | Full IDs passed straight to API; no client allow-list |
-| CLI version role | n/a | Stability pin only; not a model gate. Bump deliberately, not to "latest" |
+| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Usually none — bump the pin if the catalogue reports gated models |
+| Runtime discovery | `cursor-agent --list-models` (needs auth) | `list_models` control request (any credentials) |
+| Model resolution | Exact IDs from `--list-models` | Aliases and full IDs from the catalogue, passed straight to the API |
+| CLI version role | n/a | Stability pin, and the gate on which models the catalogue offers. Bump deliberately, not to "latest" |
 | Thinking depth | Model variant (`-high`, `-max`) | `CLAUDE_CODE_EFFORT_LEVEL` env in profile |
 
 ## Files Changed
 
-1. `crates/executors/default_profiles.json` - Add/adjust `CLAUDE_CODE` profiles (full model IDs + effort env)
-2. `crates/executors/src/executors/claude.rs` - Only if deliberately bumping the pinned CLI version
+1. `crates/executors/src/executors/claude.rs` — `base_command()`, when deliberately bumping the pinned CLI version. Usually the only change needed.
+2. `crates/executors/default_profiles.json` — the static fallback `CLAUDE_CODE` profiles (full model IDs + effort env). Only reached when the CLI can't be probed.

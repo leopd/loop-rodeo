@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -16,7 +17,10 @@ use command_group::AsyncCommandGroup;
 use futures::StreamExt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+};
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 use workspace_utils::{
@@ -33,7 +37,10 @@ use self::{
         STOP_GIT_CHECK_CALLBACK_ID,
     },
     protocol::ProtocolPeer,
-    types::{ControlRequestType, ControlResponseType, PermissionMode},
+    types::{
+        CLIMessage, ControlRequestType, ControlResponseType, PermissionMode, SDKControlRequest,
+        SDKControlRequestType,
+    },
 };
 use crate::{
     approvals::ExecutorApprovalService,
@@ -92,11 +99,98 @@ pub struct ClaudeCode {
     approvals_service: Option<Arc<dyn ExecutorApprovalService>>,
 }
 
-/// Effort levels Claude Code accepts via `CLAUDE_CODE_EFFORT_LEVEL`.
-///
-/// Unlike Codex, the API doesn't report per-model effort support, so this stays
-/// a hardcoded rule. It changes on the order of once a year, unlike model names.
+/// Effort levels assumed when the model list comes from the REST API, which
+/// reports no effort dimension. The control-channel catalog reports real
+/// per-model levels and takes precedence; this is fallback-only.
 const CLAUDE_EFFORT_LEVELS: [&str; 3] = ["low", "medium", "high"];
+
+/// Placeholder ids the CLI emits for models that exist server-side but are gated
+/// behind a newer CLI than the one we pin. They cannot be selected, so they are
+/// dropped from discovery — but logged, since they signal the pin is behind.
+const UPDATE_REQUIRED_PREFIX: &str = "cc-update-required";
+
+/// One entry of the `list_models` control response.
+///
+/// Mirrors the CLI's selectable-model catalog: richer than the REST API, because
+/// it is filtered by the session's provider, settings cascade, and enforcement
+/// policy, and it carries per-model effort support.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogModel {
+    /// String to pass to `--model`; an alias (`opus`, `sonnet`) or a full id.
+    value: String,
+    /// Concrete model the alias resolves to. Only used to spot gated entries.
+    #[serde(default)]
+    resolved_model: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    supported_effort_levels: Vec<String>,
+    /// Set when the entry is listed but not selectable — in practice, a model
+    /// gated behind a newer CLI than the one we pin.
+    #[serde(default)]
+    disabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelCatalog {
+    #[serde(default)]
+    models: Vec<CatalogModel>,
+}
+
+/// The CLI names its recommended entry `default`; surface it as the default.
+const CATALOG_DEFAULT_VALUE: &str = "default";
+
+fn catalog_to_discovered(catalog: ModelCatalog) -> Vec<DiscoveredModel> {
+    let mut gated = Vec::new();
+    let models = catalog
+        .models
+        .into_iter()
+        .filter(|model| {
+            // `disabled` is the explicit signal; the id prefix is belt-and-braces
+            // in case an older or newer CLI omits the flag.
+            let gated_entry = model.disabled
+                || model.value.starts_with(UPDATE_REQUIRED_PREFIX)
+                || model
+                    .resolved_model
+                    .as_deref()
+                    .is_some_and(|resolved| resolved.starts_with(UPDATE_REQUIRED_PREFIX));
+            if gated_entry {
+                gated.push(
+                    model
+                        .display_name
+                        .clone()
+                        .unwrap_or_else(|| model.value.clone()),
+                );
+            }
+            !gated_entry
+        })
+        .map(|model| DiscoveredModel {
+            id: model.value.clone(),
+            display_name: model.display_name,
+            description: model.description,
+            default_effort: model
+                .supported_effort_levels
+                .iter()
+                .find(|level| *level == "medium")
+                .or_else(|| model.supported_effort_levels.first())
+                .cloned(),
+            effort_levels: model.supported_effort_levels,
+            is_default: model.value == CATALOG_DEFAULT_VALUE,
+        })
+        .collect();
+
+    if !gated.is_empty() {
+        tracing::info!(
+            "Claude Code reports {} model(s) requiring a newer CLI than the pinned one: {}",
+            gated.len(),
+            gated.join(", ")
+        );
+    }
+    models
+}
 
 /// Minimal view of `GET https://api.anthropic.com/v1/models`.
 #[derive(Debug, Deserialize)]
@@ -110,6 +204,109 @@ struct AnthropicModel {
     id: String,
     #[serde(default)]
     display_name: Option<String>,
+}
+
+/// How long to wait for the CLI to answer `list_models`.
+///
+/// Deliberately smaller than the outer per-agent discovery budget: a hang here
+/// must still leave time for the REST fallback instead of blowing the whole slot.
+/// A warm CLI answers in well under a second; the headroom is for a cold `npx`.
+const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Ask the CLI for its selectable model catalog over the stream-json control
+/// channel.
+///
+/// This is the only listing path that works for OAuth subscribers: the REST
+/// `/v1/models` endpoint requires an API key, whereas the CLI answers using
+/// whatever credentials it already has. `Ok(None)` means "asked, got no usable
+/// answer" — the caller then tries the REST path and ultimately the static list.
+async fn fetch_cli_model_catalog(
+    parts: CommandParts,
+    env: Option<&HashMap<String, String>>,
+) -> Result<Option<Vec<DiscoveredModel>>, ExecutorError> {
+    let (program_path, args) = parts.into_resolved().await?;
+    let mut command = Command::new(program_path);
+    command
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NPM_CONFIG_LOGLEVEL", "error")
+        .env("NODE_NO_WARNINGS", "1")
+        .env("NO_COLOR", "1")
+        .args(&args);
+    for (key, value) in env.into_iter().flatten() {
+        command.env(key, value);
+    }
+
+    let mut child = command.spawn().map_err(ExecutorError::Io)?;
+    let request = SDKControlRequest::new(SDKControlRequestType::ListModels {});
+    let request_id = request.request_id.clone();
+    let mut line = serde_json::to_string(&request)
+        .map_err(|e| ExecutorError::Io(std::io::Error::other(e.to_string())))?;
+    line.push('\n');
+
+    // Kept bound for the rest of the function rather than dropped after writing:
+    // closing stdin makes the CLI treat the (empty) prompt stream as finished and
+    // exit before it answers.
+    let mut stdin = child.stdin.take();
+    if let Some(stdin) = stdin.as_mut() {
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.flush().await?;
+    }
+
+    let Some(stdout) = child.stdout.take() else {
+        return Ok(None);
+    };
+
+    let read = async {
+        let mut reader = BufReader::new(stdout).lines();
+        while let Some(line) = reader.next_line().await? {
+            let Ok(CLIMessage::ControlResponse { response }) =
+                serde_json::from_str::<CLIMessage>(&line)
+            else {
+                continue;
+            };
+            match response {
+                ControlResponseType::Success {
+                    request_id: id,
+                    response,
+                } if id == request_id => return Ok(response),
+                ControlResponseType::Error {
+                    request_id: id,
+                    error,
+                } if id == request_id => {
+                    // Most likely an older CLI that doesn't know `list_models`.
+                    tracing::debug!(
+                        "Claude Code rejected list_models: {}",
+                        error.unwrap_or_else(|| "unknown error".to_string())
+                    );
+                    return Ok(None);
+                }
+                _ => continue,
+            }
+        }
+        Ok(None)
+    };
+
+    let outcome = tokio::time::timeout(CATALOG_PROBE_TIMEOUT, read).await;
+    drop(stdin);
+    let _ = child.start_kill();
+
+    let payload = match outcome {
+        Ok(Ok(Some(payload))) => payload,
+        Ok(Ok(None)) => return Ok(None),
+        Ok(Err(e)) => return Err(ExecutorError::Io(e)),
+        Err(_) => {
+            tracing::debug!("Claude Code did not answer list_models within the probe timeout");
+            return Ok(None);
+        }
+    };
+
+    let catalog: ModelCatalog = serde_json::from_value(payload)
+        .map_err(|e| ExecutorError::Io(std::io::Error::other(e.to_string())))?;
+    let models = catalog_to_discovered(catalog);
+    Ok((!models.is_empty()).then_some(models))
 }
 
 async fn fetch_anthropic_models(api_key: &str) -> Result<Vec<DiscoveredModel>, ExecutorError> {
@@ -161,6 +358,27 @@ impl ClaudeCode {
             .cloned()
             .or_else(|| std::env::var("ANTHROPIC_API_KEY").ok())
             .filter(|key| !key.trim().is_empty())
+    }
+
+    /// Minimal command for the `list_models` probe.
+    ///
+    /// Deliberately *not* `build_command_builder`: the session flags (permission
+    /// tool, plan mode, `--model`) are irrelevant to a catalog query and some of
+    /// them would make the CLI wait on a prompt. `--no-session-persistence` keeps
+    /// the probe from leaving a transcript behind on every startup. User overrides
+    /// still apply so a custom `base_command_override` is probed, not the default.
+    fn catalog_probe_command(&self) -> Result<CommandParts, CommandBuildError> {
+        apply_overrides(
+            CommandBuilder::new(base_command(self.claude_code_router.unwrap_or(false))).params([
+                "-p",
+                "--input-format=stream-json",
+                "--output-format=stream-json",
+                "--verbose",
+                "--no-session-persistence",
+            ]),
+            &self.cmd,
+        )?
+        .build_initial()
     }
 
     async fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
@@ -359,15 +577,32 @@ impl StandardCodingAgentExecutor for ClaudeCode {
         AvailabilityInfo::NotFound
     }
 
-    /// Claude Code has no `--list-models` command, so discovery falls back to
-    /// the Anthropic models API — which needs an API key.
+    /// Claude Code has no `--list-models` subcommand, but its stream-json control
+    /// channel answers a `list_models` request — the same channel VK already uses
+    /// to drive a session. That is the preferred path: it works regardless of how
+    /// the CLI is authenticated, and it returns the richer selectable catalog
+    /// (display names, descriptions, per-model effort levels).
     ///
-    /// Most VK users authenticate through an OAuth subscription and have no key,
-    /// in which case this returns `Ok(None)` and the bundled static list stays
-    /// authoritative. That's the main reason the static layer can't be deleted.
+    /// The Anthropic REST API is the fallback for when the probe can't answer,
+    /// and it needs an API key. If neither path works the bundled static list
+    /// stays authoritative.
     async fn discover_models(&self) -> Result<Option<ModelDiscovery>, ExecutorError> {
+        match fetch_cli_model_catalog(self.catalog_probe_command()?, self.cmd.env.as_ref()).await {
+            Ok(Some(models)) => return Ok(Some(ModelDiscovery::new(models, true))),
+            Ok(None) => {
+                tracing::debug!("Claude Code returned no model catalog; trying the REST API");
+            }
+            Err(e) => {
+                tracing::debug!(
+                    "Claude Code model catalog probe failed ({e}); trying the REST API"
+                );
+            }
+        }
+
         let Some(api_key) = self.resolve_anthropic_api_key() else {
-            tracing::debug!("No ANTHROPIC_API_KEY available; skipping Claude Code discovery");
+            tracing::debug!(
+                "No model catalog from the CLI and no ANTHROPIC_API_KEY; skipping Claude Code discovery"
+            );
             return Ok(None);
         };
 
@@ -2384,6 +2619,229 @@ impl ClaudeToolData {
 mod tests {
     use super::*;
     use crate::logs::utils::{EntryIndexProvider, patch::extract_normalized_entry_from_patch};
+
+    /// Captured verbatim from `claude@2.1.219` answering a `list_models` control
+    /// request on an OAuth-only install (no `ANTHROPIC_API_KEY`). Trimmed to the
+    /// inner `response` payload, and to the fields we read plus one we ignore
+    /// (`promoListPrice`) so the parser is exercised against real extra keys.
+    const CATALOG_FIXTURE: &str = r#"{
+      "models": [
+        {
+          "value": "default",
+          "resolvedModel": "claude-opus-5[1m]",
+          "displayName": "Default (recommended)",
+          "description": "Use the default model (currently Opus 5 (1M context))",
+          "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+          "supportsFastMode": true
+        },
+        {
+          "value": "sonnet",
+          "resolvedModel": "claude-sonnet-5",
+          "displayName": "Sonnet",
+          "description": "Sonnet 5 · Efficient for routine tasks",
+          "promoListPrice": "$3/$15",
+          "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+        },
+        {
+          "value": "haiku",
+          "resolvedModel": "claude-haiku-4-5-20251001",
+          "displayName": "Haiku",
+          "description": "Haiku 4.5 · Fastest for quick answers"
+        },
+        {
+          "value": "cc-update-required-1",
+          "resolvedModel": "cc-update-required-1",
+          "displayName": "Fable 5.1 (disabled)",
+          "description": "Update to 2.1.255+ to use Fable 5.1",
+          "supportedEffortLevels": ["low", "medium", "high"],
+          "disabled": true
+        }
+      ]
+    }"#;
+
+    fn parse_fixture(json: &str) -> Vec<DiscoveredModel> {
+        catalog_to_discovered(serde_json::from_str(json).expect("fixture parses"))
+    }
+
+    #[test]
+    fn parses_the_real_control_channel_catalog() {
+        let models = parse_fixture(CATALOG_FIXTURE);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        // `value`, not `resolvedModel`: aliases are what `--model` accepts, and
+        // `claude-opus-5[1m]` is not a valid CLI argument.
+        assert_eq!(ids, ["default", "sonnet", "haiku"]);
+
+        let default = &models[0];
+        assert!(default.is_default);
+        assert_eq!(
+            default.display_name.as_deref(),
+            Some("Default (recommended)")
+        );
+        assert_eq!(
+            default.effort_levels,
+            ["low", "medium", "high", "xhigh", "max"]
+        );
+        // xhigh/max are reported by the CLI and must survive: the old hardcoded
+        // list stopped at "high".
+        assert!(default.effort_levels.contains(&"xhigh".to_string()));
+        assert_eq!(default.default_effort.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn drops_models_gated_behind_a_newer_cli() {
+        let models = parse_fixture(CATALOG_FIXTURE);
+        assert!(
+            !models
+                .iter()
+                .any(|m| m.id.starts_with("cc-update-required")),
+            "disabled entries are not selectable and must not reach the UI"
+        );
+    }
+
+    #[test]
+    fn drops_disabled_entries_without_the_id_prefix() {
+        // The flag is the primary signal; don't rely on the placeholder id shape.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"future-model","disabled":true},{"value":"opus"}]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["opus"]
+        );
+    }
+
+    #[test]
+    fn models_without_effort_support_get_no_effort_dimension() {
+        let models = parse_fixture(CATALOG_FIXTURE);
+        let haiku = models.iter().find(|m| m.id == "haiku").expect("haiku");
+        assert!(haiku.effort_levels.is_empty());
+        assert_eq!(haiku.default_effort, None);
+    }
+
+    #[test]
+    fn falls_back_to_the_first_effort_level_when_medium_is_absent() {
+        let models =
+            parse_fixture(r#"{"models":[{"value":"m","supportedEffortLevels":["high","max"]}]}"#);
+        assert_eq!(models[0].default_effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn no_model_is_default_when_the_catalog_omits_the_default_entry() {
+        let models = parse_fixture(r#"{"models":[{"value":"opus"},{"value":"sonnet"}]}"#);
+        assert!(models.iter().all(|m| !m.is_default));
+    }
+
+    #[test]
+    fn an_empty_catalog_parses_to_no_models() {
+        assert!(parse_fixture(r#"{"models":[]}"#).is_empty());
+        assert!(parse_fixture(r#"{}"#).is_empty());
+    }
+
+    /// Live probe against the pinned CLI. Ignored by default: needs the npx
+    /// download and a logged-in install, so it can't run in CI. Run it by hand
+    /// when bumping the pinned version, which is when the control-channel shape
+    /// is most likely to have moved:
+    ///
+    /// `cargo test -p executors --lib claude::tests::live -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "requires network and an authenticated claude CLI"]
+    async fn live_catalog_probe_returns_models() {
+        let executor = ClaudeCode {
+            claude_code_router: Some(false),
+            plan: None,
+            approvals: None,
+            model: None,
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                base_command_override: None,
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        };
+        let discovery = executor
+            .discover_models()
+            .await
+            .expect("discovery runs")
+            .expect("claude code supports discovery");
+        let models = &discovery.models;
+        assert!(!models.is_empty());
+
+        for model in models {
+            println!(
+                "{:<24} effort={:?} default={}",
+                model.id, model.effort_levels, model.is_default
+            );
+        }
+        assert!(models.iter().any(|m| m.is_default));
+        assert!(models.iter().all(|m| !m.id.is_empty()));
+        // Dropped in `catalog_to_discovered`, so they must never reach variants.
+        assert!(
+            !models
+                .iter()
+                .any(|m| m.id.starts_with(UPDATE_REQUIRED_PREFIX))
+        );
+
+        // Go all the way through variant synthesis: the effort cross-product and the
+        // key normalisation are where a new catalogue shape actually bites.
+        let variants = crate::model_discovery::expand_variants(
+            &CodingAgent::ClaudeCode(executor.clone()),
+            models,
+        );
+        assert!(!variants.is_empty());
+        println!("{} models -> {} variants", models.len(), variants.len());
+
+        let mut keys = std::collections::HashSet::new();
+        for variant in &variants {
+            println!("  {} = {}", variant.key, variant.label);
+            assert_eq!(
+                variant.key,
+                crate::model_discovery::variant_key(&variant.model_id, variant.effort.as_deref()),
+                "key must be a fixed point of the load-time normalisation"
+            );
+            assert!(
+                keys.insert(variant.key.clone()),
+                "duplicate variant key {} — two models would share one config",
+                variant.key
+            );
+        }
+    }
+
+    #[test]
+    fn probe_command_omits_session_flags_and_persists_nothing() {
+        let executor = ClaudeCode {
+            claude_code_router: Some(false),
+            plan: Some(true),
+            approvals: Some(true),
+            model: Some("sonnet".to_string()),
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                base_command_override: None,
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        };
+        let parts = executor
+            .catalog_probe_command()
+            .expect("probe command builds");
+        let args = format!("{:?}", parts);
+        assert!(args.contains("--input-format=stream-json"));
+        assert!(args.contains("--output-format=stream-json"));
+        // A probe must not leave a transcript behind on every VK startup.
+        assert!(args.contains("--no-session-persistence"));
+        // Session-only plumbing would make the CLI wait for a prompt, and pinning
+        // --model would be circular: we're asking which models exist.
+        assert!(!args.contains("--permission-prompt-tool"));
+        assert!(!args.contains("--permission-mode"));
+        assert!(!args.contains("sonnet"));
+    }
 
     fn patches_to_entries(patches: &[json_patch::Patch]) -> Vec<NormalizedEntry> {
         patches

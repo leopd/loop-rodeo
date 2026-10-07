@@ -74,19 +74,32 @@ Two things worth noting:
 
 ### Claude Code specifically
 
-Because Claude Code has no list command, its options are, in preference order:
+Claude Code has no `--list-models` subcommand, but it does answer a `list_models`
+control request on the stream-json channel VK already uses to drive a session. Its
+options are, in preference order:
 
-1. `GET https://api.anthropic.com/v1/models` when `ANTHROPIC_API_KEY` is present in
-   the agent's resolved env. Gives exact IDs + display names.
-2. Aliases (`opus`, `sonnet`, `fable`). These resolve to the latest model of each
-   family *at the pinned CLI's discretion*, so they never go stale in the "new model
-   released" sense — but the existing skill deliberately prefers full IDs because an
-   old pinned CLI can silently resolve an alias to an old model.
-3. Static bundled list (today's behaviour).
+1. A `list_models` control request against the pinned CLI. Returns the *selectable*
+   catalogue — ids, display names, descriptions, and per-model
+   `supportedEffortLevels` — filtered by the session's provider, settings cascade,
+   and enforcement policy. Works with whatever credentials the CLI already has, so
+   OAuth subscribers are covered, and it honours managed-settings allowlists that an
+   API query cannot see.
+2. `GET https://api.anthropic.com/v1/models` when `ANTHROPIC_API_KEY` is present in
+   the agent's resolved env. Exact ids + display names, but no effort dimension, and
+   unavailable to subscription users.
+3. Static bundled list (pre-discovery behaviour).
 
-Most VK users are OAuth/subscription users with no `ANTHROPIC_API_KEY`, so in practice
-Claude Code will usually land on (2)/(3). This is the main reason the static layer
-cannot be deleted.
+The catalogue returns aliases (`opus`, `sonnet`) alongside full ids and bracketed
+context-window variants (`opus[1m]`). Aliases are what `--model` accepts and what
+the CLI itself resolves, so (1) uses `value` verbatim rather than `resolvedModel` —
+`claude-opus-5[1m]` is a resolution target, not a valid argument. This removes the
+old concern about aliases silently resolving to an old model on an old pinned CLI:
+the catalogue is produced *by* that pinned CLI, so it describes what the CLI will
+actually do.
+
+Entries the pinned CLI cannot select are marked `disabled` and carry a
+`cc-update-required-*` id. They are dropped from discovery, but logged — they are the
+CLI telling us which models exist server-side that our pin is too old to reach.
 
 ## Design
 
@@ -147,8 +160,12 @@ How a model's reasoning depth is selected differs by agent:
 - **Codex** — `supportedReasoningEfforts` / `defaultReasoningEffort` come back *from
   `model/list` itself*, per model, and differ between models (`gpt-5.1-codex-mini` offers
   only medium/high while `gpt-5.2-codex` offers low→xhigh). Fully discovered.
-- **Claude Code** — `CLAUDE_CODE_EFFORT_LEVEL` env var (`low|medium|high|xhigh|max`);
-  hardcoded, since there's nothing to query.
+- **Claude Code** — selected through the `CLAUDE_CODE_EFFORT_LEVEL` env var, and
+  discovered: the catalogue's `supportedEffortLevels` differs per model (Haiku reports
+  none at all, so it gets no effort dimension). The env var accepts the full
+  `low|medium|high|xhigh|max` set, so reported levels pass through verbatim. The
+  hardcoded `low|medium|high` triple survives only for the REST fallback, which
+  reports no effort information.
 - **Cursor** — baked into the model ID (`claude-opus-4-8-thinking-high`), so
   `effort_levels` stays empty and the cross-product is already done for us.
 
@@ -274,9 +291,13 @@ launched an hour ago and I don't want to restart VK".
   `#[schemars(description = ...)]` model enumeration in `cursor.rs` should be replaced
   by a generic description, since the authoritative list is now runtime.
 - `.cursor/skills/update-opencode-models` — obsolete.
-- `.cursor/skills/update-claude-code-models` — **still needed**, reduced in scope to
-  (i) maintaining the static fallback list and (ii) the deliberate CLI version pin,
-  which remains a manual stability decision.
+- `.cursor/skills/update-claude-code-models` — **still needed, but no longer for the
+  model list.** Its remaining job is (i) the static fallback list, which now only
+  serves installs where the CLI can't be probed at all, and (ii) the deliberate CLI
+  version pin, which stays a manual stability decision. The pin is the thing worth
+  watching: since discovery reflects what the *pinned* CLI can select, a stale pin now
+  shows up as `cc-update-required-*` entries in the probe log rather than as a stale
+  hand-written list.
 
 ## Rollout
 
@@ -290,6 +311,7 @@ launched an hour ago and I don't want to restart VK".
 4. `Opencode::discover_models` — needs step 2 shipped first, given list size.
 5. Background pass + disk cache + manual refresh.
 6. `ClaudeCode` API-key path; `CursorAgent` once the output format is confirmed.
+7. `ClaudeCode` control-channel path, superseding the API-key path as the primary.
 
 Steps 3–4 cover the two agents whose model churn is worst-behaved.
 
@@ -317,6 +339,28 @@ Deviations from the proposal above, all discovered during implementation:
 - `variant_key` is run through `canonical_variant_key` so synthesized keys are fixed
   points of the normalisation `ExecutorConfigs::canonicalise` applies on load —
   otherwise a discovered key would be silently rewritten and stop matching its config.
+- **Claude Code discovery does not need an API key** (added after the first pass; see
+  below). The `list_models` control request is the primary path and the REST endpoint
+  is the fallback, not the reverse. The probe spawns the pinned CLI with
+  `-p --input-format stream-json --output-format stream-json --verbose
+  --no-session-persistence`, writes one control request, reads the matching
+  `control_response`, and kills the child — answered in well under a second on a warm
+  CLI. It deliberately does *not* reuse `build_command_builder`: the session flags
+  (`--permission-prompt-tool`, `--permission-mode`, `--model`) are irrelevant to a
+  catalogue query, and `--model` would be circular. `--no-session-persistence` keeps
+  the probe from leaving a transcript behind on every VK startup. The probe carries its
+  own timeout, smaller than the outer per-agent budget, so a hang still leaves room for
+  the REST fallback instead of consuming the whole slot.
+
+  Verified against the pinned CLI: 6 selectable models expand to 26 unique variants,
+  every synthesized key is a fixed point of `canonical_variant_key`, and every `value`
+  the catalogue reports — including the `default` sentinel and bracketed forms like
+  `opus[1m]` — is accepted by `--model` and resolves to the advertised `resolvedModel`.
+  The `default` entry is safe because `expand_variants` already refuses any key that
+  normalises to `DEFAULT`, and the effort suffix keeps these distinct anyway
+  (`DEFAULT_HIGH`). Note `canonical_variant_key` splits digit/letter boundaries, so
+  `opus[1m]` keys as `OPUS_1_M_*`; harmless, since the UI renders
+  `DiscoveredVariant::label` rather than the key.
 
 ## Open questions
 
@@ -324,6 +368,9 @@ Deviations from the proposal above, all discovered during implementation:
   output: `--output-format json` applies only to `--print`, so no. The parser is written
   defensively against a plain-text list, but the success-path format is still unverified
   because the account here isn't logged in.
-- Claude Code discovery only engages with an `ANTHROPIC_API_KEY`. For OAuth subscribers
-  it returns `Ok(None)` and the static list stands — worth revisiting if a
-  subscription-friendly listing path appears.
+- ~~Claude Code discovery only engages with an `ANTHROPIC_API_KEY`.~~ Resolved: the
+  control channel lists models under any credentials. Two things remain unverified.
+  First, the behaviour when the CLI is logged out — the probe treats any non-success as
+  `Ok(None)`, which is the safe direction, but the actual response was never observed.
+  Second, how far back `list_models` exists; it is present in the pinned 2.1.219, and an
+  older CLI reached via `base_command_override` falls through to the REST path.

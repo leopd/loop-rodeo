@@ -495,6 +495,19 @@ mod tests {
     }
 
     #[test]
+    fn variant_key_handles_claude_context_window_suffixes() {
+        // Claude Code's catalogue uses bracketed context-window aliases, which must
+        // not collide with the plain alias of the same model. `canonical_variant_key`
+        // splits the digit/letter boundary in `1m`, hence `1_M` — ugly but harmless,
+        // because `DiscoveredVariant::label` carries the display name separately
+        // rather than deriving it from the key.
+        let windowed = variant_key("opus[1m]", Some("high"));
+        assert_eq!(windowed, "OPUS_1_M_HIGH");
+        assert_eq!(canonical_variant_key(&windowed), windowed);
+        assert_ne!(windowed, variant_key("opus", Some("high")));
+    }
+
+    #[test]
     fn variant_key_handles_provider_prefixed_ids() {
         let key = variant_key("anthropic/claude-sonnet-4.6", None);
         assert_eq!(key, "ANTHROPIC_CLAUDE_SONNET_4_6");
