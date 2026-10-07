@@ -1,6 +1,7 @@
 # Design: Runtime model discovery
 
-Status: implemented (see "As built" at the end for deviations)
+Status: implemented, with two pieces of §5/§8 deliberately not built — see "As built"
+for deviations and "Observability" for how to debug a probe
 Scope: `crates/executors`, `crates/server/src/routes/config.rs`, frontend selectors
 
 ## Problem
@@ -361,6 +362,77 @@ Deviations from the proposal above, all discovered during implementation:
   (`DEFAULT_HIGH`). Note `canonical_variant_key` splits digit/letter boundaries, so
   `opus[1m]` keys as `OPUS_1_M_*`; harmless, since the UI renders
   `DiscoveredVariant::label` rather than the key.
+- **The per-agent timeout is 45s, not the ~8s in §5.** A cold `npx` fetch of a pinned
+  CLI dominates the first probe and 8s was not enough for it. Agents are probed
+  concurrently, so this bounds the whole pass rather than summing.
+- **§5 item 4 (notify the frontend when a background pass finishes) was not built.**
+  `useDiscoveredModels` is a plain react-query hook with a five-minute `staleTime` and
+  no invalidation, so a probe that completes *after* the UI has loaded does not push
+  new models into an open selector. In practice `apply_cached` makes this invisible
+  from the second launch onward — the list is already correct at t=0 — but on a genuine
+  first run, or right after a model appears, the selector can lag by up to the
+  `staleTime`. Fixing it means invalidating `DISCOVERED_MODELS_QUERY_KEY` plus the
+  profiles query when a pass stores new variants.
+- **§8's manual refresh is backend-only.** `POST /api/agents/models/refresh` and
+  `configApi.refreshDiscoveredModels` both exist and are tested, but **no UI calls
+  them** — the "Refresh models" button in agent settings was never added. Until it is,
+  restarting VK is the only user-facing way to force a re-probe.
+
+## Observability
+
+Discovery fails *soft* by design — every failure path falls through to the cache, then
+the REST/static fallback — which makes it quiet. These are the handles for working out
+what it actually did.
+
+**Logs.** `crates/server/src/main.rs` interpolates `RUST_LOG` as a bare *level* into a
+fixed per-crate filter, so use `RUST_LOG=debug`; a directive-style value such as
+`RUST_LOG=executors=debug` is spliced into `server=executors=debug` and will not work.
+At `info` you get the per-agent outcome:
+
+```
+Discovered 6 models for CLAUDE_CODE (authenticated: true)
+Synthesized 26 model variants for CLAUDE_CODE
+Claude Code reports 1 model(s) requiring a newer CLI than the pinned one: Fable 5.1 (disabled)
+```
+
+At `debug` you additionally get cache hits, "does not support model discovery", and —
+for Claude Code — the CLI's own explanation of a failed probe, drained from its stderr
+and bounded to `PROBE_STDERR_LOG_LIMIT`:
+
+```
+Claude Code exited before accepting the request (Broken pipe); stderr: Invalid API key · Please run /login
+```
+
+That last one matters because the probe is otherwise mute: a logged-out CLI, a CLI too
+old to know `list_models`, and a bad `base_command_override` are indistinguishable from
+"no models" without it. `probe_failure_message` is pure and unit-tested, including the
+distinction between an empty stderr pipe and one that could not be drained.
+
+**Cache location differs by build type** (`workspace_utils::assets::asset_dir`), which
+is a recurring source of confusion when a dev build appears to ignore a cache you just
+edited:
+
+| Build | Path |
+|---|---|
+| release | `~/.local/share/vibe-kanban/models_cache.json` (platform data dir) |
+| dev (`debug_assertions`) | `<repo>/dev_assets/models_cache.json` |
+
+Delete the relevant file to force a cold probe.
+
+**Direct inspection**, bypassing VK's startup entirely:
+
+```bash
+# Catalogue plus the full variant expansion, against the pinned CLI
+cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
+
+# Raw protocol, no VK at all
+echo '{"type":"control_request","request_id":"r1","request":{"subtype":"list_models"}}' \
+  | npx -y @anthropic-ai/claude-code@2.1.219 -p --input-format stream-json \
+      --output-format stream-json --verbose --no-session-persistence
+```
+
+The ignored live tests are the regression check to run when bumping the pinned CLI,
+since that is when the response shape is most likely to have moved.
 
 ## Open questions
 
