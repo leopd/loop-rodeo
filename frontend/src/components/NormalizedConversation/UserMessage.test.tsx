@@ -128,6 +128,30 @@ describe('UserMessage collapse toggle', () => {
     expect(screen.getByTestId('prompt-body').textContent).toBe('find the bug');
   });
 
+  it('keeps the badge through an emission that reports the turn as empty', () => {
+    // This is what made the badge flicker: turn counts are recomputed on every
+    // stream update, and the history hook emits prompts before their entries.
+    act(() => store().setTurns([{ key: 'u1', hiddenCount: 4 }]));
+    render(<UserMessage content="hello" turnKey="u1" />);
+    act(() => toggle()?.click());
+
+    act(() => store().setTurns([{ key: 'u1', hiddenCount: 0 }]));
+
+    expect(toggle()).not.toBeNull();
+    expect(toggle()?.textContent).toContain('conversation.turn.hidden:4');
+  });
+
+  it('keeps the badge when the turn drops out of an emission entirely', () => {
+    act(() => store().setTurns([{ key: 'u1', hiddenCount: 4 }]));
+    render(<UserMessage content="hello" turnKey="u1" />);
+    act(() => toggle()?.click());
+
+    act(() => store().setTurns([{ key: 'u2', hiddenCount: 1 }]));
+
+    expect(toggle()).not.toBeNull();
+    expect(store().collapsed.u1).toBe(true);
+  });
+
   it('tracks a hidden count that grows while the agent works', () => {
     act(() => store().setTurns([{ key: 'u1', hiddenCount: 4 }]));
     render(<UserMessage content="hello" turnKey="u1" />);

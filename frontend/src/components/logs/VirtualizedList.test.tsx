@@ -92,6 +92,34 @@ const entry = (key: string, type: string): PatchTypeWithKey =>
 const prompt = (key: string) => entry(key, 'user_message');
 const reply = (key: string) => entry(key, 'assistant_message');
 
+/** A `user_question` tool call awaiting an answer. */
+const pendingQuestion = (key: string): PatchTypeWithKey =>
+  ({
+    type: 'NORMALIZED_ENTRY',
+    patchKey: key,
+    executionProcessId: 'p1',
+    content: {
+      entry_type: {
+        type: 'tool_use',
+        tool_name: 'ask_user',
+        action_type: {
+          action: 'user_question',
+          questions: [
+            { header: key, question: key, options: [], multi_select: false },
+          ],
+        },
+        status: {
+          status: 'pending_approval',
+          approval_id: `${key}-id`,
+          requested_at: '',
+          timeout_at: '',
+        },
+      },
+      content: key,
+      timestamp: null,
+    },
+  }) as unknown as PatchTypeWithKey;
+
 const attempt = { id: 'attempt-1' } as WorkspaceWithSession;
 
 /** Two turns of four replies each, preceded by a setup entry. */
@@ -208,6 +236,60 @@ describe('collapsing', () => {
     act(() => store().toggleTurn('u2'));
 
     expect(shownKeys()).toEqual(before);
+  });
+});
+
+describe('questions awaiting an answer', () => {
+  const blocked = [...conversation, prompt('u3'), reply('c1')];
+  const withQuestion = [...blocked, pendingQuestion('q1')];
+
+  it('survives collapse all', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(withQuestion, 'running');
+
+    act(() => store().setAllCollapsed(true));
+
+    expect(shownKeys()).toEqual(['setup', 'u1', 'u2', 'u3', 'q1']);
+  });
+
+  it('survives collapsing just the turn that owns it', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(withQuestion, 'running');
+
+    act(() => store().toggleTurn('u3'));
+
+    expect(shownKeys()).toContain('q1');
+    expect(shownKeys()).not.toContain('c1');
+  });
+
+  it('stays visible when it arrives into an already-collapsed turn', () => {
+    // Collapse first, then the agent asks. The question has to appear anyway.
+    render(<VirtualizedList attempt={attempt} />);
+    stream(blocked, 'running');
+    act(() => store().setAllCollapsed(true));
+
+    stream(withQuestion, 'running');
+
+    expect(shownKeys()).toContain('q1');
+  });
+
+  it('is not counted as hidden while it is pending', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(withQuestion, 'running');
+
+    // u3 owns c1 and q1, but only c1 can actually be hidden.
+    expect(store().turns.find((t) => t.key === 'u3')?.hiddenCount).toBe(1);
+  });
+
+  it('promises a hidden count that matches what collapsing removes', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(withQuestion, 'running');
+    const before = shownKeys().length;
+
+    const turn = store().turns.find((t) => t.key === 'u3');
+    act(() => store().toggleTurn('u3'));
+
+    expect(before - shownKeys().length).toBe(turn?.hiddenCount);
   });
 });
 
@@ -448,6 +530,62 @@ describe('conversations with nothing to collapse', () => {
     act(() => store().setAllCollapsed(true));
 
     expect(shownKeys()).toEqual(['u1']);
+  });
+});
+
+describe('turn counts while an agent is streaming', () => {
+  // A follow-up starts as a visible process with no entries yet, then fills in.
+  const followUp = (...replies: string[]) => [
+    ...conversation,
+    prompt('u3'),
+    ...replies.map(reply),
+  ];
+
+  it('does not blank an earlier turn while a new one is still empty', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(conversation);
+
+    stream(followUp(), 'running');
+
+    expect(store().turns).toEqual([
+      { key: 'u1', hiddenCount: 4 },
+      { key: 'u2', hiddenCount: 4 },
+      { key: 'u3', hiddenCount: 0 },
+    ]);
+  });
+
+  it('holds every earlier count steady across a whole stream', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(conversation);
+
+    const seen: number[] = [];
+    for (const replies of [[], ['c1'], ['c1', 'c2'], ['c1', 'c2', 'c3']]) {
+      stream(followUp(...replies), 'running');
+      seen.push(store().turns.find((t) => t.key === 'u1')!.hiddenCount);
+    }
+
+    expect(seen).toEqual([4, 4, 4, 4]);
+  });
+
+  it('keeps a collapsed turn collapsible when an emission omits its entries', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(conversation);
+    act(() => store().toggleTurn('u1'));
+
+    // An emission that carries the prompts but not the entries behind them.
+    stream([entry('setup', 'assistant_message'), prompt('u1'), prompt('u2')]);
+
+    expect(store().turns.find((t) => t.key === 'u1')?.hiddenCount).toBe(4);
+  });
+
+  it('grows the running turn count as its output arrives', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(conversation);
+
+    stream(followUp('c1'), 'running');
+    stream(followUp('c1', 'c2'), 'running');
+
+    expect(store().turns.find((t) => t.key === 'u3')?.hiddenCount).toBe(2);
   });
 });
 

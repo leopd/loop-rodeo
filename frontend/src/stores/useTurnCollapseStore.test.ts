@@ -18,6 +18,79 @@ beforeEach(() => {
   act(() => store().reset());
 });
 
+describe('setTurns reconciliation', () => {
+  // The history hook emits a prompt before the entries behind it: a process
+  // that has just been made visible starts with an empty entry list, and
+  // historic entries arrive in batches. Those emissions must not blank out a
+  // count we already know.
+  it('keeps a known count when an emission reports the turn as empty', () => {
+    act(() => store().setTurns(turns(['u1', 6], ['u2', 2])));
+    act(() => store().setTurns(turns(['u1', 0], ['u2', 2])));
+
+    expect(store().turns).toEqual(turns(['u1', 6], ['u2', 2]));
+  });
+
+  it('accepts zero for a turn it has never seen with entries', () => {
+    act(() => store().setTurns(turns(['u1', 6])));
+    act(() => store().setTurns(turns(['u1', 6], ['u2', 0])));
+
+    expect(store().turns).toEqual(turns(['u1', 6], ['u2', 0]));
+  });
+
+  it('takes the new count once entries actually arrive', () => {
+    act(() => store().setTurns(turns(['u1', 6])));
+    act(() => store().setTurns(turns(['u1', 0])));
+    act(() => store().setTurns(turns(['u1', 7])));
+
+    expect(store().turns).toEqual(turns(['u1', 7]));
+  });
+
+  it('holds a count steady across a burst of empty emissions', () => {
+    act(() => store().setTurns(turns(['u1', 4])));
+    const counts: number[] = [];
+    for (const emission of [0, 0, 4, 0, 5]) {
+      act(() => store().setTurns(turns(['u1', emission])));
+      counts.push(store().turns[0].hiddenCount);
+    }
+
+    expect(counts).toEqual([4, 4, 4, 4, 5]);
+  });
+
+  it('keeps a collapsed turn that drops out of an emission entirely', () => {
+    // Forgetting it would hide its entries with no control left to reopen them.
+    act(() => store().setTurns(turns(['u1', 4], ['u2', 2])));
+    act(() => store().toggleTurn('u1'));
+
+    act(() => store().setTurns(turns(['u2', 2])));
+
+    expect(store().turns).toEqual(turns(['u2', 2], ['u1', 4]));
+  });
+
+  it('lets an expanded turn drop out of an emission', () => {
+    act(() => store().setTurns(turns(['u1', 4], ['u2', 2])));
+    act(() => store().setTurns(turns(['u2', 2])));
+
+    expect(store().turns).toEqual(turns(['u2', 2]));
+  });
+
+  it('still forgets everything on reset', () => {
+    act(() => store().setTurns(turns(['u1', 4])));
+    act(() => store().toggleTurn('u1'));
+    act(() => store().reset());
+    act(() => store().setTurns(turns(['u1', 0])));
+
+    expect(store().turns).toEqual(turns(['u1', 0]));
+  });
+
+  it('keeps its array identity while emissions repeat an empty turn', () => {
+    act(() => store().setTurns(turns(['u1', 4])));
+    const first = store().turns;
+
+    act(() => store().setTurns(turns(['u1', 0])));
+    expect(store().turns).toBe(first);
+  });
+});
+
 describe('setTurns', () => {
   it('records the turns of the current conversation', () => {
     act(() => store().setTurns(turns(['u1', 3], ['u2', 1])));
@@ -137,10 +210,29 @@ describe('setAllCollapsed', () => {
     expect(store().revision).toBe(before + 1);
   });
 
-  it('drops collapse state for turns that are no longer present', () => {
-    // Switching attempts without a reset would otherwise leave keys behind that
-    // could collide with the next conversation's patch keys.
+  it('drops collapse state for expanded turns that are no longer present', () => {
+    act(() => store().setTurns(turns(['u9', 1])));
+    act(() => store().setAllCollapsed(true));
+
+    expect(store().collapsed).toEqual({ u9: true });
+  });
+
+  it('still covers a collapsed turn that has dropped out of an emission', () => {
+    // Collapsed turns are deliberately retained, so expand-all has to reach
+    // them — otherwise their entries would stay hidden.
     act(() => store().toggleTurn('u1'));
+    act(() => store().setTurns(turns(['u9', 1])));
+
+    act(() => store().setAllCollapsed(false));
+
+    expect(store().collapsed.u1).toBe(false);
+  });
+
+  it('leaves no stale keys behind once the attempt resets', () => {
+    // reset() — not setAllCollapsed — is what stops one conversation's patch
+    // keys leaking into the next.
+    act(() => store().toggleTurn('u1'));
+    act(() => store().reset());
     act(() => store().setTurns(turns(['u9', 1])));
     act(() => store().setAllCollapsed(true));
 

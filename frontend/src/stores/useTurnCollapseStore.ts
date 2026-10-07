@@ -34,6 +34,43 @@ const sameTurns = (a: ConversationTurn[], b: ConversationTurn[]) =>
   a.length === b.length &&
   a.every((t, i) => t.key === b[i].key && t.hiddenCount === b[i].hiddenCount);
 
+/**
+ * Fold a freshly computed turn list into what we already knew.
+ *
+ * Turns are recomputed from scratch on every stream update, and the history
+ * hook legitimately emits a prompt before the entries behind it: a process that
+ * has just been made visible starts with an empty entry list, and historic
+ * entries arrive in batches afterwards. Taking those emissions at face value
+ * makes a turn's hidden count drop to zero and its toggle vanish, only to come
+ * back a moment later.
+ *
+ * So: a count that has been positive never falls back to zero, and a collapsed
+ * turn is never forgotten — losing it would hide its entries with no way left
+ * to bring them back. `reset()` is what clears this, when the attempt changes.
+ */
+const reconcileTurns = (
+  previous: ConversationTurn[],
+  next: ConversationTurn[],
+  collapsed: Record<string, boolean>
+): ConversationTurn[] => {
+  if (previous.length === 0) return next;
+
+  const knownCount = new Map(previous.map((t) => [t.key, t.hiddenCount]));
+  const merged = next.map((turn) => {
+    const known = knownCount.get(turn.key);
+    return turn.hiddenCount === 0 && known
+      ? { key: turn.key, hiddenCount: known }
+      : turn;
+  });
+
+  const present = new Set(next.map((t) => t.key));
+  for (const turn of previous) {
+    if (!present.has(turn.key) && collapsed[turn.key]) merged.push(turn);
+  }
+
+  return merged;
+};
+
 export const useTurnCollapseStore = create<State>((set, get) => ({
   turns: [],
   collapsed: {},
@@ -41,8 +78,10 @@ export const useTurnCollapseStore = create<State>((set, get) => ({
   anchorKey: null,
 
   setTurns: (turns) => {
-    if (sameTurns(get().turns, turns)) return;
-    set({ turns });
+    const { turns: previous, collapsed } = get();
+    const merged = reconcileTurns(previous, turns, collapsed);
+    if (sameTurns(previous, merged)) return;
+    set({ turns: merged });
   },
 
   toggleTurn: (key) =>
@@ -75,8 +114,12 @@ export function useTurnCollapse(key: string | undefined) {
   return {
     collapsed,
     hiddenCount: turn?.hiddenCount ?? 0,
-    /** False for a prompt with nothing after it — nothing to collapse. */
-    isCollapsible: (turn?.hiddenCount ?? 0) > 0,
+    /**
+     * False for a prompt with nothing after it. A collapsed turn always counts
+     * as collapsible whatever the store currently says about it — otherwise the
+     * control that reopens it could disappear while it is shut.
+     */
+    isCollapsible: collapsed || (turn?.hiddenCount ?? 0) > 0,
     toggle: () => {
       if (key) toggleTurn(key);
     },

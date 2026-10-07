@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedEntry, QuestionSpec } from 'shared/types';
 
@@ -17,12 +23,33 @@ vi.mock('react-i18next', async (importOriginal) => ({
 }));
 
 // WYSIWYGEditor pulls in a heavy editor stack that has nothing to do with this.
+// It stands in as a plain textarea so the free-text answer path is drivable.
 vi.mock('@/components/ui/wysiwyg', () => ({
-  default: ({ value }: { value?: string }) => <div>{value}</div>,
+  default: ({
+    value,
+    onChange,
+    placeholder,
+  }: {
+    value?: string;
+    onChange?: (v: string) => void;
+    placeholder?: string;
+  }) => (
+    <textarea
+      aria-label={placeholder ?? 'editor'}
+      value={value ?? ''}
+      onChange={(e) => onChange?.(e.target.value)}
+    />
+  ),
 }));
 
 vi.mock('@/contexts/ProjectContext', () => ({
   useProject: () => ({ projectId: 'p1' }),
+}));
+
+const api = vi.hoisted(() => ({ respond: vi.fn() }));
+
+vi.mock('@/lib/api', () => ({
+  approvalsApi: { respond: api.respond },
 }));
 
 const questionEntry = (
@@ -71,9 +98,23 @@ const renderEntry = (entry: NormalizedEntry, expansionKey = 'k1') =>
     </ApprovalFormProvider>
   );
 
+const pending = {
+  status: 'pending_approval',
+  approval_id: 'a1',
+  requested_at: new Date().toISOString(),
+  timeout_at: new Date(Date.now() + 3600_000).toISOString(),
+};
+
+/** The option buttons the answer form renders, labelled "1. JWT" etc. */
+const option = (label: string) =>
+  screen.getByRole('button', { name: new RegExp(`\\d+\\. ${label}$`) });
+
 // Globals are disabled in this repo, so Testing Library's automatic cleanup
 // never registers and renders would otherwise leak between tests.
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  api.respond.mockReset();
+});
 
 describe('user_question rendering in the classic conversation', () => {
   it('shows the question text and every option', () => {
@@ -164,5 +205,126 @@ describe('user_question rendering in the classic conversation', () => {
     // unanswerable — the original batching bug.
     expect(screen.getByText('JWT')).toBeTruthy();
     expect(screen.getByText('Postgres')).toBeTruthy();
+  });
+});
+
+// Being able to *see* the question is only half of it: the card is useless if
+// the answer never reaches the agent. These drive the form end to end, through
+// the real renderer, and assert on the request that goes out.
+describe('answering a pending question', () => {
+  const sent = () => api.respond.mock.calls[0];
+
+  it('sends the chosen option', async () => {
+    renderEntry(questionEntry([authQuestion], pending), 'answer-single');
+
+    await act(async () => option('JWT').click());
+
+    expect(api.respond).toHaveBeenCalledTimes(1);
+    expect(sent()[0]).toBe('a1');
+    expect(sent()[1]).toMatchObject({
+      execution_process_id: 'e1',
+      status: {
+        status: 'answered',
+        answers: [{ header: 'Auth method', selected: ['JWT'] }],
+      },
+    });
+  });
+
+  it('stays answerable when the card was collapsed before the question came in', async () => {
+    // The companion of the visibility case above. Pinning the card open is only
+    // worth anything if the form underneath it still works.
+    const first = renderEntry(
+      questionEntry([authQuestion]),
+      'answer-collapsed'
+    );
+    fireEvent.click(first.container.querySelector('.rounded-sm > button')!);
+    cleanup();
+
+    renderEntry(questionEntry([authQuestion], pending), 'answer-collapsed');
+    await act(async () => option('JWT').click());
+
+    expect(sent()[1].status.answers).toEqual([
+      { header: 'Auth method', selected: ['JWT'], free_text: undefined },
+    ]);
+  });
+
+  it('waits for Submit on a multi-select question', async () => {
+    renderEntry(questionEntry([storageQuestion], pending), 'answer-multi');
+
+    // Picking an option only selects it — a multi-select answer isn't complete
+    // until the user says so.
+    await act(async () => option('Postgres').click());
+    expect(api.respond).not.toHaveBeenCalled();
+
+    await act(async () =>
+      screen.getByRole('button', { name: 'Submit' }).click()
+    );
+
+    expect(sent()[1].status.answers).toEqual([
+      { header: 'Storage', selected: ['Postgres'], free_text: undefined },
+    ]);
+  });
+
+  it('sends a typed answer through the "Other…" path', async () => {
+    renderEntry(questionEntry([authQuestion], pending), 'answer-other');
+
+    await act(async () =>
+      screen.getByRole('button', { name: 'Other…' }).click()
+    );
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'mTLS, actually' },
+    });
+    await act(async () =>
+      screen.getByRole('button', { name: 'Send answer' }).click()
+    );
+
+    expect(sent()[1].status.answers).toEqual([
+      { header: 'Auth method', selected: [], free_text: 'mTLS, actually' },
+    ]);
+  });
+
+  it('collects a batch one question at a time and sends them together', async () => {
+    renderEntry(
+      questionEntry([authQuestion, storageQuestion], pending),
+      'answer-batch'
+    );
+
+    expect(screen.getByText(/Auth method \(1\/2\)/)).toBeTruthy();
+    await act(async () => option('JWT').click());
+
+    // Answering the first must not report anything yet — the agent is waiting
+    // on the whole batch.
+    expect(api.respond).not.toHaveBeenCalled();
+    expect(screen.getByText(/Storage \(2\/2\)/)).toBeTruthy();
+
+    await act(async () => option('Postgres').click());
+    await act(async () =>
+      screen.getByRole('button', { name: 'Submit' }).click()
+    );
+
+    expect(api.respond).toHaveBeenCalledTimes(1);
+    expect(sent()[1].status.answers).toEqual([
+      { header: 'Auth method', selected: ['JWT'], free_text: undefined },
+      { header: 'Storage', selected: ['Postgres'], free_text: undefined },
+    ]);
+  });
+
+  it('offers no form once the question has been answered', () => {
+    renderEntry(
+      questionEntry([authQuestion], { status: 'answered', answer: 'JWT' }),
+      'answered'
+    );
+
+    expect(screen.queryByRole('button', { name: /JWT/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Other…' })).toBeNull();
+  });
+
+  it('surfaces a failure instead of pretending the answer landed', async () => {
+    api.respond.mockRejectedValueOnce(new Error('network is down'));
+    renderEntry(questionEntry([authQuestion], pending), 'answer-fails');
+
+    await act(async () => option('JWT').click());
+
+    expect(screen.getByRole('alert').textContent).toContain('network is down');
   });
 });

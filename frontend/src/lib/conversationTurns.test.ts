@@ -15,6 +15,37 @@ type EntryKind =
   | 'token_usage_info'
   | 'user_feedback';
 
+/** A `user_question` tool call in the given state. */
+const question = (key: string, status: string): PatchTypeWithKey =>
+  ({
+    type: 'NORMALIZED_ENTRY',
+    patchKey: key,
+    executionProcessId: 'p1',
+    content: {
+      entry_type: {
+        type: 'tool_use',
+        tool_name: 'ask_user',
+        action_type: {
+          action: 'user_question',
+          questions: [
+            { header: key, question: key, options: [], multi_select: false },
+          ],
+        },
+        status:
+          status === 'pending_approval'
+            ? {
+                status: 'pending_approval',
+                approval_id: `${key}-id`,
+                requested_at: '',
+                timeout_at: '',
+              }
+            : { status, answer: 'yes' },
+      },
+      content: key,
+      timestamp: null,
+    },
+  }) as unknown as PatchTypeWithKey;
+
 /** A NORMALIZED_ENTRY shaped just enough for the turn logic to read it. */
 const entry = (key: string, type: EntryKind): PatchTypeWithKey =>
   ({
@@ -119,6 +150,34 @@ describe('computeTurns', () => {
     expect(turns).toEqual([{ key: 'u1', hiddenCount: 1 }]);
   });
 
+  it('excludes a pending question from the count', () => {
+    // It survives the collapse, so counting it would promise to hide something
+    // that stays on screen.
+    const turns = computeTurns([
+      prompt('u1'),
+      reply('a1'),
+      question('q1', 'pending_approval'),
+    ]);
+
+    expect(turns).toEqual([{ key: 'u1', hiddenCount: 1 }]);
+  });
+
+  it('counts a question once it has been answered', () => {
+    const turns = computeTurns([
+      prompt('u1'),
+      reply('a1'),
+      question('q1', 'answered'),
+    ]);
+
+    expect(turns).toEqual([{ key: 'u1', hiddenCount: 2 }]);
+  });
+
+  it('gives a turn whose only entry is a pending question nothing to hide', () => {
+    expect(
+      computeTurns([prompt('u1'), question('q1', 'pending_approval')])
+    ).toEqual([{ key: 'u1', hiddenCount: 0 }]);
+  });
+
   it('returns no turns for a conversation with no prompts', () => {
     expect(computeTurns([stdout('s1'), reply('a1')])).toEqual([]);
     expect(computeTurns([])).toEqual([]);
@@ -180,6 +239,25 @@ describe('filterEntries', () => {
     const input = [...conversation];
     filterEntries(input, { u1: true });
     expect(input).toEqual(conversation);
+  });
+
+  it('keeps a question the agent is blocked on', () => {
+    // The agent cannot make progress until this is answered, and the answer
+    // form lives inside the card. Hiding it strands the attempt behind a
+    // control the user has no reason to connect to the missing question.
+    const blocked = [
+      prompt('u1'),
+      reply('a1'),
+      question('q1', 'pending_approval'),
+    ];
+
+    expect(keys(filterEntries(blocked, { u1: true }))).toEqual(['u1', 'q1']);
+  });
+
+  it('hides a question that has already been answered', () => {
+    const answered = [prompt('u1'), reply('a1'), question('q1', 'answered')];
+
+    expect(keys(filterEntries(answered, { u1: true }))).toEqual(['u1']);
   });
 });
 

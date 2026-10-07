@@ -19,6 +19,18 @@ export const isInvisible = (entry: PatchTypeWithKey) =>
   entry.content.entry_type.type === 'token_usage_info';
 
 /**
+ * Entries a collapse must never hide: the agent is blocked on them, and the
+ * control that unblocks it is inside the entry. DisplayConversationEntry
+ * already pins these open against the per-entry expansion store; filtering
+ * them out of the list would defeat that from the outside, leaving a stalled
+ * attempt and nothing on screen explaining why.
+ */
+export const isPinnedOpen = (entry: PatchTypeWithKey) =>
+  entry.type === 'NORMALIZED_ENTRY' &&
+  entry.content.entry_type.type === 'tool_use' &&
+  entry.content.entry_type.status.status === 'pending_approval';
+
+/**
  * Split the flat entry list into turns. Entries before the first user message
  * (setup script output and friends) belong to no turn and are never
  * collapsible.
@@ -30,7 +42,11 @@ export const computeTurns = (
   for (const entry of entries) {
     if (isUserMessage(entry)) {
       turns.push({ key: entry.patchKey, hiddenCount: 0 });
-    } else if (turns.length > 0 && !isInvisible(entry)) {
+    } else if (
+      turns.length > 0 &&
+      !isInvisible(entry) &&
+      !isPinnedOpen(entry)
+    ) {
       turns[turns.length - 1].hiddenCount++;
     }
   }
@@ -48,6 +64,7 @@ export const filterEntries = (
       turnKey = entry.patchKey;
       return true;
     }
+    if (isPinnedOpen(entry)) return true;
     return !(turnKey && collapsed[turnKey]);
   });
 };
