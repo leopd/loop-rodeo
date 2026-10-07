@@ -213,6 +213,55 @@ struct AnthropicModel {
 /// A warm CLI answers in well under a second; the headroom is for a cold `npx`.
 const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How much of the probe's stderr to echo into the log when it fails to answer.
+/// Enough for a stack trace or an auth message, bounded so a chatty CLI can't
+/// flood the log.
+const PROBE_STDERR_LOG_LIMIT: usize = 2000;
+
+/// Report why a catalog probe came back empty.
+///
+/// Without this the probe fails silently into the REST/static fallback, which is
+/// correct behaviour but undebuggable: the CLI's explanation goes to stderr and
+/// nothing reads it. Best-effort — the child is already being killed, so a short
+/// timeout keeps a wedged pipe from stalling discovery.
+async fn log_probe_stderr(stderr: Option<tokio::process::ChildStderr>, what_happened: &str) {
+    let Some(mut stderr) = stderr else {
+        tracing::debug!("{}", probe_failure_message(None, what_happened));
+        return;
+    };
+    let mut buffer = Vec::new();
+    let drained = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::io::AsyncReadExt::read_to_end(&mut stderr, &mut buffer),
+    )
+    .await;
+    let captured = drained.is_ok().then_some(buffer);
+    tracing::debug!(
+        "{}",
+        probe_failure_message(captured.as_deref(), what_happened)
+    );
+}
+
+/// Render the log line for a failed probe. Split out from the IO so the message
+/// shape — the part someone debugging actually reads — is unit-testable.
+fn probe_failure_message(stderr: Option<&[u8]>, what_happened: &str) -> String {
+    let Some(stderr) = stderr else {
+        return format!("Claude Code {what_happened}; stderr could not be drained");
+    };
+    let text = String::from_utf8_lossy(stderr);
+    let text = text.trim();
+    if text.is_empty() {
+        return format!("Claude Code {what_happened}; stderr was empty");
+    }
+    let truncated: String = text.chars().take(PROBE_STDERR_LOG_LIMIT).collect();
+    let ellipsis = if truncated.chars().count() < text.chars().count() {
+        " […]"
+    } else {
+        ""
+    };
+    format!("Claude Code {what_happened}; stderr: {truncated}{ellipsis}")
+}
+
 /// Ask the CLI for its selectable model catalog over the stream-json control
 /// channel.
 ///
@@ -246,18 +295,34 @@ async fn fetch_cli_model_catalog(
         .map_err(|e| ExecutorError::Io(std::io::Error::other(e.to_string())))?;
     line.push('\n');
 
+    let Some(stdout) = child.stdout.take() else {
+        return Ok(None);
+    };
+    let stderr = child.stderr.take();
+
     // Kept bound for the rest of the function rather than dropped after writing:
     // closing stdin makes the CLI treat the (empty) prompt stream as finished and
     // exit before it answers.
     let mut stdin = child.stdin.take();
     if let Some(stdin) = stdin.as_mut() {
-        stdin.write_all(line.as_bytes()).await?;
-        stdin.flush().await?;
+        // A write failure here means the child is already gone — a CLI that rejected
+        // its arguments and exited, typically. That is a fall-through, not an error:
+        // reporting `Err(BrokenPipe)` would bury the CLI's actual complaint, which is
+        // sitting on stderr.
+        if let Err(e) = async {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.flush().await
+        }
+        .await
+        {
+            log_probe_stderr(
+                stderr,
+                &format!("exited before accepting the request ({e})"),
+            )
+            .await;
+            return Ok(None);
+        }
     }
-
-    let Some(stdout) = child.stdout.take() else {
-        return Ok(None);
-    };
 
     let read = async {
         let mut reader = BufReader::new(stdout).lines();
@@ -295,10 +360,20 @@ async fn fetch_cli_model_catalog(
 
     let payload = match outcome {
         Ok(Ok(Some(payload))) => payload,
-        Ok(Ok(None)) => return Ok(None),
+        Ok(Ok(None)) => {
+            // Stdout ended without an answer. Whatever went wrong — not logged in,
+            // a CLI too old to know `list_models`, a bad `base_command_override` —
+            // the CLI said so on stderr, and this is the only place it surfaces.
+            log_probe_stderr(stderr, "ended without answering list_models").await;
+            return Ok(None);
+        }
         Ok(Err(e)) => return Err(ExecutorError::Io(e)),
         Err(_) => {
-            tracing::debug!("Claude Code did not answer list_models within the probe timeout");
+            log_probe_stderr(
+                stderr,
+                "did not answer list_models before the probe timeout",
+            )
+            .await;
             return Ok(None);
         }
     };
@@ -2739,6 +2814,46 @@ mod tests {
         assert!(parse_fixture(r#"{}"#).is_empty());
     }
 
+    /// A probe whose CLI fails must fall through to the fallback rather than
+    /// erroring, and must not swallow the CLI's explanation. Ignored because it
+    /// spawns a helper process.
+    ///
+    /// `cargo test -p executors --lib live_failing_probe -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "spawns a helper process"]
+    async fn live_failing_probe_falls_through_without_erroring() {
+        let executor = ClaudeCode {
+            claude_code_router: Some(false),
+            plan: None,
+            approvals: None,
+            model: None,
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                // Stands in for a logged-out or too-old CLI: writes to stderr,
+                // never answers on stdout, exits non-zero.
+                base_command_override: Some(
+                    "sh -c 'echo \"Invalid API key · Please run /login\" >&2; exit 1' sh"
+                        .to_string(),
+                ),
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        };
+
+        let parts = executor
+            .catalog_probe_command()
+            .expect("probe command builds");
+        let result = fetch_cli_model_catalog(parts, None).await;
+        // Ok(None), not Err: the caller must still get to try the REST fallback.
+        assert!(
+            matches!(result, Ok(None)),
+            "expected a clean fall-through, got {result:?}"
+        );
+    }
+
     /// Live probe against the pinned CLI. Ignored by default: needs the npx
     /// download and a logged-in install, so it can't run in CI. Run it by hand
     /// when bumping the pinned version, which is when the control-channel shape
@@ -2809,6 +2924,37 @@ mod tests {
                 variant.key
             );
         }
+    }
+
+    #[test]
+    fn probe_failure_message_includes_the_cli_explanation() {
+        let message = probe_failure_message(
+            Some(b"Invalid API key \xc2\xb7 Please run /login"),
+            "ended without answering list_models",
+        );
+        assert_eq!(
+            message,
+            "Claude Code ended without answering list_models; \
+             stderr: Invalid API key · Please run /login"
+        );
+    }
+
+    #[test]
+    fn probe_failure_message_distinguishes_empty_from_undrainable_stderr() {
+        assert!(
+            probe_failure_message(Some(b"   \n"), "timed out").ends_with("stderr was empty"),
+            "an empty pipe and a wedged pipe are different problems"
+        );
+        assert!(probe_failure_message(None, "timed out").ends_with("stderr could not be drained"));
+    }
+
+    #[test]
+    fn probe_failure_message_truncates_a_flooding_cli() {
+        let flood = "x".repeat(PROBE_STDERR_LOG_LIMIT * 2);
+        let message = probe_failure_message(Some(flood.as_bytes()), "failed");
+        assert!(message.ends_with(" […]"));
+        // Prefix + limit + ellipsis, nowhere near the 4000 chars the CLI emitted.
+        assert!(message.len() < PROBE_STDERR_LOG_LIMIT + 100);
     }
 
     #[test]
