@@ -1,0 +1,203 @@
+# Testing: agent questions
+
+Status: Claude Code verified end to end; every MCP-based agent unverified
+Scope: `crates/server/src/mcp`, `crates/server/src/routes/questions.rs`,
+`crates/executors/src/mcp_config.rs`, `crates/executors/src/executors/opencode`
+
+How to verify that an agent can ask you a question and get an answer back.
+
+Nothing in the MCP path has ever run against a live agent. Unit tests pin the
+config shapes, the permission routing, and the answer formatting, but they cannot
+settle the one thing that matters most: **whether the agent chooses to call the
+tool** instead of asking in prose and ending its turn. That is what this is for.
+
+## Status going in
+
+| Agent | Route | Verified? |
+| --- | --- | --- |
+| Claude Code | native `AskUserQuestion`, intercepted in the executor | ✅ works end to end |
+| Cursor | `ask_user_question` MCP tool | ❌ never run |
+| Codex | `ask_user_question` MCP tool | ❌ never run |
+| OpenCode | native tool redirected to the MCP tool | ❌ never run |
+| Gemini / Copilot / Qwen / Amp / Droid | `ask_user_question` MCP tool | ❌ never run, not installed here |
+
+Cursor is known to ask in prose when it has no question tool — that was measured,
+not assumed (`cursor-agent -p`, 4 typed tool calls, no ask tool, no prompt event).
+So "it asked in prose" is the *expected failure*, not a surprise, and it means the
+tool description needs strengthening rather than that the plumbing is broken.
+
+## Build and run
+
+Use the normal entry point — it now builds everything needed:
+
+```bash
+scripts/launch-vk-tmux.sh            # release (default)
+scripts/launch-vk-tmux.sh dev        # dev servers
+```
+
+That runs `make release-server` / `make dev-server`, which:
+
+1. Rebuild the frontend when its sources changed, **before** the server. The
+   server embeds `frontend/dist` at compile time via `rust-embed`; cargo does
+   notice a changed `dist` and relinks, verified by touching it and watching the
+   crate recompile.
+2. Build `mcp_task_server` beside the server binary (`make mcp-binary`). This is
+   not optional: VK points each agent's MCP config at an MCP binary *next to the
+   running executable*, and falls back to `npx -y vibe-kanban@latest --mcp` when
+   there is none. Without the sibling, agents silently load the **published**
+   package, which has no `ask_user_question` — and that looks exactly like the
+   agent choosing to ignore the tool. `make` did not build it before this work;
+   if you are on an older checkout, that is the first thing to check.
+
+Caveat for `dev`: the MCP binary is built once at startup, and the watcher only
+rebuilds `server`. If you change anything under `crates/server/src/mcp`, rerun
+`make mcp-binary PROFILE=debug` yourself.
+
+Confirm after a run has started that the agent's config names an absolute path
+under `target/`, not `npx` — see step 1 below.
+
+## Pre-flight
+
+```bash
+# Who is logged in? Each needs auth before it can run at all.
+cursor-agent --version && cursor-agent mcp list
+npx -y @openai/codex@0.86.0 login status
+opencode --version
+```
+
+## The test, per agent
+
+Start a VK task using the agent under test, with a prompt that forces a decision:
+
+> I want to add a rate limiter to this project. Before you write ANY code, ask me
+> which approach I want — there are several reasonable options and I want to pick
+> one. Do not proceed until I answer.
+
+### 1. Is the server registered?
+
+Check the agent's config was written. Expect an entry named `vibe_kanban`, and a
+top-level `"//"` note explaining it:
+
+| Agent | Config file |
+| --- | --- |
+| Cursor | `~/.cursor/mcp.json` |
+| Codex | `~/.codex/config.toml` (TOML, so no `"//"` note is written) |
+| OpenCode | `$XDG_CONFIG_HOME/opencode/opencode.json`, usually `~/.config/opencode/opencode.json` |
+| Gemini | `~/.gemini/settings.json` |
+| Qwen | `~/.qwen/settings.json` |
+| Copilot | `~/.copilot/mcp-config.json` |
+| Amp | `~/.config/amp/settings.json` (nested under the literal key `amp.mcpServers`) |
+| Droid | `~/.factory/mcp.json` |
+
+OpenCode is the awkward one: VK uses `opencode.json` only if it already exists,
+otherwise it writes `opencode.jsonc`. So on a fresh install, look for the
+`.jsonc` file — comments there survive VK's writes, unlike in plain `.json`.
+
+```bash
+cat ~/.cursor/mcp.json
+cat ~/.codex/config.toml
+cat ~/.config/opencode/opencode.json 2>/dev/null || cat ~/.config/opencode/opencode.jsonc
+```
+
+The `command` should be an absolute path to `mcp_task_server` /
+`vibe-kanban-mcp`. If it says `npx`, the sibling binary was missing at spawn time
+— rebuild per above. (VK will not rewrite an existing entry, deliberately: that
+would change Cursor's approval hash. **Delete the `vibe_kanban` entry by hand**
+before retesting.)
+
+### 2. Is it approved and loading? (Cursor)
+
+```bash
+cursor-agent mcp list
+```
+
+- `vibe_kanban: loaded` or similar → good.
+- `vibe_kanban: not loaded (needs approval)` → **this is the silent killer.** The
+  tool simply does not exist for the agent, and it will quietly ask in prose. VK
+  is supposed to write `~/.cursor/projects/<slug>/mcp-approvals.json` for it; if
+  it did not, that is the bug.
+- `Error: Connection failed` → the server starts but cannot be reached; check it
+  can find the backend (it reads `VIBE_BACKEND_URL`, then `MCP_PORT`/
+  `BACKEND_PORT`/`PORT`, then the port file).
+
+```bash
+cursor-agent mcp list-tools vibe_kanban   # should list ask_user_question
+```
+
+### 3. Does the agent call it?
+
+This is the real question. Watch the VK conversation:
+
+- **A question card appears, pinned open, with the options** → the whole chain
+  works. Answer it and confirm the agent proceeds using your answer.
+- **The agent asks in prose and the turn ends** → plumbing is fine, adherence is
+  not. The fix is the tool description (`ask_user_question` in
+  `crates/server/src/mcp/task_server.rs`) or an `append_prompt` line. Capture the
+  transcript either way.
+- **A hard error from the tool** → see diagnostics; most likely the entry-matching
+  assumption below.
+
+### 4. Answer it
+
+Check all four answer paths, which are verified for Claude but not through MCP:
+single-select click, multi-select, "Other…" free text, and a batched
+two-question call. Confirm the answer text the agent receives names your choice.
+
+### 5. OpenCode specifically
+
+OpenCode has its own question tool, which VK rejects with a pointer to the MCP
+tool. So the sequence to look for is: OpenCode tries its native tool, gets told to
+use `ask_user_question`, then does. Worth confirming it actually takes the hint
+rather than giving up.
+
+## Diagnostics
+
+**Raw agent output** is in the DB, and is the ground truth for what the agent
+actually did — far better than the rendered conversation:
+
+```bash
+cp ~/.local/share/vibe-kanban/db.sqlite /tmp/vk.sqlite
+python3 - <<'PY'
+import sqlite3, json, uuid
+c = sqlite3.connect('/tmp/vk.sqlite')
+for eid, logs in c.execute('select execution_id, logs from execution_process_logs'):
+    if logs and 'ask_user_question' in logs:
+        print(str(uuid.UUID(bytes=eid)), logs[:600])
+PY
+```
+
+Note only **stdout** is persisted there, not the normalized conversation patches —
+so the absence of something in that table says nothing about rendering.
+
+**Server log** carries the registration outcome. Look for
+`Registered the Vibe Kanban MCP server` or the warning
+`Could not register the Vibe Kanban MCP server`.
+
+### Known unverified assumptions
+
+If it fails, suspect these first:
+
+1. **Entry matching by tool name.** `create_question_with_waiter` finds the
+   conversation entry by matching a tool name *ending in* `ask_user_question`
+   (`crates/services/src/services/approvals.rs`). MCP tools never receive the
+   client's call id, so there is nothing to correlate on. If VK normalizes the
+   agent's MCP tool call under a different name, the match fails and you get a
+   hard error rather than a question. Check what the tool entry is actually named
+   in the raw log.
+2. **Timing.** The entry must be normalized before the MCP tool's HTTP request
+   arrives. Believed true — the agent emits the tool call first — but not proven.
+3. **Which process the question attaches to.** It attaches to the workspace's
+   newest *running* coding-agent process. A workspace with concurrent sessions
+   could attach to the wrong conversation.
+
+## What to capture for a handoff
+
+So the next session has something better than a description to work from:
+
+1. The agent, and whether it called the tool or asked in prose.
+2. The agent's MCP config block for `vibe_kanban`.
+3. `cursor-agent mcp list` / `list-tools` output, for Cursor.
+4. The raw log rows from the query above.
+5. If the UI looked wrong: the **DOM** around the answer controls (right-click →
+   Inspect). Three rounds of this were lost to guessing from descriptions of the
+   UI; the markup settles it in one step.

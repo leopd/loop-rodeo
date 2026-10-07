@@ -13,7 +13,7 @@ DOCKER_IMAGE = vibe-kanban
 # not cause nvm to write into system directories.
 RUN_ENV = NVM_DIR=$(NVM_DIR_OVERRIDE) . $(NVM_SH) && nvm use --lts > /dev/null &&
 
-.PHONY: help build-docker build-release check-system-deps clean dev-server install release-server run-docker run-release
+.PHONY: help build-docker build-release check-system-deps clean dev-server install mcp-binary release-server run-docker run-release
 
 # On Linux, verify that the system packages required to build Rust deps
 # (openssl-sys, libsqlite3-sys via bindgen) are installed. Fails fast with
@@ -41,6 +41,7 @@ help:
 	@echo "  clean         - Remove build artifacts and dev assets"
 	@echo "  dev-server    - Start the frontend and backend dev servers on PORT=$(PORT)"
 	@echo "  install       - Install all dependencies (nvm-based node, pnpm, cargo tools)"
+	@echo "  mcp-binary    - Build the MCP server binary (PROFILE=debug|release)"
 	@echo "  release-server - Build and run release server on PORT=$(PORT) (smart rebuild)"
 	@echo "  run-docker     - Run the production Docker image on PORT=$(PORT)"
 	@echo "  run-release    - Run the locally built production binaries"
@@ -70,6 +71,7 @@ dev-server:
 	@echo "🚀 Starting Vibe Kanban on port $(PORT)..."
 	@echo "Frontend: http://localhost:$(PORT)"
 	@echo "Backend:  http://localhost:$(shell echo $$(($(PORT) + 1)))"
+	@$(MAKE) --no-print-directory mcp-binary PROFILE=debug
 	@$(RUN_ENV) PORT=$(PORT) pnpm run dev
 
 release-server: check-system-deps
@@ -82,9 +84,28 @@ release-server: check-system-deps
 	fi
 	@echo "Checking release binary..."
 	@cargo build --release --bin server
+	@$(MAKE) --no-print-directory mcp-binary PROFILE=release
 	@echo "🚀 Starting release server on port $(PORT)..."
 	@echo "Available at: http://localhost:$(PORT)"
 	DISABLE_WORKTREE_CLEANUP=1 HOST=0.0.0.0 BACKEND_PORT=$(PORT) ./target/release/server
+
+# Build the MCP server binary alongside the main one.
+#
+# This is not optional for agents to be able to ask questions. VK points each
+# agent's MCP config at an MCP binary sitting *next to* the running executable,
+# and only falls back to `npx -y vibe-kanban@latest --mcp` when there is no
+# sibling. Without this, a local build silently hands agents the *published*
+# package, which does not have the `ask_user_question` tool - and the failure
+# looks exactly like the agent choosing to ignore it.
+#
+# PROFILE is debug or release, matching where the server binary lands.
+mcp-binary:
+	@echo "Checking MCP server binary ($(PROFILE))..."
+	@if [ "$(PROFILE)" = "release" ]; then \
+		cargo build --release --bin mcp_task_server; \
+	else \
+		cargo build --bin mcp_task_server; \
+	fi
 
 build-docker:
 	@echo "🐳 Building Docker image $(DOCKER_IMAGE)..."

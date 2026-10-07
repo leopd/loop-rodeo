@@ -430,10 +430,23 @@ pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Vibe Kanba
 /// is no sibling, since otherwise a development build would be shadowed by
 /// whatever is on npm and the tool set would quietly differ.
 fn vibe_kanban_canonical_server() -> Value {
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        for name in ["vibe-kanban-mcp", "mcp_task_server"] {
+    let sibling_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    canonical_server_in(sibling_dir.as_deref())
+}
+
+/// The names the MCP binary goes by: `vibe-kanban-mcp` once packaged for npm,
+/// `mcp_task_server` in a cargo target directory.
+const MCP_BINARY_NAMES: [&str; 2] = ["vibe-kanban-mcp", "mcp_task_server"];
+
+/// Split out from [`vibe_kanban_canonical_server`] so the fallback is testable.
+/// Silently falling back to the published package is the single most confusing
+/// failure mode here - the tool set differs from the running server, and it looks
+/// exactly like the agent ignoring the tool - so it is worth pinning.
+fn canonical_server_in(dir: Option<&Path>) -> Value {
+    if let Some(dir) = dir {
+        for name in MCP_BINARY_NAMES {
             let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             if candidate.is_file() {
                 return serde_json::json!({
@@ -641,6 +654,39 @@ mod vk_server_tests {
             config["mcpServers"][VK_SERVER_NAME].get("//").is_none(),
             "a note inside the definition would change Cursor's approval hash"
         );
+    }
+
+    /// Falling back to the published package means the agent gets a different
+    /// tool set from the server that is running, and the failure is
+    /// indistinguishable from the agent ignoring the tool. `make dev-server` and
+    /// `make release-server` build the sibling binary to prevent it.
+    #[test]
+    fn prefers_a_sibling_mcp_binary_over_the_published_package() {
+        let dir = std::env::temp_dir().join(format!("vk-mcp-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        // Nothing beside the executable: fall back to npx.
+        let fallback = canonical_server_in(Some(&dir));
+        assert_eq!(fallback["command"], "npx");
+        assert_eq!(canonical_server_in(None)["command"], "npx");
+
+        // A cargo build leaves `mcp_task_server`; a packaged build leaves
+        // `vibe-kanban-mcp`. Either should win over npx.
+        for name in MCP_BINARY_NAMES {
+            let binary = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            std::fs::write(&binary, b"").expect("write probe binary");
+
+            let chosen = canonical_server_in(Some(&dir));
+            assert_eq!(
+                chosen["command"].as_str(),
+                binary.to_str(),
+                "expected the sibling binary to win, got {chosen}"
+            );
+            assert_eq!(chosen["args"], serde_json::json!([]));
+            std::fs::remove_file(&binary).expect("cleanup");
+        }
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// OpenCode will not load a server written in the `{command, args}` shape:
