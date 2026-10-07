@@ -130,5 +130,29 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ['wa-sqlite'],
   },
-  build: { sourcemap: true },
+  build: {
+    sourcemap: true,
+    rollupOptions: {
+      onwarn(warning, defaultHandler) {
+        // Silence Vite's "dynamic import will not move module into another
+        // chunk" notice. It fires for modules that are dynamically imported in
+        // a few spots but also statically imported elsewhere. Those dynamic
+        // imports are intentional — some break import cycles (e.g.
+        // api -> tokenManager -> main), others lazily load dialogs/stores in
+        // the dormant ui-new action registry — so the module staying in its
+        // original chunk is the expected, harmless outcome. Suppressing it
+        // keeps real build warnings visible.
+        const message =
+          typeof warning === 'string' ? warning : warning.message;
+        if (
+          message?.includes(
+            'dynamic import will not move module into another chunk'
+          )
+        ) {
+          return;
+        }
+        defaultHandler(warning);
+      },
+    },
+  },
 });
