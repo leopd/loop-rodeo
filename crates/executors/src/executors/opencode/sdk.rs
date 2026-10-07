@@ -31,6 +31,13 @@ use crate::{
     },
 };
 
+/// OpenCode's permission key for its built-in question tool.
+const OPENCODE_QUESTION_PERMISSION: &str = "question";
+
+/// Sent in place of a bare denial when OpenCode tries to use its own question
+/// tool, so the agent learns where it *can* reach the user.
+const QUESTION_REDIRECT_MESSAGE: &str = "This tool cannot reach the user. Use the `ask_user_question` tool from the vibe_kanban MCP server instead - it puts the question to the user and returns their answer.";
+
 #[derive(Clone)]
 pub struct LogWriter {
     writer: Arc<AsyncMutex<BufWriter<Box<dyn AsyncWrite + Send + Unpin>>>>,
@@ -1375,6 +1382,27 @@ async fn process_event_stream(
                 let log_writer = ctx.log_writer.clone();
                 let auto_approve = ctx.auto_approve;
                 let cancel = ctx.cancel.clone();
+
+                // OpenCode's own question tool cannot be answered: it has no
+                // channel for carrying the answer back. Rather than leaving the
+                // agent with a bare refusal, point it at the MCP tool that does
+                // reach the user. Replying here, instead of raising an approval,
+                // keeps the question out of the approve/deny UI - a question is
+                // not a permission request.
+                if permission == OPENCODE_QUESTION_PERMISSION {
+                    let payload = serde_json::json!({
+                        "reply": "reject",
+                        "message": QUESTION_REDIRECT_MESSAGE,
+                    });
+                    let _ = client
+                        .post(format!("{base_url}/permission/{request_id}/reply"))
+                        .query(&[("directory", directory.as_str())])
+                        .json(&payload)
+                        .send()
+                        .await;
+                    continue;
+                }
+
                 tokio::spawn(async move {
                     let status = match request_permission_approval(
                         auto_approve,

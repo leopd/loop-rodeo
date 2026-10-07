@@ -428,9 +428,11 @@ impl StandardCodingAgentExecutor for Opencode {
             CommandBuilder::new(OPENCODE_BASE_COMMAND).extend_params(["models"]),
             &self.cmd,
         )?;
-        let output =
-            crate::model_discovery::capture_listing(builder.build_initial()?, self.cmd.env.as_ref())
-                .await?;
+        let output = crate::model_discovery::capture_listing(
+            builder.build_initial()?,
+            self.cmd.env.as_ref(),
+        )
+        .await?;
         let models = parse_model_lines(&output);
         if models.is_empty() {
             return Ok(None);
@@ -515,7 +517,7 @@ fn setup_permissions_env(auto_approve: bool, env: &ExecutionEnv) -> ExecutionEnv
     let mut env = env.clone();
 
     let permissions = match env.get("OPENCODE_PERMISSION") {
-        Some(existing) => merge_question_deny(existing),
+        Some(existing) => merge_question_ask(existing),
         None => build_default_permissions(auto_approve),
     };
 
@@ -523,24 +525,35 @@ fn setup_permissions_env(auto_approve: bool, env: &ExecutionEnv) -> ExecutionEnv
     env
 }
 
+/// OpenCode's own question tool is routed to VK rather than left to run.
+///
+/// It must be `ask`, not `deny`: on `deny` OpenCode rejects the call internally
+/// and VK never sees an event, so there is no opportunity to tell the agent where
+/// it *can* reach the user. On `ask`, VK gets `permission.asked` and replies with
+/// a pointer to the `ask_user_question` MCP tool (see `sdk.rs`).
+const QUESTION_PERMISSION: &str = "ask";
+
 fn build_default_permissions(auto_approve: bool) -> String {
     if auto_approve {
-        r#"{"question":"deny"}"#.to_string()
+        format!(r#"{{"question":"{QUESTION_PERMISSION}"}}"#)
     } else {
-        r#"{"edit":"ask","bash":"ask","webfetch":"ask","doom_loop":"ask","external_directory":"ask","question":"deny"}"#.to_string()
+        format!(
+            r#"{{"edit":"ask","bash":"ask","webfetch":"ask","doom_loop":"ask","external_directory":"ask","question":"{QUESTION_PERMISSION}"}}"#
+        )
     }
 }
 
-fn merge_question_deny(existing_json: &str) -> String {
+fn merge_question_ask(existing_json: &str) -> String {
     let mut permissions: Map<String, serde_json::Value> =
         serde_json::from_str(existing_json.trim()).unwrap_or_default();
 
     permissions.insert(
         "question".to_string(),
-        serde_json::Value::String("deny".to_string()),
+        serde_json::Value::String(QUESTION_PERMISSION.to_string()),
     );
 
-    serde_json::to_string(&permissions).unwrap_or_else(|_| r#"{"question":"deny"}"#.to_string())
+    serde_json::to_string(&permissions)
+        .unwrap_or_else(|_| format!(r#"{{"question":"{QUESTION_PERMISSION}"}}"#))
 }
 
 fn setup_compaction_env(auto_compact: bool, env: &ExecutionEnv) -> ExecutionEnv {
@@ -646,9 +659,16 @@ mod live_tests {
         let variants = expand_variants(&CodingAgent::Opencode(agent), &discovery.models);
         assert_eq!(variants.len(), discovery.models.len());
 
-        println!("{} models -> {} variants", discovery.models.len(), variants.len());
+        println!(
+            "{} models -> {} variants",
+            discovery.models.len(),
+            variants.len()
+        );
         for variant in variants.iter().take(5) {
-            println!("  {} = {} ({})", variant.key, variant.label, variant.model_id);
+            println!(
+                "  {} = {} ({})",
+                variant.key, variant.label, variant.model_id
+            );
         }
 
         // Synthesized keys must be fixed points of the load-time normalisation,
@@ -657,5 +677,55 @@ mod live_tests {
             assert_eq!(variant.key, variant_key(&variant.model_id, None));
             assert_ne!(variant.key, "DEFAULT");
         }
+    }
+}
+
+#[cfg(test)]
+mod question_permission_tests {
+    use super::*;
+
+    /// `deny` makes OpenCode reject its question tool internally, so VK never
+    /// sees an event and cannot redirect the agent to the MCP tool. `ask` is what
+    /// routes the call to VK.
+    #[test]
+    fn the_question_tool_is_routed_to_vk_not_denied() {
+        for auto_approve in [true, false] {
+            let permissions: Map<String, serde_json::Value> =
+                serde_json::from_str(&build_default_permissions(auto_approve)).expect("json");
+            assert_eq!(
+                permissions.get("question").and_then(|v| v.as_str()),
+                Some("ask"),
+                "auto_approve={auto_approve}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_users_own_permissions_are_preserved_apart_from_question() {
+        let merged = merge_question_ask(r#"{"edit":"allow","question":"deny"}"#);
+        let permissions: Map<String, serde_json::Value> =
+            serde_json::from_str(&merged).expect("json");
+
+        // The user's unrelated choices survive...
+        assert_eq!(
+            permissions.get("edit").and_then(|v| v.as_str()),
+            Some("allow")
+        );
+        // ...but `question` is taken over, because a denied question tool leaves
+        // the agent with no way to reach the user at all.
+        assert_eq!(
+            permissions.get("question").and_then(|v| v.as_str()),
+            Some("ask")
+        );
+    }
+
+    #[test]
+    fn unparseable_permissions_still_route_the_question_tool() {
+        let permissions: Map<String, serde_json::Value> =
+            serde_json::from_str(&merge_question_ask("not json at all")).expect("json");
+        assert_eq!(
+            permissions.get("question").and_then(|v| v.as_str()),
+            Some("ask")
+        );
     }
 }

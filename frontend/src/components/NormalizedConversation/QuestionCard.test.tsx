@@ -179,6 +179,26 @@ describe('user_question rendering in the classic conversation', () => {
     ).toBeTruthy();
   });
 
+  // The first live failure: the question reached the UI as a generic permission
+  // request with checkmark/X controls, and approving it discarded the answer.
+  it('offers answer controls rather than approve/deny', () => {
+    renderEntry(
+      questionEntry([authQuestion], {
+        status: 'pending_approval',
+        approval_id: 'a1',
+        requested_at: new Date().toISOString(),
+        timeout_at: new Date(Date.now() + 3600_000).toISOString(),
+      }),
+      'controls'
+    );
+
+    expect(screen.queryByText('Would you like to approve this?')).toBeNull();
+    // The options are offered as buttons to pick from.
+    const buttons = screen.getAllByRole('button').map((b) => b.textContent);
+    expect(buttons.some((t) => t?.includes('JWT'))).toBe(true);
+    expect(buttons.some((t) => t?.includes('Session cookies'))).toBe(true);
+  });
+
   it('offers no collapse control while an answer is outstanding', () => {
     const { container } = renderEntry(
       questionEntry([authQuestion], {

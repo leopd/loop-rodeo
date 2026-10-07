@@ -10,6 +10,7 @@ pub mod approvals;
 pub mod config;
 pub mod containers;
 pub mod filesystem;
+pub mod questions;
 // pub mod github;
 pub mod events;
 pub mod execution_processes;
@@ -46,6 +47,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(repo::router())
         .merge(events::router(&deployment))
         .merge(approvals::router())
+        .merge(questions::router())
         .merge(scratch::router(&deployment))
         .merge(search::router(&deployment))
         .merge(migration::router())

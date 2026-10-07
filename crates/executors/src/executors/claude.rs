@@ -2603,25 +2603,63 @@ mod tests {
         assert_eq!(questions[1].options[2].label, "S3");
     }
 
+    /// The original bug: VK passed `--disallowedTools=AskUserQuestion` and only
+    /// enabled the stdio permission channel in plan/approvals mode, so questions
+    /// could never reach the user. Both halves are asserted here because either
+    /// one regressing silently breaks question answering entirely.
+    #[tokio::test]
+    async fn test_question_channel_is_enabled_in_every_mode() {
+        for (label, plan, approvals, skip) in [
+            ("auto-approve", None, None, Some(true)),
+            ("approvals", None, Some(true), None),
+            ("plan", Some(true), None, None),
+        ] {
+            let mut exec = test_executor(plan, approvals);
+            exec.dangerously_skip_permissions = skip;
+            let args = exec
+                .build_command_builder()
+                .await
+                .expect("builder")
+                .build_initial()
+                .expect("args")
+                .args()
+                .to_vec();
+
+            assert!(
+                args.iter().any(|a| a == "--permission-prompt-tool=stdio"),
+                "{label} mode must enable the stdio permission channel, or \
+                 AskUserQuestion runs headlessly and self-answers; got {args:?}"
+            );
+            assert!(
+                !args.iter().any(|a| a.contains("AskUserQuestion")),
+                "{label} mode must not disallow AskUserQuestion; got {args:?}"
+            );
+        }
+    }
+
+    /// Builds a ClaudeCode with the given plan/approvals settings and otherwise
+    /// default options.
+    fn test_executor(plan: Option<bool>, approvals: Option<bool>) -> ClaudeCode {
+        ClaudeCode {
+            claude_code_router: Some(false),
+            plan,
+            approvals,
+            model: None,
+            append_prompt: AppendPrompt::default(),
+            dangerously_skip_permissions: None,
+            cmd: crate::command::CmdOverrides {
+                base_command_override: None,
+                additional_params: None,
+                env: None,
+            },
+            approvals_service: None,
+            disable_api_key: None,
+        }
+    }
+
     #[test]
     fn test_ask_user_question_is_hooked_in_every_mode() {
-        fn executor(plan: Option<bool>, approvals: Option<bool>) -> ClaudeCode {
-            ClaudeCode {
-                claude_code_router: Some(false),
-                plan,
-                approvals,
-                model: None,
-                append_prompt: AppendPrompt::default(),
-                dangerously_skip_permissions: None,
-                cmd: crate::command::CmdOverrides {
-                    base_command_override: None,
-                    additional_params: None,
-                    env: None,
-                },
-                approvals_service: None,
-                disable_api_key: None,
-            }
-        }
+        let executor = test_executor;
 
         // Auto-approve mode hooks questions and nothing else, so permission
         // behaviour for other tools is unchanged.

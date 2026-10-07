@@ -81,8 +81,7 @@ impl DiscoveredVariant {
 
 type DiscoveredMap = HashMap<BaseCodingAgent, Vec<DiscoveredVariant>>;
 
-static DISCOVERED: LazyLock<RwLock<DiscoveredMap>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
+static DISCOVERED: LazyLock<RwLock<DiscoveredMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// Build the profile variant key for a (model, effort) pair.
 ///

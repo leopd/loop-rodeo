@@ -8,6 +8,11 @@ use super::CursorAgent;
 use crate::executors::{CodingAgent, ExecutorError, StandardCodingAgentExecutor};
 
 pub async fn ensure_mcp_server_trust(cursor: &CursorAgent, current_dir: &Path) {
+    // VK's own MCP server is registered centrally before spawn (see
+    // mcp_config::ensure_vk_server_registered); the pass below then approves it
+    // along with everything else. An unapproved server is reported by
+    // cursor-agent as "not loaded (needs approval)", which means the tool
+    // silently does not exist and the agent quietly asks in prose instead.
     if let Err(err) = ensure_mcp_server_trust_impl(cursor, current_dir).await {
         tracing::warn!(
             error = %err,

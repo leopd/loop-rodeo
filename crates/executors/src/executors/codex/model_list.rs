@@ -105,10 +105,9 @@ pub async fn fetch_models(
         .args(&args)
         .spawn()?;
 
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| ExecutorError::Io(std::io::Error::other("codex app-server missing stdin")))?;
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        ExecutorError::Io(std::io::Error::other("codex app-server missing stdin"))
+    })?;
     let stdout = child.stdout.take().ok_or_else(|| {
         ExecutorError::Io(std::io::Error::other("codex app-server missing stdout"))
     })?;
@@ -260,8 +259,11 @@ mod tests {
         let response: ModelListResponse = serde_json::from_str(SAMPLE).unwrap();
         assert!(response.next_cursor.is_none());
 
-        let models: Vec<DiscoveredModel> =
-            response.data.into_iter().map(DiscoveredModel::from).collect();
+        let models: Vec<DiscoveredModel> = response
+            .data
+            .into_iter()
+            .map(DiscoveredModel::from)
+            .collect();
         assert_eq!(models.len(), 2);
 
         assert_eq!(models[0].id, "gpt-5.2-codex");

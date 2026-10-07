@@ -75,6 +75,16 @@ pub struct QuestionAnswer {
 }
 
 impl QuestionAnswer {
+    /// Whether the user actually supplied anything for this question.
+    pub fn is_empty(&self) -> bool {
+        self.selected.is_empty()
+            && self
+                .free_text
+                .as_ref()
+                .map(|t| t.trim().is_empty())
+                .unwrap_or(true)
+    }
+
     /// Renders just the answer, without the question's header.
     fn value_text(&self) -> String {
         let mut parts = Vec::new();
@@ -118,6 +128,13 @@ pub enum ApprovalStatus {
 }
 
 impl ApprovalStatus {
+    /// Whether this is an `Answered` status carrying at least one real answer.
+    /// An `Answered` with nothing in it is not an answer, and reporting it as one
+    /// would tell the agent it was both answered and unanswered.
+    pub fn has_any_answer(&self) -> bool {
+        matches!(self, Self::Answered { answers } if answers.iter().any(|a| !a.is_empty()))
+    }
+
     /// Renders an `Answered` status as the prose answer handed back to the agent.
     /// Returns `None` for every other status.
     ///

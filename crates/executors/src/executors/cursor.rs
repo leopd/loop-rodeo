@@ -55,10 +55,7 @@ fn parse_list_models_output(output: &str) -> Vec<DiscoveredModel> {
     let mut seen = std::collections::HashSet::new();
 
     for line in output.lines() {
-        let line = line
-            .trim()
-            .trim_start_matches(['-', '*', '•'])
-            .trim();
+        let line = line.trim().trim_start_matches(['-', '*', '•']).trim();
         if line.is_empty() || line.contains(char::is_whitespace) || line.ends_with(':') {
             continue;
         }
@@ -119,9 +116,11 @@ impl StandardCodingAgentExecutor for CursorAgent {
             CommandBuilder::new(Self::base_command()).params(["--list-models"]),
             &self.cmd,
         )?;
-        let output =
-            crate::model_discovery::capture_listing(builder.build_initial()?, self.cmd.env.as_ref())
-                .await?;
+        let output = crate::model_discovery::capture_listing(
+            builder.build_initial()?,
+            self.cmd.env.as_ref(),
+        )
+        .await?;
 
         if output_indicates_auth_required(&output) {
             tracing::debug!("cursor-agent is not authenticated; skipping model discovery");
@@ -1305,7 +1304,9 @@ mod tests {
         let output = "Error: Authentication required. Run 'agent login', pass \
                       --api-key/--auth-token, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN.";
         assert!(output_indicates_auth_required(output));
-        assert!(parse_list_models_output(output).is_empty() || output_indicates_auth_required(output));
+        assert!(
+            parse_list_models_output(output).is_empty() || output_indicates_auth_required(output)
+        );
     }
 
     #[test]

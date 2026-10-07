@@ -682,7 +682,10 @@ mod tests {
         );
         let current = single_executor(
             BaseCodingAgent::ClaudeCode,
-            configs(vec![("DEFAULT", default_config), ("MINE", user_config.clone())]),
+            configs(vec![
+                ("DEFAULT", default_config),
+                ("MINE", user_config.clone()),
+            ]),
         );
 
         let overrides = ExecutorConfigs::compute_overrides(&defaults, &current).unwrap();

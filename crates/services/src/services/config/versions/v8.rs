@@ -52,7 +52,7 @@ pub struct Config {
     pub pr_auto_description_enabled: bool,
     #[serde(default)]
     pub pr_auto_description_prompt: Option<String>,
-    /// DOA: opts into the Workspaces beta UI (`frontend/src/**/ui-new`), which is
+    /// DOA: opts into the Workspaces beta UI (the `ui-new` directories under `frontend/src`), which is
     /// deprecated-on-arrival. We ship the classic projects + Kanban UI; this stays
     /// false by default and the beta UI is not maintained. Kept for config
     /// compatibility — see the "UI direction" section in the root AGENTS.md.

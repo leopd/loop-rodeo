@@ -414,6 +414,48 @@ impl TaskServer {
     }
 }
 
+/// One selectable answer. Mirrors `utils::approvals::QuestionOption` on the wire;
+/// kept separate so the MCP schema can carry agent-facing documentation without
+/// coupling the shared type to rmcp's `schemars` version.
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct McpQuestionOption {
+    #[schemars(description = "Short label shown as the button, e.g. \"Postgres\".")]
+    pub label: String,
+    #[schemars(
+        description = "One sentence on what picking this means, including the trade-off. This is how the user tells the options apart, so do not omit it."
+    )]
+    pub description: Option<String>,
+}
+
+/// One question. Mirrors `utils::approvals::QuestionSpec` on the wire.
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct McpQuestion {
+    #[schemars(
+        description = "A two or three word label for the decision, e.g. \"Auth method\". Used as the card title."
+    )]
+    pub header: String,
+    #[schemars(description = "The question itself, as a complete sentence.")]
+    pub question: String,
+    #[schemars(description = "Two to four options to choose between.")]
+    pub options: Vec<McpQuestionOption>,
+    #[serde(default)]
+    #[schemars(description = "True if several options may be chosen together.")]
+    pub multi_select: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AskUserQuestionRequest {
+    #[schemars(
+        description = "The questions to put to the user. Usually one; ask several at once only when the decisions are genuinely independent."
+    )]
+    pub questions: Vec<McpQuestion>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AskQuestionResponse {
+    answer: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ApiResponseEnvelope<T> {
     success: bool,
@@ -576,6 +618,60 @@ impl TaskServer {
         // This tool is only registered if context exists, so unwrap is safe
         let context = self.context.as_ref().expect("VK context should exist");
         TaskServer::success(context)
+    }
+
+    #[tool(
+        description = "Ask the human user a multiple-choice question and wait for their answer. \
+A human IS present and will answer, so use this whenever you need a decision only they can make \
+rather than guessing or stopping. The call blocks until they respond, and returns their answer. \
+Prefer this over writing a question in your reply and ending your turn, which nobody will see."
+    )]
+    async fn ask_user_question(
+        &self,
+        Parameters(AskUserQuestionRequest { questions }): Parameters<AskUserQuestionRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if questions.is_empty() {
+            return TaskServer::err("`questions` must contain at least one question", None);
+        }
+
+        // The backend resolves which workspace - and so which conversation - this
+        // is, from the directory the agent is running in.
+        let Ok(current_dir) = std::env::current_dir() else {
+            return TaskServer::err("could not determine the working directory", None);
+        };
+        let canonical = current_dir.canonicalize().unwrap_or(current_dir);
+        let container_ref = utils::path::normalize_macos_private_alias(&canonical)
+            .to_string_lossy()
+            .to_string();
+
+        let url = self.url("/api/questions/ask");
+        let response: AskQuestionResponse = match self
+            .send_json(
+                self.client
+                    .post(&url)
+                    // The user may take a long time, or never answer; the backend
+                    // applies its own timeout, so do not impose a shorter one here.
+                    .timeout(std::time::Duration::from_secs(
+                        utils::approvals::APPROVAL_TIMEOUT_SECONDS as u64 + 60,
+                    ))
+                    .json(&serde_json::json!({
+                        "container_ref": container_ref,
+                        "questions": questions,
+                    })),
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return Ok(e),
+        };
+
+        match response.answer {
+            Some(answer) => TaskServer::success(&serde_json::json!({ "answer": answer })),
+            None => TaskServer::err(
+                "The user did not answer. Proceed with your best judgement, or stop and explain what you need.",
+                None,
+            ),
+        }
     }
 
     #[tool(

@@ -137,6 +137,60 @@ impl Approvals {
         Ok((request, waiter))
     }
 
+    /// Create a pending question raised by an agent through the MCP tool, and
+    /// return a waiter for the answer.
+    ///
+    /// Unlike [`Self::create_with_waiter`], a missing conversation entry is a hard
+    /// error rather than a warning. There, dropping the sender degrades to
+    /// "unanswered" for a tool the agent can continue without; here it would
+    /// block an MCP call that is waiting on a real person, so the caller needs to
+    /// know it failed and say so.
+    pub async fn create_question_with_waiter(
+        &self,
+        request: ApprovalRequest,
+        tool_suffix: &str,
+    ) -> Result<(ApprovalRequest, ApprovalWaiter), ApprovalError> {
+        let store = self
+            .msg_store_by_id(&request.execution_process_id)
+            .await
+            .ok_or(ApprovalError::NoExecutorSession(
+                request.execution_process_id.to_string(),
+            ))?;
+
+        let (idx, matching_tool) = find_question_tool_use(store.clone(), tool_suffix)
+            .ok_or(ApprovalError::NoToolUseEntry)?;
+
+        let (tx, rx) = oneshot::channel();
+        let waiter: ApprovalWaiter = rx
+            .map(|result| result.unwrap_or(ApprovalStatus::TimedOut))
+            .boxed()
+            .shared();
+        let req_id = request.id.clone();
+
+        let approval_entry = matching_tool
+            .with_tool_status(ToolStatus::PendingApproval {
+                approval_id: req_id.clone(),
+                requested_at: request.created_at,
+                timeout_at: request.timeout_at,
+            })
+            .ok_or(ApprovalError::NoToolUseEntry)?;
+        store.push_patch(ConversationPatch::replace(idx, approval_entry));
+
+        self.pending.insert(
+            req_id.clone(),
+            PendingApproval {
+                entry_index: idx,
+                entry: matching_tool,
+                execution_process_id: request.execution_process_id,
+                tool_name: request.tool_name.clone(),
+                response_tx: tx,
+            },
+        );
+
+        self.spawn_timeout_watcher(req_id, request.timeout_at, waiter.clone());
+        Ok((request, waiter))
+    }
+
     #[tracing::instrument(skip(self, id, req))]
     pub async fn respond(
         &self,
@@ -361,6 +415,45 @@ fn find_matching_tool_use(
     None
 }
 
+/// Find the pending tool-use entry for a question that arrived over MCP.
+///
+/// Unlike [`find_matching_tool_use`], there is no tool call id to match on: an
+/// MCP tool runs in a separate process and is never told the client's id for the
+/// call. So the newest unclaimed tool use whose name looks like the question tool
+/// is used instead. Agents issue one tool call at a time and the entry is
+/// normalized before the tool's own request arrives, so "newest unclaimed" is the
+/// call being made.
+pub(crate) fn find_question_tool_use(
+    store: Arc<MsgStore>,
+    tool_suffix: &str,
+) -> Option<(usize, NormalizedEntry)> {
+    for msg in store.get_history().iter().rev() {
+        if let LogMsg::JsonPatch(patch) = msg
+            && let Some((idx, entry)) = extract_normalized_entry_from_patch(patch)
+            && let NormalizedEntryType::ToolUse {
+                status, tool_name, ..
+            } = &entry.entry_type
+        {
+            if !matches!(status, ToolStatus::Created) {
+                continue;
+            }
+            // MCP tool names are namespaced by client and server, e.g.
+            // `mcp__vibe_kanban__ask_user_question`, and the separator differs
+            // between agents - so match on the suffix rather than the full name.
+            if tool_name
+                .rsplit(['_', '.', '/'])
+                .next()
+                .is_some_and(|last| !last.is_empty())
+                && tool_name.ends_with(tool_suffix)
+            {
+                tracing::debug!("Matched MCP question tool use '{tool_name}' at index {idx}");
+                return Some((idx, entry));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -393,6 +486,80 @@ mod tests {
                 .unwrap(),
             ),
         }
+    }
+
+    /// MCP tool names are namespaced differently by each agent, and the question
+    /// tool must be found under any of those spellings - otherwise the waiter is
+    /// dropped and the agent is told nobody answered.
+    #[test]
+    fn finds_the_mcp_question_tool_under_any_namespacing() {
+        for tool_name in [
+            "mcp__vibe_kanban__ask_user_question",
+            "vibe_kanban.ask_user_question",
+            "mcp_vibe_kanban_ask_user_question",
+            "ask_user_question",
+        ] {
+            let store = Arc::new(MsgStore::new());
+            store.push_patch(
+                executors::logs::utils::patch::ConversationPatch::add_normalized_entry(
+                    0,
+                    create_tool_use_entry(tool_name, "n/a", "call-1", ToolStatus::Created),
+                ),
+            );
+
+            let found = find_question_tool_use(store, "ask_user_question");
+            assert!(found.is_some(), "should match tool name '{tool_name}'");
+            assert_eq!(found.unwrap().0, 0);
+        }
+    }
+
+    #[test]
+    fn question_matcher_ignores_other_tools_and_claimed_entries() {
+        let store = Arc::new(MsgStore::new());
+        // An unrelated tool must not be mistaken for the question tool.
+        store.push_patch(
+            executors::logs::utils::patch::ConversationPatch::add_normalized_entry(
+                0,
+                create_tool_use_entry("Read", "foo.rs", "read-1", ToolStatus::Created),
+            ),
+        );
+        assert!(find_question_tool_use(store.clone(), "ask_user_question").is_none());
+
+        // An entry already awaiting an answer is claimed, so a second question
+        // must not attach to it and silently steal the first one's waiter.
+        store.push_patch(
+            executors::logs::utils::patch::ConversationPatch::add_normalized_entry(
+                1,
+                create_tool_use_entry(
+                    "mcp__vibe_kanban__ask_user_question",
+                    "n/a",
+                    "call-1",
+                    ToolStatus::PendingApproval {
+                        approval_id: "a1".to_string(),
+                        requested_at: chrono::Utc::now(),
+                        timeout_at: chrono::Utc::now(),
+                    },
+                ),
+            ),
+        );
+        assert!(find_question_tool_use(store.clone(), "ask_user_question").is_none());
+
+        // A fresh call does match, and the newest unclaimed one wins.
+        store.push_patch(
+            executors::logs::utils::patch::ConversationPatch::add_normalized_entry(
+                2,
+                create_tool_use_entry(
+                    "mcp__vibe_kanban__ask_user_question",
+                    "n/a",
+                    "call-2",
+                    ToolStatus::Created,
+                ),
+            ),
+        );
+        assert_eq!(
+            find_question_tool_use(store, "ask_user_question").map(|(idx, _)| idx),
+            Some(2)
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 use tokio::fs;
 use ts_rs::TS;
 
-use crate::executors::{CodingAgent, ExecutorError};
+use crate::executors::{CodingAgent, ExecutorError, StandardCodingAgentExecutor};
 
 fn is_jsonc_file(path: &Path) -> bool {
     path.extension()
@@ -392,22 +392,273 @@ fn apply_adapter(adapter: Adapter, canonical: Value) -> Value {
     }
 }
 
+fn adapter_for(agent: &CodingAgent) -> Adapter {
+    use Adapter::*;
+
+    match agent {
+        CodingAgent::ClaudeCode(_) | CodingAgent::Amp(_) | CodingAgent::Droid(_) => Passthrough,
+        CodingAgent::QwenCode(_) | CodingAgent::Gemini(_) => Gemini,
+        CodingAgent::CursorAgent(_) => Cursor,
+        CodingAgent::Codex(_) => Codex,
+        CodingAgent::Opencode(_) => Opencode,
+        CodingAgent::Copilot(..) => Copilot,
+        #[cfg(feature = "qa-mode")]
+        CodingAgent::QaMock(_) => Passthrough, // QA mock doesn't need MCP
+    }
+}
+
 impl CodingAgent {
     pub fn preconfigured_mcp(&self) -> Value {
-        use Adapter::*;
+        apply_adapter(adapter_for(self), PRECONFIGURED_MCP_SERVERS.clone())
+    }
+}
 
-        let adapter = match self {
-            CodingAgent::ClaudeCode(_) | CodingAgent::Amp(_) | CodingAgent::Droid(_) => Passthrough,
-            CodingAgent::QwenCode(_) | CodingAgent::Gemini(_) => Gemini,
-            CodingAgent::CursorAgent(_) => Cursor,
-            CodingAgent::Codex(_) => Codex,
-            CodingAgent::Opencode(_) => Opencode,
-            CodingAgent::Copilot(..) => Copilot,
-            #[cfg(feature = "qa-mode")]
-            CodingAgent::QaMock(_) => Passthrough, // QA mock doesn't need MCP
-        };
+/// Name of the MCP server entry VK manages in agent configs.
+pub const VK_SERVER_NAME: &str = "vibe_kanban";
 
-        let canonical = PRECONFIGURED_MCP_SERVERS.clone();
-        apply_adapter(adapter, canonical)
+/// Note written beside the entry so someone reading the config knows why it is
+/// there. A sibling of the servers object, never a key inside the server
+/// definition: Cursor hashes the definition to compute its approval id, so a
+/// comment inside it would silently un-approve the server whenever the wording
+/// changed.
+pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.";
+
+/// The command that starts VK's MCP server, in canonical `{command, args}` form.
+///
+/// Prefers an MCP binary beside the running executable so the tools offered match
+/// the server that is running. Only falls back to the published package when there
+/// is no sibling, since otherwise a development build would be shadowed by
+/// whatever is on npm and the tool set would quietly differ.
+fn vibe_kanban_canonical_server() -> Value {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in ["vibe-kanban-mcp", "mcp_task_server"] {
+            let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if candidate.is_file() {
+                return serde_json::json!({
+                    "command": candidate.to_string_lossy(),
+                    "args": [],
+                });
+            }
+        }
+    }
+
+    serde_json::json!({ "command": "npx", "args": ["-y", "vibe-kanban@latest", "--mcp"] })
+}
+
+/// VK's MCP server definition in the shape this agent expects.
+///
+/// Built by running the canonical form through the same adapter as the
+/// preconfigured servers, so each agent gets its own spelling - OpenCode wants
+/// `{type: "local", command: [..]}`, Codex only accepts stdio, and so on - rather
+/// than a hand-written shape that would fail to load for some of them.
+pub fn vibe_kanban_server_definition(agent: &CodingAgent) -> Option<Value> {
+    let canonical = serde_json::json!({ VK_SERVER_NAME: vibe_kanban_canonical_server() });
+    apply_adapter(adapter_for(agent), canonical)
+        .get(VK_SERVER_NAME)
+        .cloned()
+}
+
+fn servers_at_path<'a>(config: &'a Value, path: &[String]) -> Option<&'a Map<String, Value>> {
+    let mut current = config;
+    for part in path {
+        current = current.get(part)?;
+    }
+    current.as_object()
+}
+
+/// Insert `definition` under `VK_SERVER_NAME` at `path`, creating the path as
+/// needed. Returns false when an entry is already present: the user may have
+/// pointed it somewhere deliberately, and rewriting it would also change
+/// Cursor's approval hash and force a re-approval everywhere.
+pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    if servers_at_path(config, path).is_some_and(|servers| servers.contains_key(VK_SERVER_NAME)) {
+        return false;
+    }
+
+    if !config.is_object() {
+        *config = serde_json::json!({});
+    }
+
+    let mut current = config;
+    for part in path {
+        if !current.get(part).map(Value::is_object).unwrap_or(false) {
+            current
+                .as_object_mut()
+                .expect("object by construction")
+                .insert(part.to_string(), serde_json::json!({}));
+        }
+        current = current.get_mut(part).expect("just inserted");
+    }
+
+    current
+        .as_object_mut()
+        .expect("object by construction")
+        .insert(VK_SERVER_NAME.to_string(), definition);
+    true
+}
+
+/// Ensure VK's MCP server is registered in this agent's config, so the agent can
+/// reach the user through `ask_user_question`.
+///
+/// Returns whether the config was changed. Agents with their own question channel
+/// (Claude Code) do not need this, but registering anyway is harmless and keeps
+/// the task tools available.
+pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, ExecutorError> {
+    let Some(config_path) = agent.default_mcp_config_path() else {
+        return Ok(false);
+    };
+    let Some(definition) = vibe_kanban_server_definition(agent) else {
+        return Ok(false);
+    };
+    let mcpc = agent.get_mcp_config();
+
+    let mut config = match fs::read_to_string(&config_path).await {
+        Ok(content) if content.trim().is_empty() => serde_json::json!({}),
+        Ok(_) => match read_agent_config(&config_path, &mcpc).await {
+            Ok(value) => value,
+            Err(err) => {
+                // Never overwrite a config that will not parse; that would
+                // discard the user's other servers.
+                tracing::warn!(
+                    error = %err,
+                    path = %config_path.display(),
+                    "Agent MCP config is unreadable; leaving it untouched"
+                );
+                return Ok(false);
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(err) => return Err(ExecutorError::Io(err)),
+    };
+
+    if !register_vk_server(&mut config, &mcpc.servers_path, definition) {
+        return Ok(false);
+    }
+
+    // TOML has no place for a loose note key, and a stray top-level string would
+    // be a parse hazard rather than a help.
+    if !mcpc.is_toml_config
+        && let Some(root) = config.as_object_mut()
+    {
+        root.insert("//".to_string(), Value::String(VK_CONFIG_NOTE.to_string()));
+    }
+
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent).await?;
+    }
+    write_agent_config(&config_path, &mcpc, &config).await?;
+    tracing::info!(
+        path = %config_path.display(),
+        "Registered the Vibe Kanban MCP server so the agent can ask questions"
+    );
+    Ok(true)
+}
+
+#[cfg(test)]
+mod vk_server_tests {
+    use super::*;
+    use crate::executors::CodingAgent;
+
+    /// Agent structs have no Default, and the fields are irrelevant here: only
+    /// the enum variant selects the adapter.
+    fn agent(json: serde_json::Value) -> CodingAgent {
+        serde_json::from_value(json).expect("agent should deserialize")
+    }
+
+    fn definition() -> Value {
+        serde_json::json!({ "command": "/opt/vk/vibe-kanban-mcp", "args": [] })
+    }
+
+    #[test]
+    fn registers_at_the_agents_own_servers_path() {
+        // Each agent keeps its servers somewhere different; registration must
+        // follow the agent's own path rather than assume `mcpServers`.
+        for path in [
+            vec!["mcpServers".to_string()],
+            vec!["mcp".to_string()],
+            vec!["mcp_servers".to_string()],
+            vec!["amp.mcpServers".to_string()],
+        ] {
+            let mut config = serde_json::json!({});
+            assert!(register_vk_server(&mut config, &path, definition()));
+
+            let servers = servers_at_path(&config, &path).expect("servers object");
+            assert!(
+                servers.contains_key(VK_SERVER_NAME),
+                "expected registration at {path:?}, got {config}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_the_users_other_servers() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({
+            "mcpServers": { "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] } }
+        });
+        assert!(register_vk_server(&mut config, &path, definition()));
+
+        assert_eq!(config["mcpServers"]["playwright"]["command"], "npx");
+        assert!(config["mcpServers"][VK_SERVER_NAME].is_object());
+    }
+
+    /// Rewriting an existing entry would change Cursor's approval hash, which is
+    /// computed over the server definition, silently un-approving it everywhere.
+    #[test]
+    fn leaves_an_existing_entry_untouched() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({
+            "mcpServers": { VK_SERVER_NAME: { "command": "my-own-build" } }
+        });
+        assert!(!register_vk_server(&mut config, &path, definition()));
+        assert_eq!(
+            config["mcpServers"][VK_SERVER_NAME]["command"],
+            "my-own-build"
+        );
+    }
+
+    #[test]
+    fn registration_is_idempotent() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({});
+        assert!(register_vk_server(&mut config, &path, definition()));
+        let after_first = config.clone();
+        assert!(!register_vk_server(&mut config, &path, definition()));
+        assert_eq!(config, after_first);
+    }
+
+    #[test]
+    fn the_note_is_never_inside_the_server_definition() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({});
+        register_vk_server(&mut config, &path, definition());
+        assert!(
+            config["mcpServers"][VK_SERVER_NAME].get("//").is_none(),
+            "a note inside the definition would change Cursor's approval hash"
+        );
+    }
+
+    /// OpenCode will not load a server written in the `{command, args}` shape:
+    /// it wants `{type: "local", command: [..]}`. Going through the agent's own
+    /// adapter is what keeps each spelling correct.
+    #[test]
+    fn definitions_are_shaped_for_the_target_agent() {
+        let opencode = agent(serde_json::json!({ "OPENCODE": {} }));
+        let definition = vibe_kanban_server_definition(&opencode).expect("opencode definition");
+        assert_eq!(definition["type"], "local");
+        assert!(
+            definition["command"].is_array(),
+            "opencode expects an argv array, got {definition}"
+        );
+
+        // Passthrough agents keep the canonical stdio shape.
+        let claude = agent(serde_json::json!({ "CLAUDE_CODE": {} }));
+        let definition = vibe_kanban_server_definition(&claude).expect("claude definition");
+        assert!(definition["command"].is_string(), "got {definition}");
     }
 }

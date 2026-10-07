@@ -33,6 +33,37 @@ const QUESTION_UNANSWERED: &str = "The user did not answer the question. Do not 
 // Prefix for denial messages from the user, mirrors claude code CLI behavior
 const TOOL_DENY_PREFIX: &str = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said: ";
 
+/// Renders the resolved approval as the tool result the model will read.
+///
+/// A question can be resolved through the plain approve/deny controls as well as
+/// the answer controls - an older client, or a UI that does not render the
+/// question - so anything carrying meaning is passed through as an answer rather
+/// than discarded.
+fn question_result_message(status: &ApprovalStatus) -> String {
+    match status {
+        // An `Answered` with nothing in it is not an answer.
+        ApprovalStatus::Answered { .. } if !status.has_any_answer() => {
+            QUESTION_UNANSWERED.to_string()
+        }
+        ApprovalStatus::Answered { .. } => status
+            .answer_text()
+            .map(|answer| format!("{QUESTION_ANSWER_PREFIX}{answer}"))
+            .unwrap_or_else(|| QUESTION_UNANSWERED.to_string()),
+        // Denial text is the user typing an answer in their own words.
+        ApprovalStatus::Denied { reason } => {
+            match reason.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+                Some(text) => format!("{QUESTION_ANSWER_PREFIX}{text}"),
+                None => QUESTION_UNANSWERED.to_string(),
+            }
+        }
+        // A bare "approve" carries no choice, so there is nothing to report
+        // beyond the fact that the user did not pick an option.
+        ApprovalStatus::Approved | ApprovalStatus::TimedOut | ApprovalStatus::Pending => {
+            QUESTION_UNANSWERED.to_string()
+        }
+    }
+}
+
 /// Claude Agent client with control protocol support
 pub struct ClaudeAgentClient {
     log_writer: LogWriter,
@@ -183,30 +214,8 @@ impl ClaudeAgentClient {
             })?)
             .await?;
 
-        // A question can still be resolved through the plain approve/deny controls
-        // (an older client, or a UI that does not render the question). Treat those
-        // as answers where they carry meaning rather than discarding the response.
-        let message = match &status {
-            ApprovalStatus::Answered { .. } => status
-                .answer_text()
-                .map(|answer| format!("{QUESTION_ANSWER_PREFIX}{answer}"))
-                .unwrap_or_else(|| QUESTION_UNANSWERED.to_string()),
-            // Denial text is the user typing an answer in their own words.
-            ApprovalStatus::Denied { reason } => {
-                match reason.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-                    Some(text) => format!("{QUESTION_ANSWER_PREFIX}{text}"),
-                    None => QUESTION_UNANSWERED.to_string(),
-                }
-            }
-            // A bare "approve" carries no choice, so there is nothing to report
-            // beyond the fact that the user did not pick an option.
-            ApprovalStatus::Approved | ApprovalStatus::TimedOut | ApprovalStatus::Pending => {
-                QUESTION_UNANSWERED.to_string()
-            }
-        };
-
         Ok(PermissionResult::Deny {
-            message,
+            message: question_result_message(&status),
             interrupt: Some(false),
         })
     }
@@ -320,5 +329,74 @@ impl ClaudeAgentClient {
 
     pub async fn log_message(&self, line: &str) -> Result<(), ExecutorError> {
         self.log_writer.log_raw(line).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use workspace_utils::approvals::QuestionAnswer;
+
+    use super::*;
+
+    fn answered(selected: &[&str], free_text: Option<&str>) -> ApprovalStatus {
+        ApprovalStatus::Answered {
+            answers: vec![QuestionAnswer {
+                header: "Auth method".to_string(),
+                selected: selected.iter().map(|s| s.to_string()).collect(),
+                free_text: free_text.map(|s| s.to_string()),
+            }],
+        }
+    }
+
+    #[test]
+    fn an_answer_is_handed_to_the_model_as_the_answer() {
+        assert_eq!(
+            question_result_message(&answered(&["JWT"], None)),
+            format!("{QUESTION_ANSWER_PREFIX}JWT")
+        );
+    }
+
+    /// Regression: pressing the plain approve control on a question used to
+    /// discard the response, and the agent was told the user did not answer.
+    /// Approve carries no choice, so "unanswered" is correct - but a *denial*
+    /// carries the text the user typed, and that must survive.
+    #[test]
+    fn a_typed_denial_reason_is_treated_as_the_answer() {
+        assert_eq!(
+            question_result_message(&ApprovalStatus::Denied {
+                reason: Some("  neither, use OAuth  ".to_string()),
+            }),
+            format!("{QUESTION_ANSWER_PREFIX}neither, use OAuth")
+        );
+    }
+
+    #[test]
+    fn responses_carrying_no_choice_report_as_unanswered() {
+        for status in [
+            ApprovalStatus::Approved,
+            ApprovalStatus::TimedOut,
+            ApprovalStatus::Pending,
+            ApprovalStatus::Denied { reason: None },
+            // Whitespace-only text is not an answer.
+            ApprovalStatus::Denied {
+                reason: Some("   ".to_string()),
+            },
+            ApprovalStatus::Answered { answers: vec![] },
+        ] {
+            assert_eq!(
+                question_result_message(&status),
+                QUESTION_UNANSWERED,
+                "unexpected message for {status:?}"
+            );
+        }
+    }
+
+    /// The answer must never be delivered as a bare denial, or the model reads it
+    /// as a refusal rather than an instruction.
+    #[test]
+    fn answers_are_never_prefixed_with_the_tool_denial_wording() {
+        let message = question_result_message(&answered(&["JWT"], Some("short-lived")));
+        assert!(!message.starts_with(TOOL_DENY_PREFIX), "got {message}");
+        assert!(message.contains("JWT — short-lived"), "got {message}");
     }
 }

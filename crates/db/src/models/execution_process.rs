@@ -324,6 +324,45 @@ impl ExecutionProcess {
         Ok(count > 0)
     }
 
+    /// Find the running coding-agent process for a workspace, newest first.
+    ///
+    /// Used to attach an out-of-band request (e.g. a question arriving over MCP
+    /// from a separate process) to the conversation it belongs to. Dev servers
+    /// and scripts are excluded: only a coding agent can be waiting on an answer.
+    ///
+    /// Composed from `find_running` plus a session lookup rather than its own
+    /// query, so it needs no addition to the SQLx offline cache. There are only
+    /// ever a handful of running processes, so the extra lookups are immaterial.
+    pub async fn find_running_coding_agent_for_workspace(
+        pool: &SqlitePool,
+        workspace_id: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let running = Self::find_running(pool).await?;
+        let mut newest: Option<Self> = None;
+
+        for process in running {
+            if process.run_reason != ExecutionProcessRunReason::CodingAgent {
+                continue;
+            }
+            let Some(session) =
+                crate::models::session::Session::find_by_id(pool, process.session_id).await?
+            else {
+                continue;
+            };
+            if session.workspace_id != workspace_id {
+                continue;
+            }
+            if newest
+                .as_ref()
+                .is_none_or(|current| process.created_at > current.created_at)
+            {
+                newest = Some(process);
+            }
+        }
+
+        Ok(newest)
+    }
+
     /// Find running dev servers for a specific workspace (across all sessions)
     pub async fn find_running_dev_servers_by_workspace(
         pool: &SqlitePool,
