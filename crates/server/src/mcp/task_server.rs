@@ -338,6 +338,20 @@ pub struct McpContext {
     pub workspace_repos: Vec<McpRepoContext>,
 }
 
+/// Prefer the API's `message` field when present; otherwise return the raw body
+/// so a non-2xx is never reduced to a status code alone.
+fn api_error_detail(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| body.to_string())
+}
+
 impl TaskServer {
     pub fn new(base_url: &str) -> Self {
         Self {
@@ -497,8 +511,12 @@ impl TaskServer {
 
         if !resp.status().is_success() {
             let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let detail = api_error_detail(&body);
+            tracing::error!(%status, %detail, "VK API returned non-success status");
             return Err(
-                Self::err(format!("VK API returned error status: {}", status), None).unwrap(),
+                Self::err(format!("VK API returned error status: {status}"), Some(detail))
+                    .unwrap(),
             );
         }
 
@@ -508,6 +526,7 @@ impl TaskServer {
 
         if !api_response.success {
             let msg = api_response.message.as_deref().unwrap_or("Unknown error");
+            tracing::error!(error = %msg, "VK API returned success=false");
             return Err(Self::err("VK API returned error", Some(msg)).unwrap());
         }
 
@@ -524,8 +543,12 @@ impl TaskServer {
 
         if !resp.status().is_success() {
             let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let detail = api_error_detail(&body);
+            tracing::error!(%status, %detail, "VK API returned non-success status");
             return Err(
-                Self::err(format!("VK API returned error status: {}", status), None).unwrap(),
+                Self::err(format!("VK API returned error status: {status}"), Some(detail))
+                    .unwrap(),
             );
         }
 
@@ -541,6 +564,7 @@ impl TaskServer {
 
         if !api_response.success {
             let msg = api_response.message.as_deref().unwrap_or("Unknown error");
+            tracing::error!(error = %msg, "VK API returned success=false");
             return Err(Self::err("VK API returned error", Some(msg)).unwrap());
         }
 
