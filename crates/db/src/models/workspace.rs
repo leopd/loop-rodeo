@@ -717,3 +717,130 @@ impl Workspace {
         Ok(Some(ws))
     }
 }
+
+#[cfg(test)]
+mod resolve_container_ref_tests {
+    use sqlx::{
+        SqlitePool,
+        sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    };
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::models::{
+        project::{CreateProject, Project},
+        task::{CreateTask, Task},
+    };
+
+    async fn test_pool() -> SqlitePool {
+        let options = SqliteConnectOptions::new()
+            .filename(":memory:")
+            .create_if_missing(true);
+        // Single connection so all queries share the same in-memory DB.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("in-memory sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+        pool
+    }
+
+    async fn seed_workspace(pool: &SqlitePool, container_ref: &str) -> ContainerInfo {
+        let project_id = Uuid::new_v4();
+        Project::create(
+            pool,
+            &CreateProject {
+                name: "test-project".to_string(),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .expect("project");
+
+        let task_id = Uuid::new_v4();
+        Task::create(
+            pool,
+            &CreateTask::from_title_description(project_id, "task".to_string(), None),
+            task_id,
+        )
+        .await
+        .expect("task");
+
+        let workspace_id = Uuid::new_v4();
+        Workspace::create(
+            pool,
+            &CreateWorkspace {
+                branch: "main".to_string(),
+                agent_working_dir: Some("vibe-kanban".to_string()),
+            },
+            workspace_id,
+            task_id,
+        )
+        .await
+        .expect("workspace");
+
+        Workspace::update_container_ref(pool, workspace_id, container_ref)
+            .await
+            .expect("container_ref");
+
+        ContainerInfo {
+            workspace_id,
+            task_id,
+            project_id,
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_match_resolves_workspace_root() {
+        let pool = test_pool().await;
+        let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
+
+        let info = Workspace::resolve_container_ref(&pool, "/tmp/vk-worktree")
+            .await
+            .expect("exact match");
+        assert_eq!(info.workspace_id, seeded.workspace_id);
+        assert_eq!(info.task_id, seeded.task_id);
+        assert_eq!(info.project_id, seeded.project_id);
+    }
+
+    #[tokio::test]
+    async fn prefix_resolve_finds_workspace_from_repo_subdir() {
+        // MCP and coding agents run with cwd = container_ref/agent_working_dir.
+        // That used to 500 on attempt-context / questions when only exact match
+        // was used.
+        let pool = test_pool().await;
+        let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
+
+        let info = Workspace::resolve_container_ref_by_prefix(
+            &pool,
+            "/tmp/vk-worktree/vibe-kanban",
+        )
+        .await
+        .expect("repo subdir should resolve via parent");
+        assert_eq!(info.workspace_id, seeded.workspace_id);
+
+        // Exact match alone must still fail for the subdir — otherwise we are
+        // not testing the prefix behaviour.
+        let exact = Workspace::resolve_container_ref(&pool, "/tmp/vk-worktree/vibe-kanban").await;
+        assert!(
+            matches!(exact, Err(sqlx::Error::RowNotFound)),
+            "subdir must not exact-match the workspace root"
+        );
+    }
+
+    #[tokio::test]
+    async fn prefix_resolve_miss_is_row_not_found() {
+        let pool = test_pool().await;
+        seed_workspace(&pool, "/tmp/vk-worktree").await;
+
+        let err = Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/other/path")
+            .await
+            .expect_err("unrelated path");
+        assert!(matches!(err, sqlx::Error::RowNotFound));
+    }
+}
