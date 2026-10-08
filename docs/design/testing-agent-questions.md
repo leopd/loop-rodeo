@@ -1,6 +1,6 @@
 # Testing: agent questions
 
-Status: Claude Code and Cursor verified end to end; remaining MCP-based agents unverified
+Status: Claude Code, Cursor, and OpenCode verified end to end; remaining MCP-based agents unverified
 Scope: `crates/server/src/mcp`, `crates/server/src/routes/questions.rs`,
 `crates/executors/src/mcp_config.rs`, `crates/executors/src/executors/opencode`
 
@@ -18,7 +18,7 @@ tool** instead of asking in prose and ending its turn. That is what this is for.
 | Claude Code | native `AskUserQuestion`, intercepted in the executor | ✅ works end to end |
 | Cursor | `ask_user_question` MCP tool | ✅ works end to end (see record below) |
 | Codex | `ask_user_question` MCP tool | ❌ never run |
-| OpenCode | native tool redirected to the MCP tool | ❌ never run |
+| OpenCode | native `question` tool; `question.asked` answered in the executor | ✅ works end to end (mouse only; see record below) |
 | Gemini / Copilot / Qwen / Amp / Droid | `ask_user_question` MCP tool | ❌ never run, not installed here |
 
 Cursor was known to ask in prose when it has no question tool — that was measured,
@@ -147,10 +147,11 @@ two-question call. Confirm the answer text the agent receives names your choice.
 
 ### 5. OpenCode specifically
 
-OpenCode has its own question tool, which VK rejects with a pointer to the MCP
-tool. So the sequence to look for is: OpenCode tries its native tool, gets told to
-use `ask_user_question`, then does. Worth confirming it actually takes the hint
-rather than giving up.
+OpenCode 1.18 does not emit `permission.asked` for its question tool, so the old
+"reject and redirect to `ask_user_question`" sequence never ran. It emits
+`question.asked`, and VK answers that directly (`POST /question/{id}/reply`).
+Verified end to end — see the OpenCode record below. Mouse only: keyboard
+answering does not work yet, and is not fixed.
 
 ## Diagnostics
 
@@ -296,6 +297,23 @@ auto-times-out, but Cursor aborts the agent's blocking tool call around 60s with
 answerable in VK while the agent's turn has already ended. That limit is outside
 VK (tracked Cursor bug), so "answered within ~60s" is a precondition for a clean
 end-to-end run, not a VK bug.
+
+## Verification record: OpenCode, 2026-10-08
+
+Confirmed end to end against a live OpenCode 1.18.15 session inside VK (model
+`xai/grok-4.7`). The agent used its native `question` tool. VK handled
+`question.asked` in the executor and the answer text named the choice every time.
+This is not the MCP path.
+
+| Path | Sent | Answer received by the agent |
+| --- | --- | --- |
+| Single-select | 1 question, 3 options | `Yes, buttons work` |
+| Multi-select | 1 question, 3 options | `Clicked an option` |
+| "Other…" free text | 1 question, 2 decoy options | `something else` |
+| Batched | 2 questions, one single + one multi | `Beta`; `Red, Blue` |
+
+**Standing caveat — mouse only.** Clicking an option works. Keyboard answering
+does not. Not fixed; noted so the next pass does not treat it as unverified.
 
 ## What to capture for a handoff
 
