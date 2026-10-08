@@ -497,6 +497,7 @@ mod tests {
             "mcp__vibe_kanban__ask_user_question",
             "vibe_kanban.ask_user_question",
             "mcp_vibe_kanban_ask_user_question",
+            "mcp:vibe_kanban:ask_user_question",
             "ask_user_question",
         ] {
             let store = Arc::new(MsgStore::new());

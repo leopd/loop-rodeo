@@ -407,7 +407,10 @@ impl StandardCodingAgentExecutor for CursorAgent {
                             .map(|s| s.eq_ignore_ascii_case("started"))
                             .unwrap_or(false)
                         {
-                            let tool_name = tool_call.get_name().to_string();
+                            // Use the namespaced MCP name (mcp:provider:tool), not get_name()'s
+                            // bare "mcp". ask_user_question matching keys off the suffix, and a
+                            // Created entry named "mcp" makes the question attach fail hard.
+                            let tool_name = tool_call.tool_use_name();
                             let (action_type, content) =
                                 tool_call.to_action_and_content(&worktree_str);
 
@@ -524,18 +527,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
                             let entry = NormalizedEntry {
                                 timestamp: None,
                                 entry_type: NormalizedEntryType::ToolUse {
-                                    tool_name: match &tool_call {
-                                        CursorToolCall::Mcp { args, .. } => {
-                                            let provider = args
-                                                .provider_identifier
-                                                .as_deref()
-                                                .unwrap_or("mcp");
-                                            let tname =
-                                                args.tool_name.as_deref().unwrap_or(&args.name);
-                                            format!("mcp:{provider}:{tname}")
-                                        }
-                                        _ => tool_call.get_name().to_string(),
-                                    },
+                                    tool_name: tool_call.tool_use_name(),
                                     action_type: new_action,
                                     status: ToolStatus::Success,
                                 },
@@ -791,6 +783,19 @@ impl CursorToolCall {
             CursorToolCall::Unknown { data } => {
                 data.keys().next().map(|s| s.as_str()).unwrap_or("unknown")
             }
+        }
+    }
+
+    /// Name stored on the normalized ToolUse entry. For MCP tools this includes
+    /// the provider and tool so suffix matchers (e.g. `ask_user_question`) work.
+    pub fn tool_use_name(&self) -> String {
+        match self {
+            CursorToolCall::Mcp { args, .. } => {
+                let provider = args.provider_identifier.as_deref().unwrap_or("mcp");
+                let tname = args.tool_name.as_deref().unwrap_or(&args.name);
+                format!("mcp:{provider}:{tname}")
+            }
+            other => other.get_name().to_string(),
         }
     }
 
@@ -1388,6 +1393,72 @@ mod tests {
         let system_line = r#"{"type":"system","subtype":"init","session_id":"abc-xyz","model":"Claude 4 Sonnet"}"#;
         let parsed: CursorJson = serde_json::from_str(system_line).unwrap();
         assert_eq!(parsed.extract_session_id().as_deref(), None);
+    }
+
+    #[test]
+    fn mcp_tool_use_name_includes_provider_and_tool_suffix() {
+        // Captured shape from cursor-agent stream-json for vibe_kanban ask_user_question.
+        // get_name() is the bare "mcp"; tool_use_name must keep the suffix so
+        // create_question_with_waiter can find the Created entry.
+        let mcp_json = r#"{
+            "mcpToolCall": {
+                "args": {
+                    "name": "vibe_kanban-ask_user_question",
+                    "args": {"questions": []},
+                    "providerIdentifier": "vibe_kanban",
+                    "toolName": "ask_user_question"
+                }
+            }
+        }"#;
+        let parsed: CursorToolCall = serde_json::from_str(mcp_json).unwrap();
+        assert_eq!(parsed.get_name(), "mcp");
+        assert_eq!(
+            parsed.tool_use_name(),
+            "mcp:vibe_kanban:ask_user_question"
+        );
+        assert!(parsed.tool_use_name().ends_with("ask_user_question"));
+    }
+
+    #[tokio::test]
+    async fn mcp_started_normalizes_to_namespaced_tool_use_name() {
+        use crate::logs::{
+            NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch,
+        };
+
+        let executor = CursorAgent {
+            append_prompt: AppendPrompt::default(),
+            force: None,
+            model: None,
+            cmd: Default::default(),
+        };
+        let msg_store = Arc::new(MsgStore::new());
+        let current_dir = std::path::PathBuf::from("/tmp/test-worktree");
+
+        msg_store.push_stdout(format!(
+            "{}\n",
+            r#"{"type":"tool_call","subtype":"started","call_id":"call-1","tool_call":{"mcpToolCall":{"args":{"name":"vibe_kanban-ask_user_question","args":{"questions":[]},"providerIdentifier":"vibe_kanban","toolName":"ask_user_question"}}}}"#
+        ));
+        msg_store.push_finished();
+
+        executor.normalize_logs(msg_store.clone(), &current_dir);
+        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+
+        let history = msg_store.get_history();
+        let tool_name = history.iter().find_map(|m| {
+            let workspace_utils::log_msg::LogMsg::JsonPatch(patch) = m else {
+                return None;
+            };
+            let (_, entry) = extract_normalized_entry_from_patch(patch)?;
+            match entry.entry_type {
+                NormalizedEntryType::ToolUse { tool_name, .. } => Some(tool_name),
+                _ => None,
+            }
+        });
+        assert_eq!(
+            tool_name.as_deref(),
+            Some("mcp:vibe_kanban:ask_user_question"),
+            "started MCP calls must not normalize as bare 'mcp'"
+        );
     }
 
     #[test]

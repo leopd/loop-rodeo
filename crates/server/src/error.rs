@@ -427,6 +427,18 @@ impl IntoResponse for ApiError {
         let message = info
             .message
             .unwrap_or_else(|| format!("{}: {}", info.error_type, self));
+        // Without this, `ApiError::Database` (and other opaque 5xx mappings) return
+        // "An internal error occurred" to the client and leave no ERROR in the
+        // server log — silent failure. Log before the response leaves.
+        if info.status.is_server_error() {
+            tracing::error!(
+                error_type = info.error_type,
+                status = %info.status,
+                error = %self,
+                message = %message,
+                "API request failed with server error"
+            );
+        }
         let response = ApiResponse::<()>::error(&message);
         (info.status, Json(response)).into_response()
     }

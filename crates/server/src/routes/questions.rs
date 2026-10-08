@@ -40,6 +40,10 @@ pub async fn ask_question(
     ResponseJson(request): ResponseJson<AskQuestionRequest>,
 ) -> Result<ResponseJson<ApiResponse<AskQuestionResponse>>, ApiError> {
     if request.questions.is_empty() {
+        tracing::error!(
+            container_ref = %request.container_ref,
+            "ask_question rejected: questions list is empty"
+        );
         return Ok(ResponseJson(ApiResponse::error(
             "at least one question is required",
         )));
@@ -47,21 +51,61 @@ pub async fn ask_question(
 
     let pool = &deployment.db().pool;
 
-    let info = Workspace::resolve_container_ref(pool, &request.container_ref)
-        .await
-        .map_err(ApiError::Database)?;
+    // MCP runs with the agent's cwd, which for a single-repo workspace is the
+    // repo subfolder (container_ref/agent_working_dir), not the workspace root
+    // stored on `workspaces.container_ref`. Prefix resolve covers that case —
+    // exact match alone turns into a silent 500 via ApiError::Database.
+    let info = match Workspace::resolve_container_ref_by_prefix(pool, &request.container_ref).await
+    {
+        Ok(info) => info,
+        Err(sqlx::Error::RowNotFound) => {
+            tracing::error!(
+                container_ref = %request.container_ref,
+                "ask_question failed: no workspace matches container_ref"
+            );
+            let msg = format!(
+                "no workspace found for container_ref '{}'",
+                request.container_ref
+            );
+            return Ok(ResponseJson(ApiResponse::error(&msg)));
+        }
+        Err(e) => {
+            tracing::error!(
+                container_ref = %request.container_ref,
+                error = %e,
+                "ask_question failed: database error resolving container_ref"
+            );
+            return Err(ApiError::Database(e));
+        }
+    };
 
     // The question has to attach to the conversation of the process that is
     // actually waiting on it.
-    let Some(process) =
-        ExecutionProcess::find_running_coding_agent_for_workspace(pool, info.workspace_id)
+    let process =
+        match ExecutionProcess::find_running_coding_agent_for_workspace(pool, info.workspace_id)
             .await
-            .map_err(ApiError::Database)?
-    else {
-        return Ok(ResponseJson(ApiResponse::error(
-            "no running coding agent for this workspace",
-        )));
-    };
+        {
+            Ok(Some(process)) => process,
+            Ok(None) => {
+                tracing::error!(
+                    container_ref = %request.container_ref,
+                    workspace_id = %info.workspace_id,
+                    "ask_question failed: no running coding agent for workspace"
+                );
+                return Ok(ResponseJson(ApiResponse::error(
+                    "no running coding agent for this workspace",
+                )));
+            }
+            Err(e) => {
+                tracing::error!(
+                    container_ref = %request.container_ref,
+                    workspace_id = %info.workspace_id,
+                    error = %e,
+                    "ask_question failed: database error finding coding agent"
+                );
+                return Err(ApiError::Database(e));
+            }
+        };
 
     let approvals = deployment.approvals();
 
@@ -77,10 +121,25 @@ pub async fn ask_question(
         process.id,
     );
 
-    let (_, waiter) = approvals
+    let (_, waiter) = match approvals
         .create_question_with_waiter(approval_request, QUESTION_TOOL_SUFFIX)
         .await
-        .map_err(|e| ApiError::Conflict(e.to_string()))?;
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            // Expected when the conversation entry is missing or named differently
+            // than we match on — still a hard failure for the agent, but not a 500.
+            tracing::error!(
+                container_ref = %request.container_ref,
+                workspace_id = %info.workspace_id,
+                execution_process_id = %process.id,
+                error = %e,
+                "ask_question failed: could not attach question to conversation"
+            );
+            let msg = e.to_string();
+            return Ok(ResponseJson(ApiResponse::error(&msg)));
+        }
+    };
 
     let status = waiter.await;
 
