@@ -98,8 +98,7 @@ impl ExecutorApprovalService for ExecutorApprovalBridge {
         tool_call_id: &str,
         cancel: CancellationToken,
     ) -> Result<ApprovalStatus, ExecutorApprovalError> {
-        super::ensure_task_in_review(&self.db.pool, self.execution_process_id).await;
-
+        // create_question_with_waiter flips the task InProgress -> InReview.
         let request = ApprovalRequest::from_create_question(
             CreateApprovalRequest {
                 tool_name: tool_name.to_string(),
@@ -111,7 +110,7 @@ impl ExecutorApprovalService for ExecutorApprovalBridge {
 
         let (request, waiter) = self
             .approvals
-            .create_question_with_waiter(request, tool_name)
+            .create_question_with_waiter(&self.db.pool, request, tool_name)
             .await
             .map_err(ExecutorApprovalError::request_failed)?;
 
