@@ -27,13 +27,43 @@ use crate::{
 /// never stops returning a `nextCursor`.
 const MAX_PAGES: usize = 20;
 
+/// A page of `model/list` results.
+///
+/// `data` is `Vec<Value>` rather than `Vec<CodexModel>` on purpose: with a
+/// strongly-typed vec, one entry in an unrecognised shape (a renamed `id`, a new
+/// variant, a retyped field) fails the whole page and the user silently drops to
+/// the static list. Parsing per entry degrades to skipping that one.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelListResponse {
     #[serde(default)]
-    data: Vec<CodexModel>,
+    data: Vec<serde_json::Value>,
     #[serde(default)]
     next_cursor: Option<String>,
+}
+
+impl ModelListResponse {
+    /// Entries we could understand. Unparseable ones are logged and skipped.
+    fn models(self) -> Vec<CodexModel> {
+        let mut parsed = Vec::with_capacity(self.data.len());
+        let mut rejected = 0usize;
+        for entry in self.data {
+            match serde_json::from_value::<CodexModel>(entry) {
+                Ok(model) => parsed.push(model),
+                Err(e) => {
+                    rejected += 1;
+                    tracing::debug!("Skipping unparseable Codex model entry: {e}");
+                }
+            }
+        }
+        if rejected > 0 {
+            tracing::warn!(
+                "Ignored {rejected} Codex model entry/entries in an unrecognised shape; \
+                 the app-server response format may have changed"
+            );
+        }
+        parsed
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,9 +183,10 @@ where
         let result = await_response(reader, id).await?;
         let response: ModelListResponse = serde_json::from_value(result)?;
 
-        models.extend(response.data.into_iter().map(DiscoveredModel::from));
+        let next_cursor = response.next_cursor.clone();
+        models.extend(response.models().into_iter().map(DiscoveredModel::from));
 
-        match response.next_cursor {
+        match next_cursor {
             Some(next) if !next.is_empty() => cursor = Some(next),
             _ => return Ok(models),
         }
@@ -260,7 +291,7 @@ mod tests {
         assert!(response.next_cursor.is_none());
 
         let models: Vec<DiscoveredModel> = response
-            .data
+            .models()
             .into_iter()
             .map(DiscoveredModel::from)
             .collect();
@@ -287,11 +318,105 @@ mod tests {
     fn tolerates_missing_optional_fields() {
         let response: ModelListResponse =
             serde_json::from_str(r#"{"data":[{"id":"bare-model"}]}"#).unwrap();
-        let model = DiscoveredModel::from(response.data.into_iter().next().unwrap());
+        let model = DiscoveredModel::from(response.models().into_iter().next().unwrap());
         assert_eq!(model.id, "bare-model");
         assert!(model.display_name.is_none());
         assert!(model.effort_levels.is_empty());
         assert!(!model.is_default);
+    }
+
+    // -----------------------------------------------------------------------
+    // Divergence: the app-server protocol will change
+    // -----------------------------------------------------------------------
+
+    fn parse(payload: &str) -> Vec<DiscoveredModel> {
+        let response: ModelListResponse = serde_json::from_str(payload).expect("envelope parses");
+        response
+            .models()
+            .into_iter()
+            .map(DiscoveredModel::from)
+            .collect()
+    }
+
+    #[test]
+    fn parses_the_shared_real_fixture() {
+        // Captured from @openai/codex@0.86.0 on 2026-10-07.
+        use crate::model_discovery::fixtures::CODEX_MODEL_LIST_0_86_0;
+
+        let models = parse(CODEX_MODEL_LIST_0_86_0);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-5.2-codex", "gpt-5.1-codex-mini", "gpt-5.2"]
+        );
+        assert!(models[0].is_default);
+        // Per-model effort sets genuinely differ; this is why effort is
+        // discovered rather than assumed uniform.
+        assert_eq!(models[0].effort_levels, ["low", "medium", "high", "xhigh"]);
+        assert_eq!(models[1].effort_levels, ["medium", "high"]);
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored_rather_than_fatal() {
+        let models = parse(
+            r#"{"data":[{"id":"gpt-6","pricing":{"in":1},"modalities":["text"]}],
+                "someNewPageField":true}"#,
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-6");
+    }
+
+    #[test]
+    fn one_malformed_entry_does_not_lose_the_page() {
+        // The robustness property: without per-entry parsing, the middle entry's
+        // numeric id would cost us every model on the page.
+        let models = parse(
+            r#"{"data":[
+                 {"id":"gpt-6"},
+                 {"id":42},
+                 {"displayName":"no id at all"},
+                 {"id":"gpt-6-mini"}
+               ]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-6", "gpt-6-mini"]
+        );
+    }
+
+    #[test]
+    fn a_retyped_effort_list_degrades_to_no_efforts() {
+        // If `supportedReasoningEfforts` becomes a flat string array, the entry
+        // no longer matches and is skipped rather than producing junk efforts.
+        let models = parse(
+            r#"{"data":[{"id":"gpt-6","supportedReasoningEfforts":["low","high"]},
+                 {"id":"gpt-6-mini"}]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-6-mini"],
+            "the retyped entry is dropped; its sibling survives"
+        );
+    }
+
+    #[test]
+    fn an_empty_or_foreign_page_yields_no_models() {
+        assert!(parse(r#"{"data":[]}"#).is_empty());
+        assert!(parse(r#"{}"#).is_empty());
+        // A wholly different envelope shape: `models` instead of `data`.
+        assert!(parse(r#"{"models":[{"id":"gpt-6"}]}"#).is_empty());
+    }
+
+    #[test]
+    fn a_default_effort_outside_the_supported_list_is_still_reported() {
+        // Inconsistent server data. `expand_variants` decides what to do with
+        // it; the parser's job is not to silently rewrite what we were told.
+        let models = parse(
+            r#"{"data":[{"id":"gpt-6",
+                 "supportedReasoningEfforts":[{"reasoningEffort":"high"}],
+                 "defaultReasoningEffort":"medium"}]}"#,
+        );
+        assert_eq!(models[0].effort_levels, ["high"]);
+        assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
     }
 
     #[tokio::test]

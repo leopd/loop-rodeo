@@ -134,19 +134,59 @@ struct CatalogModel {
     disabled: bool,
 }
 
+/// The catalog, parsed one entry at a time.
+///
+/// `models` is deliberately `Vec<Value>` rather than `Vec<CatalogModel>`: with a
+/// strongly-typed vec, a single entry in a shape we don't recognise — a renamed
+/// `value`, a numeric id, a future variant — fails the whole deserialisation and
+/// we lose *every* model rather than one. Per-entry parsing degrades to "that
+/// one is skipped and logged" instead.
 #[derive(Debug, Deserialize)]
 struct ModelCatalog {
     #[serde(default)]
-    models: Vec<CatalogModel>,
+    models: Vec<serde_json::Value>,
+}
+
+impl ModelCatalog {
+    /// Entries we could understand, plus a count of those we couldn't.
+    fn parse_entries(self) -> (Vec<CatalogModel>, usize) {
+        let mut parsed = Vec::with_capacity(self.models.len());
+        let mut rejected = 0usize;
+        for entry in self.models {
+            match serde_json::from_value::<CatalogModel>(entry) {
+                Ok(model) => parsed.push(model),
+                Err(e) => {
+                    rejected += 1;
+                    tracing::debug!("Skipping unparseable Claude Code catalog entry: {e}");
+                }
+            }
+        }
+        (parsed, rejected)
+    }
 }
 
 /// The CLI names its recommended entry `default`; surface it as the default.
 const CATALOG_DEFAULT_VALUE: &str = "default";
 
+/// Effort levels the CLI's own `CLAUDE_CODE_EFFORT_LEVEL` validator accepts
+/// (`TP` in the bundled binary). Levels outside this set are dropped: the
+/// catalog and the env-var validator are separate code paths in the CLI, and
+/// passing a level the validator rejects would silently run at the default
+/// effort while VK's UI claimed otherwise.
+const CLAUDE_KNOWN_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 fn catalog_to_discovered(catalog: ModelCatalog) -> Vec<DiscoveredModel> {
+    let (entries, rejected) = catalog.parse_entries();
+    if rejected > 0 {
+        tracing::warn!(
+            "Ignored {rejected} Claude Code catalog entry/entries in an unrecognised shape; \
+             the CLI's response format may have changed"
+        );
+    }
+
     let mut gated = Vec::new();
-    let models = catalog
-        .models
+    let mut unknown_efforts: Vec<String> = Vec::new();
+    let models = entries
         .into_iter()
         .filter(|model| {
             // `disabled` is the explicit signal; the id prefix is belt-and-braces
@@ -167,20 +207,39 @@ fn catalog_to_discovered(catalog: ModelCatalog) -> Vec<DiscoveredModel> {
             }
             !gated_entry
         })
-        .map(|model| DiscoveredModel {
-            id: model.value.clone(),
-            display_name: model.display_name,
-            description: model.description,
-            default_effort: model
+        .map(|model| {
+            let (known, unknown): (Vec<String>, Vec<String>) = model
                 .supported_effort_levels
-                .iter()
-                .find(|level| *level == "medium")
-                .or_else(|| model.supported_effort_levels.first())
-                .cloned(),
-            effort_levels: model.supported_effort_levels,
-            is_default: model.value == CATALOG_DEFAULT_VALUE,
+                .into_iter()
+                .partition(|level| {
+                    CLAUDE_KNOWN_EFFORT_LEVELS.contains(&level.to_ascii_lowercase().as_str())
+                });
+            unknown_efforts.extend(unknown);
+
+            DiscoveredModel {
+                id: model.value.clone(),
+                display_name: model.display_name,
+                description: model.description,
+                default_effort: known
+                    .iter()
+                    .find(|level| *level == "medium")
+                    .or_else(|| known.first())
+                    .cloned(),
+                effort_levels: known,
+                is_default: model.value == CATALOG_DEFAULT_VALUE,
+            }
         })
         .collect();
+
+    if !unknown_efforts.is_empty() {
+        unknown_efforts.sort();
+        unknown_efforts.dedup();
+        tracing::warn!(
+            "Claude Code reported effort level(s) this VK doesn't know: {}. \
+             They were dropped; upgrade VK to select them.",
+            unknown_efforts.join(", ")
+        );
+    }
 
     if !gated.is_empty() {
         tracing::info!(
@@ -2924,6 +2983,150 @@ mod tests {
                 variant.key
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Divergence: the CLI's control-channel response will change shape
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn the_shared_real_fixture_parses_the_same_as_the_inline_one() {
+        // Guards against the two copies of reality drifting apart: this module's
+        // inline fixture and the shared one other tests build on.
+        use crate::model_discovery::fixtures::CLAUDE_LIST_MODELS_2_1_219;
+
+        let models = parse_fixture(CLAUDE_LIST_MODELS_2_1_219);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["default", "opus[1m]", "haiku"]
+        );
+        assert!(models[0].is_default);
+        assert!(
+            models[2].effort_levels.is_empty(),
+            "Haiku reports no effort"
+        );
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored_rather_than_fatal() {
+        // Forward compatibility: the CLI adds fields routinely (supportsFastMode,
+        // supportsAutoMode, promoListPrice all appeared mid-development). A new
+        // one must not cost us the model list.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"opus","someFutureField":{"nested":[1,2]},
+                 "supportedEffortLevels":["high"]}],"catalogVersion":9}"#,
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "opus");
+        assert_eq!(models[0].effort_levels, ["high"]);
+    }
+
+    #[test]
+    fn one_malformed_entry_does_not_lose_the_rest() {
+        // The key robustness property. With a strongly-typed Vec<CatalogModel>,
+        // the middle entry's numeric `value` would fail the whole response and
+        // the user would silently drop to the static list.
+        let models = parse_fixture(
+            r#"{"models":[
+                 {"value":"opus","supportedEffortLevels":["high"]},
+                 {"value":12345},
+                 {"notValueAtAll":"sonnet"},
+                 {"value":"haiku"}
+               ]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["opus", "haiku"],
+            "good entries survive; unparseable ones are skipped"
+        );
+    }
+
+    #[test]
+    fn a_wholly_unrecognised_payload_yields_no_models() {
+        // Falls through to the REST path and then the static list, which is the
+        // correct degradation. The important part is not panicking and not
+        // inventing models.
+        for payload in [
+            r#"{"models":"not-an-array"}"#,
+            r#"{"data":[{"id":"opus"}]}"#,
+            r#"{}"#,
+            r#"{"models":[]}"#,
+        ] {
+            let parsed: Result<ModelCatalog, _> = serde_json::from_str(payload);
+            let models = parsed.map(catalog_to_discovered).unwrap_or_default();
+            assert!(
+                models.is_empty(),
+                "expected no models from {payload}, got {models:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn effort_levels_the_cli_env_var_rejects_are_dropped() {
+        // The catalog and the CLAUDE_CODE_EFFORT_LEVEL validator are separate
+        // code paths in the CLI. If the catalog starts advertising a level the
+        // validator doesn't accept, passing it through would silently run at the
+        // default effort while VK's UI claimed otherwise.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"opus",
+                 "supportedEffortLevels":["low","ultra","high","turbo"]}]}"#,
+        );
+        assert_eq!(models[0].effort_levels, ["low", "high"]);
+    }
+
+    #[test]
+    fn a_model_whose_every_effort_is_unknown_keeps_no_effort_dimension() {
+        // Must not vanish: the model is still selectable, just without effort.
+        let models =
+            parse_fixture(r#"{"models":[{"value":"opus","supportedEffortLevels":["ultra"]}]}"#);
+        assert_eq!(models.len(), 1);
+        assert!(models[0].effort_levels.is_empty());
+        assert_eq!(models[0].default_effort, None);
+    }
+
+    #[test]
+    fn effort_level_matching_is_case_insensitive() {
+        // Cheap insurance: "High" vs "high" is exactly the kind of cosmetic
+        // change that would otherwise silently drop every effort level.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"opus","supportedEffortLevels":["Low","HIGH"]}]}"#,
+        );
+        assert_eq!(models[0].effort_levels, ["Low", "HIGH"]);
+    }
+
+    #[test]
+    fn a_disabled_flag_on_a_normal_looking_id_is_still_honoured() {
+        // If the gating convention moves away from cc-update-required-* ids, the
+        // flag alone has to be enough.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"claude-fable-6","disabled":true},{"value":"opus"}]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["opus"]
+        );
+    }
+
+    #[test]
+    fn a_gated_id_without_the_flag_is_still_dropped() {
+        // And the converse: if a release stops setting `disabled` but keeps the
+        // placeholder id, we must not offer an unselectable model.
+        let models = parse_fixture(
+            r#"{"models":[{"value":"cc-update-required-2","displayName":"Future (disabled)"},
+                 {"value":"opus"}]}"#,
+        );
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["opus"]
+        );
+    }
+
+    #[test]
+    fn duplicate_entries_survive_parsing_and_are_deduped_downstream() {
+        // The parser is not where dedup belongs — expand_variants owns key
+        // uniqueness — but the parser must not crash or merge them wrongly.
+        let models = parse_fixture(r#"{"models":[{"value":"opus"},{"value":"opus"}]}"#);
+        assert_eq!(models.len(), 2);
     }
 
     #[test]

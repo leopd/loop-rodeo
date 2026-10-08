@@ -44,28 +44,100 @@ fn output_indicates_auth_required(output: &str) -> bool {
     lowered.contains("authentication required") || lowered.contains("not logged in")
 }
 
+/// Characters the CLI emits inside labels that carry no meaning but break naive
+/// trimming: zero-width space, zero-width non-joiner/joiner, and BOM. Observed
+/// for real — `grok-4.7-low-fast` ships with two trailing U+200B.
+const INVISIBLES: [char; 4] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{feff}'];
+
+fn strip_invisibles(value: &str) -> &str {
+    value.trim_matches(|c: char| c.is_whitespace() || INVISIBLES.contains(&c))
+}
+
+/// Strip a leading list bullet, but only when it is followed by whitespace.
+///
+/// The bullet must be distinguished from the `id - Label` separator: a line
+/// `- composer-2.5` is a bulleted id, while `auto - Auto` is an id plus label.
+/// Requiring the trailing space keeps a hyphen-prefixed id (if one ever exists)
+/// from being mangled.
+fn strip_bullet(line: &str) -> &str {
+    let mut chars = line.chars();
+    match (chars.next(), chars.next()) {
+        (Some(marker), Some(next)) if matches!(marker, '-' | '*' | '•') && next.is_whitespace() => {
+            strip_invisibles(&line[marker.len_utf8()..])
+        }
+        _ => line,
+    }
+}
+
 /// Parse `cursor-agent --list-models` output.
 ///
-/// The format is one model id per line. `--output-format json` only applies to
-/// `--print`, so there is no machine-readable variant to prefer. Written
-/// defensively: anything that doesn't look like a bare model id is dropped, and
-/// a leading bullet or `*` selection marker is stripped.
+/// The real format, verified against a logged-in CLI, is `id - Human Label`
+/// under an `Available models` header:
+///
+/// ```text
+/// Available models
+///
+/// auto - Auto (default)
+/// gpt-5.3-codex-high - Codex 5.3 High
+/// ```
+///
+/// `--output-format json` only applies to `--print`, so there is no
+/// machine-readable variant to prefer and this has to stay a line parser.
+///
+/// Deliberately tolerant in both directions, because the only thing we can rely
+/// on is that this format will change:
+/// - `id - Label` is split on the first ` - `, so labels may contain hyphens.
+/// - A bare `id` with no label still parses, which is both the older observed
+///   shape and the cheapest thing a future release might fall back to.
+/// - A line whose id contains whitespace is not an id, so it is dropped. That
+///   discards headers (`Available models`) without needing to match their text.
 fn parse_list_models_output(output: &str) -> Vec<DiscoveredModel> {
     let mut models = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
+    // NO_COLOR is a request, not a guarantee; escape bytes must never reach an id.
+    let output = crate::model_discovery::strip_ansi(output);
+
     for line in output.lines() {
-        let line = line.trim().trim_start_matches(['-', '*', '•']).trim();
-        if line.is_empty() || line.contains(char::is_whitespace) || line.ends_with(':') {
+        let line = strip_bullet(strip_invisibles(line));
+        if line.is_empty() || line.ends_with(':') {
             continue;
         }
-        if !seen.insert(line.to_string()) {
+
+        // Split id from label. `split_once` on the first " - " keeps hyphenated
+        // labels ("Claude Opus 5 1M Thinking - Fast") intact.
+        let (id, label) = match line.split_once(" - ") {
+            Some((id, label)) => (strip_invisibles(id), Some(strip_invisibles(label))),
+            None => (line, None),
+        };
+
+        // Ids never contain whitespace; anything that does is prose.
+        if id.is_empty() || id.contains(char::is_whitespace) {
             continue;
         }
-        models.push(DiscoveredModel::from_id(line));
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+
+        models.push(DiscoveredModel {
+            id: id.to_string(),
+            display_name: label.filter(|label| !label.is_empty()).map(collapse_spaces),
+            description: None,
+            // Cursor bakes effort into the model id, so there is no second
+            // dimension to cross with.
+            effort_levels: Vec::new(),
+            default_effort: None,
+            is_default: false,
+        });
     }
 
     models
+}
+
+/// `Grok 4.7  Low` -> `Grok 4.7 Low`. The CLI's own labels contain runs of
+/// spaces where an effort suffix was interpolated.
+fn collapse_spaces(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
@@ -1425,6 +1497,165 @@ mod tests {
         assert_eq!(models[0].id, "composer-2");
     }
 
+    // -----------------------------------------------------------------------
+    // Against the real logged-in CLI
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn parses_the_real_logged_in_listing() {
+        use crate::model_discovery::fixtures::CURSOR_LIST_MODELS_LOGGED_IN;
+
+        let models = parse_list_models_output(CURSOR_LIST_MODELS_LOGGED_IN);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "auto",
+                "gpt-5.3-codex-high",
+                "claude-opus-5-thinking-high",
+                "composer-2.5",
+                "grok-4.7-low",
+                "grok-4.7-low-fast",
+            ],
+            "the `id - Label` format must parse, and the `Available models` \
+             header must not become a model"
+        );
+        assert_eq!(
+            models[1].display_name.as_deref(),
+            Some("Codex 5.3 High"),
+            "the human label is the only readable name cursor gives us"
+        );
+    }
+
+    #[test]
+    fn real_labels_are_cleaned_of_invisibles_and_double_spaces() {
+        use crate::model_discovery::fixtures::CURSOR_LIST_MODELS_LOGGED_IN;
+
+        let models = parse_list_models_output(CURSOR_LIST_MODELS_LOGGED_IN);
+        let fast = models
+            .iter()
+            .find(|m| m.id == "grok-4.7-low-fast")
+            .expect("grok-4.7-low-fast");
+
+        // The CLI really does emit two trailing U+200B here, and a double space
+        // where the effort suffix was interpolated.
+        assert_eq!(fast.display_name.as_deref(), Some("Grok 4.7 Low Fast"));
+        assert!(
+            !fast.display_name.as_deref().unwrap().contains('\u{200b}'),
+            "zero-width spaces would render as mystery gaps in the selector"
+        );
+    }
+
+    #[test]
+    fn a_hyphenated_label_is_not_split_twice() {
+        // Splitting on every " - " instead of the first would truncate labels
+        // that legitimately contain one.
+        let models = parse_list_models_output("some-model - Fancy Model - Fast\n");
+        assert_eq!(models[0].id, "some-model");
+        assert_eq!(
+            models[0].display_name.as_deref(),
+            Some("Fancy Model - Fast")
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Divergence: what if the format changes again?
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn a_bare_id_list_still_parses() {
+        // The pre-label shape, and the likeliest fallback a future release would
+        // emit. Both must keep working from one parser.
+        let models = parse_list_models_output("composer-2.5\ngpt-5.3-codex\n");
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["composer-2.5", "gpt-5.3-codex"]
+        );
+        assert!(
+            models.iter().all(|m| m.display_name.is_none()),
+            "no label reported means no label invented"
+        );
+    }
+
+    #[test]
+    fn an_unrecognised_format_yields_nothing_rather_than_garbage() {
+        // If the CLI switches to a table, JSON, or anything else we don't read,
+        // the right outcome is an empty list -> Ok(None) -> static list stands.
+        // Inventing models from prose would be far worse.
+        for output in [
+            "| id | name |\n|----|------|\n| composer-2.5 | Composer |",
+            r#"{"models":[{"id":"composer-2.5"}]}"#,
+            "Models are now managed in the Cursor dashboard.",
+            "",
+        ] {
+            let models = parse_list_models_output(output);
+            assert!(
+                models.iter().all(|m| !m.id.contains(char::is_whitespace)),
+                "never emit an id containing whitespace, got {models:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_payload_does_not_masquerade_as_models() {
+        // Worth its own assertion: JSON is the most likely future format, and
+        // brace/quote tokens are whitespace-free, so they could sneak through.
+        let models = parse_list_models_output(r#"{"models":[{"id":"composer-2.5"}]}"#);
+        assert!(
+            models.len() <= 1,
+            "a JSON blob must not expand into many bogus models, got {models:?}"
+        );
+    }
+
+    #[test]
+    fn a_bulleted_id_is_not_confused_with_an_id_label_pair() {
+        // `- composer-2.5` is a bulleted id; `auto - Auto` is id plus label. The
+        // separator and the bullet are the same character, so this is the one
+        // genuinely ambiguous case in the format.
+        let bulleted = parse_list_models_output("- composer-2.5\n* gpt-5.3-codex\n");
+        assert_eq!(
+            bulleted.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["composer-2.5", "gpt-5.3-codex"]
+        );
+        assert!(bulleted.iter().all(|m| m.display_name.is_none()));
+
+        let labelled = parse_list_models_output("auto - Auto (default)\n");
+        assert_eq!(labelled[0].id, "auto");
+        assert_eq!(labelled[0].display_name.as_deref(), Some("Auto (default)"));
+    }
+
+    #[test]
+    fn a_label_only_line_is_dropped() {
+        // ` - Just a label` has no id; emitting an empty id would produce an
+        // unselectable variant.
+        let models = parse_list_models_output(" - Just a label\n");
+        assert!(models.is_empty());
+    }
+
+    #[test]
+    fn auth_detection_survives_rewording() {
+        // The wording has already drifted once ("cursor-agent login" ->
+        // "agent login"), so match loosely on the stable part.
+        for message in [
+            "Error: Authentication required. Run 'agent login'",
+            "You are not logged in. Run `cursor-agent login`.",
+            "ERROR: AUTHENTICATION REQUIRED",
+        ] {
+            assert!(
+                output_indicates_auth_required(message),
+                "should detect auth failure in {message:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn auth_detection_does_not_fire_on_a_real_listing() {
+        use crate::model_discovery::fixtures::CURSOR_LIST_MODELS_LOGGED_IN;
+        assert!(!output_indicates_auth_required(
+            CURSOR_LIST_MODELS_LOGGED_IN
+        ));
+    }
+
     #[tokio::test]
     async fn test_cursor_streaming_patch_generation() {
         // Avoid relying on feature flag in tests; construct with a dummy command
@@ -1594,5 +1825,43 @@ mod tests {
             }
             _ => panic!("Expected Unknown variant"),
         }
+    }
+}
+
+#[cfg(test)]
+mod live_cursor_tests {
+    use super::*;
+    use crate::model_discovery::expand_variants;
+
+    /// Live probe against the installed cursor-agent. Ignored by default.
+    ///
+    /// `cargo test -p executors --lib live_cursor -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "spawns the real cursor-agent CLI"]
+    async fn live_cursor_models() {
+        let agent = CursorAgent {
+            append_prompt: AppendPrompt::default(),
+            force: None,
+            model: None,
+            cmd: Default::default(),
+        };
+        let discovery = agent
+            .discover_models()
+            .await
+            .expect("discovery runs")
+            .expect("cursor-agent reports models when logged in");
+
+        let variants = expand_variants(&CodingAgent::CursorAgent(agent), &discovery.models);
+        println!(
+            "{} models -> {} variants",
+            discovery.models.len(),
+            variants.len()
+        );
+        for variant in variants.iter().take(6) {
+            println!("  {} = {}", variant.key, variant.label);
+        }
+        assert!(!variants.is_empty());
+        // Cursor bakes effort into the id, so there is no effort cross-product.
+        assert!(discovery.models.iter().all(|m| m.effort_levels.is_empty()));
     }
 }

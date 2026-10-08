@@ -24,6 +24,15 @@ const LEVEL_CLASS: Record<DiscoveryLogLevel, string> = {
 };
 
 /**
+ * A level the backend adds later would otherwise index to `undefined` and render
+ * the line unstyled against the card background. Fall back to the plain style so
+ * a newer server's output stays legible on an older frontend.
+ */
+function levelClass(level: DiscoveryLogLevel): string {
+  return LEVEL_CLASS[level] ?? LEVEL_CLASS.info;
+}
+
+/**
  * Manual model discovery: probe the installed agents, watch it happen, then
  * decide whether to keep the result.
  *
@@ -77,7 +86,7 @@ export function ModelDiscoveryCard() {
             aria-live="polite"
           >
             {log.map((line) => (
-              <div key={line.id} className={LEVEL_CLASS[line.level]}>
+              <div key={line.id} className={levelClass(line.level)}>
                 {line.message}
               </div>
             ))}

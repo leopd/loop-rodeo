@@ -24,6 +24,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use ts_rs::TS;
 
+/// Real captured agent output, shared by the per-agent parser tests.
+#[cfg(test)]
+pub mod fixtures;
+
 use crate::{
     executors::{BaseCodingAgent, CodingAgent, DiscoveredModel, StandardCodingAgentExecutor},
     profile::{ExecutorConfigs, ExecutorProfileId, canonical_variant_key},
@@ -215,33 +219,77 @@ fn title_case(value: &str) -> String {
     }
 }
 
+/// Ceiling on variants synthesized for one agent.
+///
+/// This is a blast radius limit, not a real product constraint: the biggest
+/// honest response seen is ~30 variants, and a provider that starts returning
+/// thousands (or a parser that misreads prose as model ids) should degrade to a
+/// truncated list with a loud log rather than flood the selector and the file.
+const MAX_VARIANTS_PER_AGENT: usize = 500;
+
 /// Expand discovered models into profile variants via the agent's own
 /// `config_for_model` mapping.
 ///
 /// Models that expose effort levels produce one variant per level; models that
 /// don't produce a single variant. Combinations the agent rejects are skipped.
+///
+/// Hostile to malformed input on purpose — this is the choke point every agent's
+/// parser feeds into, so the invariants that protect the rest of VK (non-empty
+/// keys, no `DEFAULT` shadowing, no duplicates, a bounded count) are enforced
+/// here once rather than in each parser.
 pub fn expand_variants(agent: &CodingAgent, models: &[DiscoveredModel]) -> Vec<DiscoveredVariant> {
     let mut variants = Vec::new();
     let mut seen = HashSet::new();
+    let mut collisions = 0usize;
+    let mut blank_ids = 0usize;
 
     for model in models {
+        // A blank or punctuation-only id normalises to an empty variant key,
+        // which would be unselectable and would collide with the next one.
+        if variant_key(&model.id, None).is_empty() {
+            blank_ids += 1;
+            continue;
+        }
+
         let efforts: Vec<Option<&str>> = if model.effort_levels.is_empty() {
             vec![None]
         } else {
             model
                 .effort_levels
                 .iter()
-                .map(|effort| Some(effort.as_str()))
+                .map(|effort| effort.trim())
+                .filter(|effort| !effort.is_empty())
+                .map(Some)
                 .collect()
+        };
+        // Every reported effort was blank; fall back to the no-effort variant
+        // rather than dropping the model.
+        let efforts = if efforts.is_empty() {
+            vec![None]
+        } else {
+            efforts
         };
 
         for effort in efforts {
+            if variants.len() >= MAX_VARIANTS_PER_AGENT {
+                tracing::warn!(
+                    "Truncating discovered variants at {MAX_VARIANTS_PER_AGENT}; \
+                     the agent reported more models than VK will synthesize"
+                );
+                return variants;
+            }
             let Some(config) = agent.config_for_model(model, effort) else {
                 continue;
             };
             let key = variant_key(&model.id, effort);
             // A discovered key must never shadow DEFAULT or a duplicate.
-            if key == "DEFAULT" || !seen.insert(key.clone()) {
+            if key == "DEFAULT" {
+                continue;
+            }
+            if !seen.insert(key.clone()) {
+                // Two distinct ids can normalise to one key (`foo.bar` and
+                // `foo-bar`). First wins; say so rather than losing it silently.
+                collisions += 1;
                 continue;
             }
             let is_default = model.is_default
@@ -260,6 +308,15 @@ pub fn expand_variants(agent: &CodingAgent, models: &[DiscoveredModel]) -> Vec<D
                 config,
             });
         }
+    }
+
+    if blank_ids > 0 {
+        tracing::warn!("Skipped {blank_ids} discovered model(s) with an unusable id");
+    }
+    if collisions > 0 {
+        tracing::warn!(
+            "Skipped {collisions} discovered variant(s) whose key collided with an earlier one"
+        );
     }
 
     variants
@@ -305,6 +362,36 @@ fn store(executor: BaseCodingAgent, variants: Vec<DiscoveredVariant>) {
     if let Ok(mut map) = DISCOVERED.write() {
         map.insert(executor, variants);
     }
+}
+
+/// Remove ANSI CSI escape sequences from CLI output.
+///
+/// `capture_listing` sets `NO_COLOR`, but that is a request, not a guarantee —
+/// and a model id carrying escape bytes would be handed straight to `--model`,
+/// failing in a way that reads like "the model doesn't exist". Line parsers run
+/// their input through this first.
+pub fn strip_ansi(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        // ESC [ params... final-byte  (also tolerate a bare ESC x form)
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            // Parameter and intermediate bytes, then a final byte in @..~.
+            for c in chars.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            chars.next();
+        }
+    }
+    out
 }
 
 /// Run a listing command and capture its stdout.
@@ -539,7 +626,14 @@ pub async fn run_discovery(events: &UnboundedSender<DiscoveryEvent>) -> Discover
             ProbeOutcome::Nothing => {
                 emit(
                     DiscoveryLogLevel::Info,
-                    format!("{executor}: no discovery support — static list stands"),
+                    // Deliberately not "no discovery support": `Ok(None)` also
+                    // means "asked, got nothing usable" — e.g. cursor-agent when
+                    // logged out — and claiming the agent can't be probed sends
+                    // the user looking in the wrong place.
+                    format!(
+                        "{executor}: reported no usable models (not supported, or not logged in) \
+                         — static list stands"
+                    ),
                 );
                 agents.push(AgentDiscoveryDiff {
                     executor,
@@ -909,6 +1003,173 @@ mod tests {
             is_default: false,
             config: sample_agent(),
         }
+    }
+
+    fn model(id: &str, efforts: &[&str]) -> DiscoveredModel {
+        DiscoveredModel {
+            id: id.to_string(),
+            display_name: None,
+            description: None,
+            effort_levels: efforts.iter().map(|e| e.to_string()).collect(),
+            default_effort: None,
+            is_default: false,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // expand_variants is the choke point every agent's parser feeds into, so
+    // it enforces the invariants that protect the rest of VK.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn expands_the_effort_cross_product() {
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("opus", &["low", "high"])]);
+        assert_eq!(
+            variants.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(),
+            ["OPUS_LOW", "OPUS_HIGH"]
+        );
+    }
+
+    #[test]
+    fn models_with_unusable_ids_are_skipped_not_expanded() {
+        // A blank or punctuation-only id normalises to an empty variant key,
+        // which would be unselectable and would collide with the next one. Only
+        // reachable if an agent's parser regresses, which is exactly when the
+        // guard matters.
+        let agent = sample_agent();
+        let variants = expand_variants(
+            &agent,
+            &[
+                model("", &["high"]),
+                model("   ", &[]),
+                model("---", &[]),
+                model("///", &[]),
+                model("opus", &["high"]),
+            ],
+        );
+        assert_eq!(
+            variants.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(),
+            ["OPUS_HIGH"]
+        );
+        assert!(
+            variants.iter().all(|v| !v.key.is_empty()),
+            "an empty key would be an unselectable variant"
+        );
+    }
+
+    #[test]
+    fn a_model_that_normalises_to_default_cannot_shadow_it() {
+        // DEFAULT is the one key VK's profile layer requires to exist. A
+        // discovered variant taking it over would hijack the fallback config.
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("default", &[])]);
+        assert!(
+            variants.iter().all(|v| v.key != "DEFAULT"),
+            "got {:?}",
+            variants.iter().map(|v| &v.key).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn keys_that_collide_after_normalisation_keep_the_first() {
+        // `foo.bar` and `foo-bar` both normalise to FOO_BAR. Silently emitting
+        // two variants with one key would make selection ambiguous.
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("foo.bar", &[]), model("foo-bar", &[])]);
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0].model_id, "foo.bar", "first one wins");
+    }
+
+    #[test]
+    fn duplicate_ids_produce_one_variant() {
+        let agent = sample_agent();
+        let variants = expand_variants(
+            &agent,
+            &[model("opus", &["high"]), model("opus", &["high"])],
+        );
+        assert_eq!(variants.len(), 1);
+    }
+
+    #[test]
+    fn blank_effort_levels_degrade_to_a_single_variant() {
+        // An agent that starts emitting `["", " "]` must still yield a usable
+        // model rather than variants keyed `OPUS_` or no variants at all.
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("opus", &["", "  "])]);
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0].key, "OPUS");
+        assert_eq!(variants[0].effort, None);
+    }
+
+    #[test]
+    fn effort_levels_are_trimmed_rather_than_baked_into_the_key() {
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("opus", &[" high "])]);
+        assert_eq!(variants[0].key, "OPUS_HIGH");
+        assert_eq!(variants[0].effort.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn a_pathological_response_is_truncated_rather_than_flooding_the_ui() {
+        // Guards against a provider returning thousands of models, or a parser
+        // misreading prose as ids. Bounded degradation beats an unusable
+        // selector and a megabyte of JSON on disk.
+        let agent = sample_agent();
+        let many: Vec<DiscoveredModel> = (0..MAX_VARIANTS_PER_AGENT + 50)
+            .map(|i| model(&format!("model-{i}"), &[]))
+            .collect();
+        let variants = expand_variants(&agent, &many);
+        assert_eq!(variants.len(), MAX_VARIANTS_PER_AGENT);
+    }
+
+    #[test]
+    fn the_cap_counts_variants_not_models() {
+        // 5 efforts each means the cap is reached well before the model count.
+        let agent = sample_agent();
+        let many: Vec<DiscoveredModel> = (0..MAX_VARIANTS_PER_AGENT)
+            .map(|i| {
+                model(
+                    &format!("model-{i}"),
+                    &["low", "medium", "high", "xhigh", "max"],
+                )
+            })
+            .collect();
+        let variants = expand_variants(&agent, &many);
+        assert_eq!(variants.len(), MAX_VARIANTS_PER_AGENT);
+    }
+
+    #[test]
+    fn a_very_long_id_still_produces_a_usable_key() {
+        let agent = sample_agent();
+        let long = "a-".repeat(300);
+        let variants = expand_variants(&agent, &[model(&long, &[])]);
+        assert_eq!(variants.len(), 1);
+        assert_eq!(variants[0].key, canonical_variant_key(&variants[0].key));
+    }
+
+    #[test]
+    fn non_ascii_ids_survive_normalisation_as_a_fixed_point() {
+        // Model names have already picked up brackets and dots; assume anything.
+        let agent = sample_agent();
+        let variants = expand_variants(&agent, &[model("modèle-é", &[]), model("模型-1", &[])]);
+        for variant in &variants {
+            assert!(!variant.key.is_empty());
+            assert_eq!(variant.key, canonical_variant_key(&variant.key));
+        }
+    }
+
+    #[test]
+    fn strip_ansi_removes_colour_without_touching_text() {
+        assert_eq!(
+            strip_ansi("\u{1b}[32manthropic/claude-sonnet-5\u{1b}[0m"),
+            "anthropic/claude-sonnet-5"
+        );
+        // Multi-parameter and cursor-movement sequences.
+        assert_eq!(strip_ansi("\u{1b}[1;31;40mred\u{1b}[2K"), "red");
+        // Text containing a literal '[' must be left alone.
+        assert_eq!(strip_ansi("opus[1m]"), "opus[1m]");
+        assert_eq!(strip_ansi("plain"), "plain");
     }
 
     #[test]

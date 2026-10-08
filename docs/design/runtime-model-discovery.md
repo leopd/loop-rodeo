@@ -39,7 +39,7 @@ Model discovery is *not* uniform across agents. Verified on this machine:
 | `CODEX` | `codex app-server` JSON-RPC method **`model/list`** (v2 API). Returns `{id, model, displayName, description, supportedReasoningEfforts[], defaultReasoningEffort, isDefault}` per model | ✅ ran it live against pinned `@openai/codex@0.86.0` |
 | `OPENCODE` | `opencode models` → `provider/model` lines. Richer: the local server VK already spawns (`opencode serve`) exposes `GET /provider`, which returns display names **and** context windows — VK already parses this in `executors/opencode/models.rs` | ✅ `opencode models` works |
 | `CLAUDE_CODE` | **No** `--list-models` / `models` subcommand exists. `--model` accepts an alias (`fable`, `opus`, `sonnet`) or a full ID, passed straight through to the API with no client-side allow-list | ✅ confirmed via `claude --help` |
-| `CURSOR_AGENT` | `cursor-agent --list-models` — **requires authentication** | ⚠️ binary installed and run: logged out it replies `Error: Authentication required. Run 'agent login'...` and **still exits zero**, so the exit status can't be used to detect it. The success-path output format remains unverified |
+| `CURSOR_AGENT` | `cursor-agent --list-models` — **requires authentication**. Format is `id - Human Label` under an `Available models` header | ✅ verified both ways: logged out it replies `Error: Authentication required. Run 'agent login'...` and **still exits zero**, so the exit status can't be used to detect it; logged in it returns 256 models |
 | `DROID`, `GEMINI`, `QWEN_CODE`, `AMP`, `COPILOT` | none investigated — **explicitly out of scope**, these stay frozen on their static lists | — |
 
 So the design must treat discovery as an **optional, per-agent capability with a
@@ -506,12 +506,79 @@ echo '{"type":"control_request","request_id":"r1","request":{"subtype":"list_mod
 The ignored live tests are the regression check to run when bumping the pinned CLI,
 since that is when the response shape is most likely to have moved.
 
+## Surviving agent drift
+
+Every parser here reads output we don't control, from CLIs that ship weekly. The
+testing strategy assumes drift is certain and aims to make it **loud, local and
+non-destructive** rather than to prevent it.
+
+### Fixtures are captured, not invented
+
+`crates/executors/src/model_discovery/fixtures.rs` holds verbatim output from live
+probes, each annotated with the pinned CLI version and capture date. Provenance
+matters: without it a failing parser test can't be told apart from a stale fixture.
+When an agent changes shape, **add a fixture beside the old one** rather than editing
+it, so we keep evidence of what each release actually emitted.
+
+Capturing the real thing has already paid for itself twice:
+
+- **cursor-agent's format was wrong in the code.** Once the account was logged in, the
+  real output turned out to be `id - Human Label` under an `Available models` header —
+  but the parser dropped any line containing whitespace, so it found **zero** models and
+  reported "no discovery support". Fixed, and verified live: **256 models** now
+  discovered. The fixture preserves two quirks that only reality produces —
+  `grok-4.7-low-fast`'s label ends in two U+200B zero-width spaces, and `Grok 4.7  Low`
+  carries a double space where an effort suffix was interpolated.
+- **ANSI escapes leaked into model ids.** A divergence test caught that a coloured
+  listing would yield an id containing escape bytes, which would then be passed to
+  `--model` verbatim and fail looking like "that model doesn't exist". `strip_ansi` now
+  runs ahead of both line parsers; `NO_COLOR` is a request, not a guarantee.
+
+### Per-entry parsing, so one bad model doesn't cost the list
+
+Both JSON parsers deserialise `Vec<serde_json::Value>` and convert entry by entry. With
+a strongly-typed vec, a single entry in an unrecognised shape — a renamed field, a
+numeric id, a new variant — fails the whole response, and the user silently drops to
+the static list with no indication why. Per-entry parsing degrades to "that one is
+skipped and counted", with a `warn` naming how many were dropped.
+
+### `expand_variants` is the choke point
+
+Every agent's parser feeds into it, so the invariants that protect the rest of VK are
+enforced there once rather than in each parser:
+
+| Guard | Why |
+|---|---|
+| Reject ids that normalise to an empty key | an empty variant key is unselectable and collides with the next one |
+| Never emit the key `DEFAULT` | `DEFAULT` is the one key the profile layer requires; a discovered variant taking it over would hijack the fallback config |
+| Dedupe post-normalisation collisions, first wins | `foo.bar` and `foo-bar` both key as `FOO_BAR`; two variants sharing a key makes selection ambiguous |
+| Blank effort levels collapse to no-effort | an agent emitting `["", " "]` must still yield a usable model, not variants keyed `OPUS_` |
+| Cap at `MAX_VARIANTS_PER_AGENT` (500) | blast radius: a provider returning thousands, or a parser misreading prose as ids, degrades to a truncated list with a loud log instead of flooding the selector and the file. Real data already reaches 256 (cursor-agent), so the cap has roughly 2× headroom |
+
+Claude Code additionally filters effort levels to the set its own
+`CLAUDE_CODE_EFFORT_LEVEL` validator accepts. The catalogue and the validator are
+separate code paths in the CLI; passing a level the validator rejects would silently run
+at the default effort while VK's UI claimed otherwise.
+
+### The shape of the tests
+
+Per parser: one test against the real fixture, then divergence tests for unknown fields
+(must be ignored), a malformed entry among good ones (must not lose the good ones), a
+retyped field, a wholly foreign payload, and an empty response. The consistent rule in
+the assertions is **losing models is acceptable, inventing them is not** — an empty list
+means `Ok(None)` and the static list stands, which is recoverable; a fabricated id
+produces a variant that fails only when the user tries to run it.
+
+Ignored live tests (`-- --ignored`) probe the real CLIs and are the regression check to
+run when bumping a pinned version, which is when shapes actually move. Five exist, one
+per discovery path plus a deliberately-failing probe.
+
 ## Open questions
 
-- Does `cursor-agent --list-models` have a machine-readable mode? Checked the help
-  output: `--output-format json` applies only to `--print`, so no. The parser is written
-  defensively against a plain-text list, but the success-path format is still unverified
-  because the account here isn't logged in.
+- ~~Does `cursor-agent --list-models` have a machine-readable mode, and what does the
+  success path look like?~~ Resolved. No machine-readable mode (`--output-format json`
+  applies only to `--print`), and the logged-in format is `id - Human Label`, captured
+  as a fixture and verified live at 256 models.
 - ~~Claude Code discovery only engages with an `ANTHROPIC_API_KEY`.~~ Resolved: the
   control channel lists models under any credentials. Two things remain unverified.
   First, the behaviour when the CLI is logged out — the probe treats any non-success as

@@ -46,6 +46,10 @@ fn parse_model_lines(output: &str) -> Vec<DiscoveredModel> {
     let mut models = Vec::new();
     let mut seen = std::collections::HashSet::new();
 
+    // NO_COLOR is set for the probe, but honouring it is the CLI's choice; an id
+    // with escape bytes in it would be passed to `--model` verbatim.
+    let output = crate::model_discovery::strip_ansi(output);
+
     for line in output.lines() {
         let line = line.trim();
         // Entries are always `provider/model`; anything else is a banner,
@@ -661,6 +665,73 @@ xai/grok-imagine-video-1.5
         // separate axis, so variants must not be crossed with effort levels.
         let models = parse_model_lines(SAMPLE);
         assert!(models.iter().all(|m| m.effort_levels.is_empty()));
+    }
+
+    // -----------------------------------------------------------------------
+    // Divergence: the listing format will change
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn parses_the_shared_real_fixture() {
+        // Captured from `opencode models` on 2026-10-07.
+        use crate::model_discovery::fixtures::OPENCODE_MODELS;
+
+        let models = parse_model_lines(OPENCODE_MODELS);
+        assert_eq!(models.len(), 6);
+        assert!(
+            models.iter().all(|m| m.id.contains('/')),
+            "every id is provider-qualified: {models:?}"
+        );
+        assert_eq!(models[0].id, "opencode/big-pickle");
+        assert_eq!(models[5].id, "github-copilot/gpt-5.2");
+    }
+
+    #[test]
+    fn a_labelled_format_would_not_produce_junk_ids() {
+        // If opencode starts annotating lines the way cursor-agent does, the
+        // whitespace guard drops them rather than inventing ids with spaces.
+        // Losing models is recoverable (static list stands); fabricating
+        // unusable variants is not.
+        let models = parse_model_lines(
+            "anthropic/claude-sonnet-5 - Claude Sonnet 5\nxai/grok-4.5 (default)\n",
+        );
+        assert!(
+            models.iter().all(|m| !m.id.contains(char::is_whitespace)),
+            "got {models:?}"
+        );
+    }
+
+    #[test]
+    fn a_json_listing_yields_nothing_rather_than_garbage() {
+        // JSON is the likeliest future format. Brace and quote tokens contain no
+        // whitespace, so this checks they can't slip past the filter as ids.
+        let models = parse_model_lines("{\n\"models\":[\n\"anthropic/claude-sonnet-5\"\n]\n}\n");
+        assert!(
+            models
+                .iter()
+                .all(|m| !m.id.contains('{') && !m.id.contains('}')),
+            "punctuation must not become a model id: {models:?}"
+        );
+    }
+
+    #[test]
+    fn ansi_decorated_output_does_not_leak_escape_codes_into_ids() {
+        // The probe sets NO_COLOR, but a future release might colour anyway.
+        // An id carrying escape bytes would be passed to --model verbatim.
+        let models = parse_model_lines("\u{1b}[32manthropic/claude-sonnet-5\u{1b}[0m\n");
+        for model in &models {
+            assert!(
+                !model.id.contains('\u{1b}'),
+                "escape sequence leaked into id {:?}",
+                model.id
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_listing_yields_no_models() {
+        assert!(parse_model_lines("").is_empty());
+        assert!(parse_model_lines("\n\n  \n").is_empty());
     }
 }
 
