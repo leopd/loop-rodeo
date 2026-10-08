@@ -110,7 +110,7 @@ pub async fn ask_question(
     let approvals = deployment.approvals();
 
     let tool_input = serde_json::json!({ "questions": &request.questions });
-    let approval_request = ApprovalRequest::from_create(
+    let approval_request = ApprovalRequest::from_create_question(
         CreateApprovalRequest {
             tool_name: QUESTION_TOOL_SUFFIX.to_string(),
             tool_input,

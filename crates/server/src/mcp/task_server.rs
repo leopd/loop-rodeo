@@ -669,15 +669,13 @@ Prefer this over writing a question in your reply and ending your turn, which no
             .to_string();
 
         let url = self.url("/api/questions/ask");
+        // No per-request timeout: questions may sit unanswered for a long time.
+        // (Cursor-agent's own MCP tools/call still hard-caps around 60s — that
+        // limit is outside this server.)
         let response: AskQuestionResponse = match self
             .send_json(
                 self.client
                     .post(&url)
-                    // The user may take a long time, or never answer; the backend
-                    // applies its own timeout, so do not impose a shorter one here.
-                    .timeout(std::time::Duration::from_secs(
-                        utils::approvals::APPROVAL_TIMEOUT_SECONDS as u64 + 60,
-                    ))
                     .json(&serde_json::json!({
                         "container_ref": container_ref,
                         "questions": questions,

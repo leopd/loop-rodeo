@@ -221,13 +221,18 @@ const PendingApprovalEntry = ({
     dialogScopeActiveRef.current = dialogScopeActive;
   }, [dialogScopeActive]);
 
+  const isQuestion = questions != null && questions.length > 0;
+
+  // Questions must stay answerable indefinitely — only tool-approval requests
+  // auto-disable when their countdown hits zero.
   const { timeLeft } = useApprovalCountdown(
     pendingStatus.requested_at,
     pendingStatus.timeout_at,
-    hasResponded
+    hasResponded || isQuestion
   );
 
-  const disabled = isResponding || hasResponded || timeLeft <= 0;
+  const disabled =
+    isResponding || hasResponded || (!isQuestion && timeLeft <= 0);
 
   const shouldEnableApprovalsScope = shouldControlScopes && !disabled;
 

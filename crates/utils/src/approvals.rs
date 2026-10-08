@@ -5,6 +5,10 @@ use uuid::Uuid;
 
 pub const APPROVAL_TIMEOUT_SECONDS: i64 = 36000; // 10 hours
 
+/// Far-future sentinel used when a question must not auto-timeout.
+/// Tool-approval requests still use [`APPROVAL_TIMEOUT_SECONDS`].
+pub const QUESTION_NO_TIMEOUT_SECONDS: i64 = 60 * 60 * 24 * 365; // 1 year
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ApprovalRequest {
     pub id: String,
@@ -27,6 +31,25 @@ impl ApprovalRequest {
             execution_process_id,
             created_at: now,
             timeout_at: now + Duration::seconds(APPROVAL_TIMEOUT_SECONDS),
+        }
+    }
+
+    /// Like [`Self::from_create`], but the request does not auto-timeout.
+    /// Questions may sit unanswered for a long time; only the user dismissing
+    /// or answering should resolve them.
+    pub fn from_create_question(
+        request: CreateApprovalRequest,
+        execution_process_id: Uuid,
+    ) -> Self {
+        let now = Utc::now();
+        Self {
+            id: Uuid::new_v4().to_string(),
+            tool_name: request.tool_name,
+            tool_input: request.tool_input,
+            tool_call_id: request.tool_call_id,
+            execution_process_id,
+            created_at: now,
+            timeout_at: now + Duration::seconds(QUESTION_NO_TIMEOUT_SECONDS),
         }
     }
 }

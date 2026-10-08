@@ -247,7 +247,8 @@ impl Approvals {
             },
         );
 
-        self.spawn_timeout_watcher(req_id, request.timeout_at, waiter.clone());
+        // Questions must not auto-timeout — the user may answer hours or days
+        // later. Tool-approval requests still use spawn_timeout_watcher.
         Ok((request, waiter))
     }
 
