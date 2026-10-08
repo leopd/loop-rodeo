@@ -472,6 +472,51 @@ describe('scroll modifiers by update kind', () => {
   });
 });
 
+describe('opening a conversation', () => {
+  // How `useConversationHistory` actually loads a session: a reset emit, then
+  // the tail of the conversation, then — once the remaining processes have been
+  // streamed in batches — one `historic` emit carrying the whole history, which
+  // *prepends* everything older above what is already on screen.
+  const tail = conversation.slice(6); // u2, b1..b4
+
+  const openWithTail = () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream([], 'initial', true);
+    stream(tail, 'initial', false);
+    // The list has settled at the end of the tail.
+    stub.range.current = [0, tail.length - 1];
+  };
+
+  it('stays at the end of the conversation when the backfill prepends history', () => {
+    openWithTail();
+
+    stream(conversation, 'historic');
+
+    // Anchoring the previously top-most item puts the same rows back on screen,
+    // so the viewport stays where it was: at the bottom.
+    const index = scrollModifier()?.location?.index;
+    expect(shownKeys()[index]).toBe('u2');
+  });
+
+  it('keeps a mid-conversation viewport when the backfill prepends history', () => {
+    openWithTail();
+    stub.range.current = [2, 3]; // scrolled up to b2/b3 while loading
+
+    stream(conversation, 'historic');
+
+    const index = scrollModifier()?.location?.index;
+    expect(shownKeys()[index]).toBe('b2');
+  });
+
+  it('does not move when the backfill adds nothing above the viewport', () => {
+    openWithTail();
+
+    stream([...tail, reply('b5')], 'historic');
+
+    expect(scrollModifier()).toBeUndefined();
+  });
+});
+
 describe('hidden count', () => {
   it('matches the number of entries the collapse actually removes', () => {
     render(<VirtualizedList attempt={attempt} />);

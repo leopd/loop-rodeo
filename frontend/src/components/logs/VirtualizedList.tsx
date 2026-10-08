@@ -112,10 +112,51 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
 
+  // The filtered list the message list is currently showing, so we can tell
+  // where an item used to sit when a new emission moves it.
+  const shownRef = useRef<PatchTypeWithKey[]>([]);
+  const show = useCallback(
+    (data: PatchTypeWithKey[], scrollModifier?: ScrollModifier) => {
+      shownRef.current = data;
+      setChannelData({ data, scrollModifier });
+    },
+    []
+  );
+
+  // History is loaded newest-first, so a backfill *prepends* older entries
+  // above whatever is on screen. Virtuoso keeps its scroll offset, which means
+  // the inserted rows push the conversation down and the viewport ends up
+  // somewhere near the top of the freshly arrived history — the position the
+  // user never asked for. Re-anchor on the row that was top-most so the same
+  // content stays put, whether that's the end of the conversation (the common
+  // case, right after opening) or wherever they scrolled to while it loaded.
+  const anchorToViewport = useCallback(
+    (data: PatchTypeWithKey[]): ScrollModifier | undefined => {
+      const topKey =
+        messageListRef.current?.data.getCurrentlyRendered()[0]?.patchKey;
+      if (!topKey) return undefined;
+      const index = data.findIndex((d) => d.patchKey === topKey);
+      if (index < 0) return undefined;
+      const previous = shownRef.current.findIndex((d) => d.patchKey === topKey);
+      // Nothing was inserted above the viewport — leave it completely alone
+      // rather than re-issuing a scroll that could interrupt a smooth one.
+      if (index === previous) return undefined;
+      return {
+        type: 'item-location',
+        // 'start-no-overflow' for the same reason as the collapse path: never
+        // scroll past the end of the list.
+        location: { index, align: 'start-no-overflow' },
+        purgeItemSizes: true,
+      };
+    },
+    []
+  );
+
   useEffect(() => {
     setLoading(true);
     setChannelData(null);
     rawEntriesRef.current = [];
+    shownRef.current = [];
     resetTurns();
     reset();
   }, [attempt.id, reset, resetTurns]);
@@ -125,24 +166,25 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     addType: AddEntryType,
     newLoading: boolean
   ) => {
+    const data = filterEntries(newEntries, collapsedRef.current);
+
     // While the first payload is still arriving, land at the end. Afterwards
-    // only follow output that's actually being produced — a historic backfill
-    // must not yank the viewport (or a collapse anchor) down to the bottom.
+    // follow output that's actually being produced; anything else (a historic
+    // backfill, a status refresh) must hold the viewport still rather than
+    // yank it to the bottom — but holding it still means keeping the same
+    // *content* on screen, not the same scroll offset.
     let scrollModifier: ScrollModifier | undefined = InitialDataScrollModifier;
 
     if (!loading) {
       scrollModifier =
         addType === 'running' || addType === 'plan'
           ? AutoScrollToBottom
-          : undefined;
+          : anchorToViewport(data);
     }
 
     rawEntriesRef.current = newEntries;
     setTurns(computeTurns(newEntries));
-    setChannelData({
-      data: filterEntries(newEntries, collapsedRef.current),
-      scrollModifier,
-    });
+    show(data, scrollModifier);
     setEntries(newEntries);
 
     if (loading) {
@@ -172,29 +214,28 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
       index = owner ? data.findIndex((d) => d.patchKey === owner) : -1;
     }
 
-    setChannelData({
+    show(
       data,
       // No anchor means we genuinely don't know where the user was looking —
       // the list reports its visible range asynchronously, so two quick clicks
       // can leave the range describing the previous, taller list. Re-filter
       // without moving rather than falling back to "scroll to the end", which
       // throws the viewport to the last prompt for no reason the user can see.
-      scrollModifier:
-        index >= 0
-          ? {
-              type: 'item-location',
-              // 'start-no-overflow' instead of 'start': collapsing can shorten
-              // the list below the anchor to less than a viewport, and plain
-              // 'start' happily scrolls past the end into empty space.
-              location: { index, align: 'start-no-overflow' },
-              // Collapsing removes a lot of items at once. Without purging, the
-              // list keeps the sizes it measured while expanded and computes
-              // offsets from them, so items land off-screen.
-              purgeItemSizes: true,
-            }
-          : undefined,
-    });
-  }, [revision, collapsed, anchorKey]);
+      index >= 0
+        ? {
+            type: 'item-location',
+            // 'start-no-overflow' instead of 'start': collapsing can shorten
+            // the list below the anchor to less than a viewport, and plain
+            // 'start' happily scrolls past the end into empty space.
+            location: { index, align: 'start-no-overflow' },
+            // Collapsing removes a lot of items at once. Without purging, the
+            // list keeps the sizes it measured while expanded and computes
+            // offsets from them, so items land off-screen.
+            purgeItemSizes: true,
+          }
+        : undefined
+    );
+  }, [revision, collapsed, anchorKey, show]);
 
   const messageListContext = useMemo(
     () => ({ attempt, task }),
