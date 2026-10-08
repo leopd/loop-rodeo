@@ -203,11 +203,10 @@ impl Opencode {
 
         // Prepare config values that will be moved into the spawned task
         let directory = current_dir.to_string_lossy().to_string();
-        let approvals = if self.auto_approve {
-            None
-        } else {
-            self.approvals.clone()
-        };
+        // auto_approve only skips tool-permission prompts. Dropping the service
+        // here also drops question.asked: the card renders with no answer
+        // buttons and the call is rejected as unavailable.
+        let approvals = approvals_for_session(self.auto_approve, self.approvals.clone());
         let model = self.model.clone();
         let model_variant = self.variant.clone();
         let agent = self.agent.clone();
@@ -515,6 +514,14 @@ fn default_to_true() -> bool {
     true
 }
 
+fn approvals_for_session(
+    auto_approve: bool,
+    approvals: Option<Arc<dyn ExecutorApprovalService>>,
+) -> Option<Arc<dyn ExecutorApprovalService>> {
+    let _ = auto_approve;
+    approvals
+}
+
 fn setup_permissions_env(auto_approve: bool, env: &ExecutionEnv) -> ExecutionEnv {
     let mut env = env.clone();
 
@@ -716,6 +723,19 @@ mod question_permission_tests {
     /// `deny` makes OpenCode reject its question tool internally, so VK never
     /// sees an event and cannot redirect the agent to the MCP tool. `ask` is what
     /// routes the call to VK.
+    #[test]
+    fn auto_approve_keeps_the_approval_service_so_questions_can_be_answered() {
+        use crate::approvals::NoopExecutorApprovalService;
+
+        let service: Arc<dyn ExecutorApprovalService> = Arc::new(NoopExecutorApprovalService);
+        assert!(
+            approvals_for_session(true, Some(service.clone())).is_some(),
+            "auto-approve must not drop the service; question.asked needs it"
+        );
+        assert!(approvals_for_session(false, Some(service)).is_some());
+        assert!(approvals_for_session(true, None).is_none());
+    }
+
     #[test]
     fn the_question_tool_is_routed_to_vk_not_denied() {
         for auto_approve in [true, false] {

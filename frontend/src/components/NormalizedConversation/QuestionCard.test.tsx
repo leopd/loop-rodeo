@@ -118,7 +118,7 @@ afterEach(() => {
 
 describe('user_question rendering in the classic conversation', () => {
   it('shows the question text and every option', () => {
-    renderEntry(questionEntry([authQuestion]), 'single');
+    renderEntry(questionEntry([authQuestion], pending), 'single');
 
     expect(
       screen.getByText('Which authentication approach do you want?')
@@ -152,7 +152,10 @@ describe('user_question rendering in the classic conversation', () => {
   it('shows a pending question even if its card was previously collapsed', () => {
     // Collapse the card through the UI first, which is what persists the
     // preference for this entry's key.
-    const first = renderEntry(questionEntry([authQuestion]), 'collapse-me');
+    const first = renderEntry(
+      questionEntry([authQuestion], { status: 'answered', answer: 'JWT' }),
+      'collapse-me'
+    );
     const header = first.container.querySelector(
       '.rounded-sm > button'
     ) as HTMLElement;
@@ -181,6 +184,19 @@ describe('user_question rendering in the classic conversation', () => {
 
   // The first live failure: the question reached the UI as a generic permission
   // request with checkmark/X controls, and approving it discarded the answer.
+  it('does not show a question card without the controls that answer it', () => {
+    // Live failure: the question tool was normalized as user_question with
+    // status created. The card showed the question and a numbered list of
+    // options, and the option buttons never mounted.
+    renderEntry(questionEntry([authQuestion]), 'created-no-buttons');
+
+    // The description is only rendered by the question card's option list,
+    // not by the tool-row summary. That list without a button is the bug.
+    const sawOptionList = screen.queryByText(/Stateless tokens/);
+    const answerButton = screen.queryByRole('button', { name: /JWT/ });
+    expect(Boolean(sawOptionList) && !answerButton).toBe(false);
+  });
+
   it('offers answer controls rather than approve/deny', () => {
     renderEntry(
       questionEntry([authQuestion], {
@@ -215,7 +231,10 @@ describe('user_question rendering in the classic conversation', () => {
   });
 
   it('shows every question in a batched call, not just the first', () => {
-    renderEntry(questionEntry([authQuestion, storageQuestion]), 'batch');
+    renderEntry(
+      questionEntry([authQuestion, storageQuestion], pending),
+      'batch'
+    );
 
     expect(
       screen.getByText('Which authentication approach do you want?')
@@ -254,7 +273,7 @@ describe('answering a pending question', () => {
     // The companion of the visibility case above. Pinning the card open is only
     // worth anything if the form underneath it still works.
     const first = renderEntry(
-      questionEntry([authQuestion]),
+      questionEntry([authQuestion], { status: 'answered', answer: 'JWT' }),
       'answer-collapsed'
     );
     fireEvent.click(first.container.querySelector('.rounded-sm > button')!);

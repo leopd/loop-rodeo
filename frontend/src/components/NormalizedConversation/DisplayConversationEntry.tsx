@@ -938,15 +938,21 @@ function DisplayConversationEntry({
       }
 
       if (toolEntry.action_type.action === 'user_question') {
-        return (
-          <QuestionCard
-            questions={toolEntry.action_type.questions}
-            expansionKey={expansionKey}
-            defaultExpanded={defaultExpanded}
-            statusAppearance={statusAppearance}
-            pinnedOpen={isPendingApproval}
-          />
-        );
+        // `created` is the tool row before the approval service attaches.
+        // Rendering the question then shows the text and a numbered list, but
+        // the option buttons only mount once status is pending_approval — the
+        // card looks answerable and is not.
+        if (status.status !== 'created') {
+          return (
+            <QuestionCard
+              questions={toolEntry.action_type.questions}
+              expansionKey={expansionKey}
+              defaultExpanded={defaultExpanded}
+              statusAppearance={statusAppearance}
+              pinnedOpen={isPendingApproval}
+            />
+          );
+        }
       }
 
       if (toolEntry.action_type.action === 'plan_presentation') {
