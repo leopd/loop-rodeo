@@ -203,7 +203,25 @@ every time — no prose fallback, no retries.
 | "Other…" free text | 1 question, decoy options only | `something.  haha` — verbatim, double space preserved |
 | Batched | 2 questions, one single + one multi | `Reject mode: HTTP 429 + Retry-After; Telemetry: Structured log line, Response headers` |
 
-Two things worth knowing, both by design but both surprising on first contact:
+**The Kanban card moves correctly.** While a question is pending the task moves
+from **In progress** to **In review**, and moves back to **In progress** as soon
+as it is answered — observed in the UI across these runs. The move out is
+`ensure_task_in_review`; the move back is in the shared `respond` path
+(`crates/services/src/services/approvals.rs:289`), which treats an `Answered`
+status like an approve/deny for this purpose.
+
+⚠️ **This is Claude-only, and is a gap for the MCP agents.**
+`ensure_task_in_review` has exactly one caller — the executor approval path
+(`crates/services/src/services/approvals/executor_approvals.rs:45`),
+which is how native interception routes. The MCP HTTP route
+(`crates/server/src/routes/questions.rs`) calls `create_question_with_waiter`
+directly and never calls it. So an MCP agent's question is expected to leave the
+card sitting in **In progress**. Note the asymmetry: the move *back* to In
+progress is shared, so an MCP answer would still un-review a task that reached
+In review some other way. When testing Cursor/Codex/OpenCode, treat a card that
+does not move as a known missing call rather than a new bug.
+
+Two more things worth knowing, both by design but both surprising on first contact:
 
 1. **Answers arrive as tool *errors*.** They ride the `deny` channel, because
    `allow` would let the CLI run `AskUserQuestion` itself and resolve it as
