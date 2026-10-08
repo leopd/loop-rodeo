@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use command_group::AsyncCommandGroup;
 use futures::StreamExt;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::{io::AsyncWriteExt, process::Command};
 use ts_rs::TS;
 use workspace_utils::{
@@ -690,7 +690,7 @@ pub enum CursorContentItem {
 Tool call structure
 =========================== */
 
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub enum CursorToolCall {
     #[serde(rename = "shellToolCall")]
     Shell {
@@ -790,10 +790,18 @@ impl CursorToolCall {
     /// the provider and tool so suffix matchers (e.g. `ask_user_question`) work.
     pub fn tool_use_name(&self) -> String {
         match self {
-            CursorToolCall::Mcp { args, .. } => {
-                let provider = args.provider_identifier.as_deref().unwrap_or("mcp");
-                let tname = args.tool_name.as_deref().unwrap_or(&args.name);
-                format!("mcp:{provider}:{tname}")
+            CursorToolCall::Mcp { args, .. } => mcp_tool_use_name(args),
+            CursorToolCall::Unknown { data } => {
+                // Lenient parse should make this rare; still recover the suffix
+                // if a raw mcpToolCall object landed in Unknown.
+                if let Some(args) = data
+                    .get("mcpToolCall")
+                    .and_then(|v| v.get("args"))
+                    .and_then(|v| serde_json::from_value::<CursorMcpArgs>(v.clone()).ok())
+                {
+                    return mcp_tool_use_name(&args);
+                }
+                self.get_name().to_string()
             }
             other => other.get_name().to_string(),
         }
@@ -999,6 +1007,80 @@ impl CursorToolCall {
                 self.get_name().to_string(),
             ),
         }
+    }
+}
+
+fn mcp_tool_use_name(args: &CursorMcpArgs) -> String {
+    let provider = args.provider_identifier.as_deref().unwrap_or("mcp");
+    let tname = args.tool_name.as_deref().unwrap_or(&args.name);
+    format!("mcp:{provider}:{tname}")
+}
+
+/// cursor-agent nests call metadata (`toolCallId`, `startedAtMs`, …) as siblings
+/// of the variant key. Serde's externally-tagged enum rejects those siblings and
+/// falls through to [`CursorToolCall::Unknown`], which breaks `ask_user_question`
+/// matching. Parse by known key instead, ignoring the envelope fields.
+impl<'de> Deserialize<'de> for CursorToolCall {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(parse_cursor_tool_call(value))
+    }
+}
+
+fn parse_cursor_tool_call(value: serde_json::Value) -> CursorToolCall {
+    let Some(obj) = value.as_object() else {
+        return CursorToolCall::Unknown {
+            data: HashMap::new(),
+        };
+    };
+
+    macro_rules! try_value_result {
+        ($key:literal, $variant:ident, $args:ty) => {
+            if let Some(inner) = obj.get($key) {
+                #[derive(Deserialize)]
+                struct Body {
+                    args: $args,
+                    #[serde(default)]
+                    result: Option<serde_json::Value>,
+                }
+                if let Ok(body) = serde_json::from_value::<Body>(inner.clone()) {
+                    return CursorToolCall::$variant {
+                        args: body.args,
+                        result: body.result,
+                    };
+                }
+            }
+        };
+    }
+
+    try_value_result!("shellToolCall", Shell, CursorShellArgs);
+    try_value_result!("lsToolCall", LS, CursorLsArgs);
+    try_value_result!("globToolCall", Glob, CursorGlobArgs);
+    try_value_result!("grepToolCall", Grep, CursorGrepArgs);
+    try_value_result!("semSearchToolCall", SemSearch, CursorSemSearchArgs);
+    try_value_result!("writeToolCall", Write, CursorWriteArgs);
+    try_value_result!("readToolCall", Read, CursorReadArgs);
+    try_value_result!("deleteToolCall", Delete, CursorDeleteArgs);
+    try_value_result!("updateTodosToolCall", Todo, CursorUpdateTodosArgs);
+    try_value_result!("mcpToolCall", Mcp, CursorMcpArgs);
+
+    if let Some(inner) = obj.get("editToolCall") {
+        #[derive(Deserialize)]
+        struct Body {
+            args: CursorEditArgs,
+            #[serde(default)]
+            result: Option<CursorEditResult>,
+        }
+        if let Ok(body) = serde_json::from_value::<Body>(inner.clone()) {
+            return CursorToolCall::Edit {
+                args: body.args,
+                result: body.result,
+            };
+        }
+    }
+
+    CursorToolCall::Unknown {
+        data: obj.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
     }
 }
 
@@ -1419,6 +1501,35 @@ mod tests {
         assert!(parsed.tool_use_name().ends_with("ask_user_question"));
     }
 
+    #[test]
+    fn mcp_tool_call_parses_with_sibling_envelope_fields() {
+        // Live cursor-agent events put call metadata beside the variant key.
+        // Externally-tagged enums reject sibling keys and used to fall through
+        // to Unknown — so ask_user_question never matched in the msg store.
+        let mcp_json = r#"{
+            "mcpToolCall": {
+                "args": {
+                    "name": "vibe_kanban-ask_user_question",
+                    "args": {"questions": []},
+                    "providerIdentifier": "vibe_kanban",
+                    "toolName": "ask_user_question"
+                }
+            },
+            "hookAdditionalContexts": [],
+            "toolCallId": "call-1",
+            "startedAtMs": "1791421851291"
+        }"#;
+        let parsed: CursorToolCall = serde_json::from_str(mcp_json).unwrap();
+        assert!(
+            matches!(parsed, CursorToolCall::Mcp { .. }),
+            "expected Mcp variant, got {parsed:?}"
+        );
+        assert_eq!(
+            parsed.tool_use_name(),
+            "mcp:vibe_kanban:ask_user_question"
+        );
+    }
+
     #[tokio::test]
     async fn mcp_started_normalizes_to_namespaced_tool_use_name() {
         use crate::logs::{
@@ -1436,7 +1547,7 @@ mod tests {
 
         msg_store.push_stdout(format!(
             "{}\n",
-            r#"{"type":"tool_call","subtype":"started","call_id":"call-1","tool_call":{"mcpToolCall":{"args":{"name":"vibe_kanban-ask_user_question","args":{"questions":[]},"providerIdentifier":"vibe_kanban","toolName":"ask_user_question"}}}}"#
+            r#"{"type":"tool_call","subtype":"started","call_id":"call-1","tool_call":{"mcpToolCall":{"args":{"name":"vibe_kanban-ask_user_question","args":{"questions":[]},"providerIdentifier":"vibe_kanban","toolName":"ask_user_question"}},"hookAdditionalContexts":[],"toolCallId":"call-1","startedAtMs":"1"}}"#
         ));
         msg_store.push_finished();
 
