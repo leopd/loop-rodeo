@@ -423,6 +423,55 @@ pub const VK_SERVER_NAME: &str = "vibe_kanban";
 /// changed.
 pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.";
 
+/// The key the note lives under: the `"//": "..."` convention for a comment in a
+/// plain JSON file.
+const NOTE_KEY: &str = "//";
+
+/// Whether this agent's config loader tolerates the sibling note key.
+///
+/// OpenCode validates its whole config against a strict schema and refuses to
+/// start on an unrecognized key - `Unrecognized key: //` - so it gets no note.
+/// Anything not listed here defaults to no note: a config the agent will not
+/// load is a much worse outcome than a missing comment.
+fn tolerates_note_key(agent: &CodingAgent) -> bool {
+    matches!(
+        agent,
+        CodingAgent::ClaudeCode(_)
+            | CodingAgent::Amp(_)
+            | CodingAgent::Gemini(_)
+            | CodingAgent::QwenCode(_)
+            | CodingAgent::CursorAgent(_)
+    )
+}
+
+/// Bring the note in line with `wanted`, returning whether the config changed.
+///
+/// Removal is the half that matters: VK wrote the note into every JSON config it
+/// touched, including OpenCode's, where it is a hard startup error. The fix has
+/// to clean up after itself or those users stay broken. Only VK's own wording is
+/// removed - a hand-written `//` entry belongs to the user.
+fn sync_note(config: &mut Value, wanted: bool) -> bool {
+    let Some(root) = config.as_object_mut() else {
+        return false;
+    };
+    let ours = root.get(NOTE_KEY).and_then(Value::as_str) == Some(VK_CONFIG_NOTE);
+
+    match (wanted, ours) {
+        (true, false) => {
+            root.insert(
+                NOTE_KEY.to_string(),
+                Value::String(VK_CONFIG_NOTE.to_string()),
+            );
+            true
+        }
+        (false, true) => {
+            root.remove(NOTE_KEY);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// The command that starts VK's MCP server, in canonical `{command, args}` form.
 ///
 /// Prefers an MCP binary beside the running executable so the tools offered match
@@ -549,26 +598,35 @@ pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, Ex
         Err(err) => return Err(ExecutorError::Io(err)),
     };
 
-    if !register_vk_server(&mut config, &mcpc.servers_path, definition) {
-        return Ok(false);
-    }
+    let registered = register_vk_server(&mut config, &mcpc.servers_path, definition);
 
     // TOML has no place for a loose note key, and a stray top-level string would
     // be a parse hazard rather than a help.
-    if !mcpc.is_toml_config
-        && let Some(root) = config.as_object_mut()
-    {
-        root.insert("//".to_string(), Value::String(VK_CONFIG_NOTE.to_string()));
+    let note_wanted = !mcpc.is_toml_config && tolerates_note_key(agent);
+    // Run even when the server was already registered: that is the path an
+    // already-noted config takes, and a note we should not have written has to
+    // come back out.
+    let note_changed = sync_note(&mut config, note_wanted);
+
+    if !registered && !note_changed {
+        return Ok(false);
     }
 
     if let Some(parent) = config_path.parent() {
         fs::create_dir_all(parent).await?;
     }
     write_agent_config(&config_path, &mcpc, &config).await?;
-    tracing::info!(
-        path = %config_path.display(),
-        "Registered the Vibe Kanban MCP server so the agent can ask questions"
-    );
+    if registered {
+        tracing::info!(
+            path = %config_path.display(),
+            "Registered the Vibe Kanban MCP server so the agent can ask questions"
+        );
+    } else {
+        tracing::info!(
+            path = %config_path.display(),
+            "Removed the Vibe Kanban note; this agent rejects unknown config keys"
+        );
+    }
     Ok(true)
 }
 
@@ -654,6 +712,63 @@ mod vk_server_tests {
             config["mcpServers"][VK_SERVER_NAME].get("//").is_none(),
             "a note inside the definition would change Cursor's approval hash"
         );
+    }
+
+    /// OpenCode validates its whole config against a schema and dies with
+    /// `Unrecognized key: //` rather than ignoring the note, so it must never be
+    /// written there.
+    #[test]
+    fn opencode_gets_no_note_key() {
+        assert!(!tolerates_note_key(&agent(
+            serde_json::json!({ "OPENCODE": {} })
+        )));
+        assert!(tolerates_note_key(&agent(
+            serde_json::json!({ "CLAUDE_CODE": {} })
+        )));
+    }
+
+    #[test]
+    fn the_note_is_added_once_and_taken_back_out() {
+        let mut config = serde_json::json!({ "mcp": {} });
+        assert!(sync_note(&mut config, true));
+        assert_eq!(config[NOTE_KEY], VK_CONFIG_NOTE);
+        // Already ours: nothing to write, so no needless rewrite of the file.
+        assert!(!sync_note(&mut config, true));
+
+        // The repair path for configs VK already broke.
+        assert!(sync_note(&mut config, false));
+        assert!(config.get(NOTE_KEY).is_none());
+        assert!(!sync_note(&mut config, false));
+    }
+
+    /// Dropping the key from the in-memory value is only half the repair - the
+    /// JSONC writer merges into the existing file, so it has to carry the
+    /// deletion through to disk.
+    #[test]
+    fn removing_the_note_survives_the_jsonc_writer() {
+        let existing = r#"{
+  // the user's own comment
+  "//": "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.",
+  "mcp": { "vibe_kanban": { "type": "local" } }
+}"#;
+        let mut config = jsonc_parser::parse_to_serde_value(existing, &ParseOptions::default())
+            .unwrap()
+            .unwrap();
+        assert!(sync_note(&mut config, false));
+
+        let written = update_jsonc_content(existing, &config);
+        assert!(!written.contains("\"//\""), "got {written}");
+        assert!(written.contains("the user's own comment"), "got {written}");
+        assert!(written.contains("vibe_kanban"), "got {written}");
+    }
+
+    /// A `//` entry we did not write is the user's; dropping it would be VK
+    /// editing a config it does not own.
+    #[test]
+    fn a_hand_written_note_is_left_alone() {
+        let mut config = serde_json::json!({ "//": "my own comment" });
+        assert!(!sync_note(&mut config, false));
+        assert_eq!(config[NOTE_KEY], "my own comment");
     }
 
     /// Falling back to the published package means the agent gets a different
