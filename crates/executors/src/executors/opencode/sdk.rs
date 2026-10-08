@@ -19,9 +19,12 @@ use tokio::{
     sync::{Mutex as AsyncMutex, mpsc},
 };
 use tokio_util::sync::CancellationToken;
-use workspace_utils::approvals::ApprovalStatus;
+use workspace_utils::approvals::{ApprovalStatus, QuestionAnswer, QuestionSpec};
 
-use super::{slash_commands, types::OpencodeExecutorEvent};
+use super::{
+    slash_commands,
+    types::{OpencodeExecutorEvent, parse_opencode_questions},
+};
 use crate::{
     approvals::{ExecutorApprovalError, ExecutorApprovalService},
     env::RepoContext,
@@ -1347,6 +1350,82 @@ async fn process_event_stream(
 
                 let _ = ctx.control_tx.send(ControlEvent::SessionError { message });
             }
+            "question.asked" => {
+                let request_id = data
+                    .pointer("/properties/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if request_id.is_empty() || !ctx.seen_permissions.insert(request_id.clone()) {
+                    continue;
+                }
+
+                let questions = data
+                    .pointer("/properties/questions")
+                    .map(parse_opencode_questions)
+                    .unwrap_or_default();
+                let tool_call_id = data
+                    .pointer("/properties/tool/callID")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or(&request_id)
+                    .to_string();
+
+                let approvals = ctx.approvals.clone();
+                let client = ctx.client.clone();
+                let base_url = ctx.base_url.to_string();
+                let directory = ctx.directory.to_string();
+                let cancel = ctx.cancel.clone();
+
+                tokio::spawn(async move {
+                    if questions.is_empty() {
+                        reply_opencode_question(&client, &base_url, &directory, &request_id, None)
+                            .await;
+                        return;
+                    }
+
+                    let status =
+                        match request_user_question(approvals, &questions, &tool_call_id, cancel)
+                            .await
+                        {
+                            Ok(status) => status,
+                            Err(ExecutorApprovalError::Cancelled) => {
+                                reply_opencode_question(
+                                    &client,
+                                    &base_url,
+                                    &directory,
+                                    &request_id,
+                                    None,
+                                )
+                                .await;
+                                return;
+                            }
+                            Err(err) => {
+                                tracing::error!(
+                                    "OpenCode question failed for request_id={request_id}: {err}"
+                                );
+                                reply_opencode_question(
+                                    &client,
+                                    &base_url,
+                                    &directory,
+                                    &request_id,
+                                    None,
+                                )
+                                .await;
+                                return;
+                            }
+                        };
+
+                    reply_opencode_question(
+                        &client,
+                        &base_url,
+                        &directory,
+                        &request_id,
+                        opencode_question_answers(&questions, &status),
+                    )
+                    .await;
+                });
+            }
             "permission.asked" => {
                 let request_id = data
                     .pointer("/properties/id")
@@ -1507,7 +1586,8 @@ fn event_matches_session(event_type: &str, event: &Value, session_id: &str) -> b
         "message.part.delta" => event
             .pointer("/properties/sessionID")
             .and_then(Value::as_str),
-        "permission.asked" | "permission.replied" | "session.idle" | "session.error" => event
+        "permission.asked" | "permission.replied" | "question.asked" | "question.replied"
+        | "question.rejected" | "session.idle" | "session.error" => event
             .pointer("/properties/sessionID")
             .and_then(Value::as_str),
         _ => event
@@ -1526,6 +1606,87 @@ fn event_matches_session(event_type: &str, event: &Value, session_id: &str) -> b
     };
 
     extracted == Some(session_id)
+}
+
+/// Labels OpenCode expects: one array per question, in question order.
+/// `None` means the question was not answered and should be rejected.
+pub(super) fn opencode_question_answers(
+    questions: &[QuestionSpec],
+    status: &ApprovalStatus,
+) -> Option<Vec<Vec<String>>> {
+    let ApprovalStatus::Answered { answers } = status else {
+        return None;
+    };
+    if !status.has_any_answer() {
+        return None;
+    }
+    Some(
+        questions
+            .iter()
+            .enumerate()
+            .map(|(idx, spec)| {
+                let answer = answers
+                    .iter()
+                    .find(|a| a.header == spec.header)
+                    .or_else(|| answers.get(idx));
+                answer.map(answer_labels).unwrap_or_default()
+            })
+            .collect(),
+    )
+}
+
+fn answer_labels(answer: &QuestionAnswer) -> Vec<String> {
+    let mut labels = answer.selected.clone();
+    if let Some(text) = answer
+        .free_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        && !labels.iter().any(|label| label == text)
+    {
+        labels.push(text.to_string());
+    }
+    labels
+}
+
+async fn reply_opencode_question(
+    client: &reqwest::Client,
+    base_url: &str,
+    directory: &str,
+    request_id: &str,
+    answers: Option<Vec<Vec<String>>>,
+) {
+    let result = if let Some(answers) = answers {
+        client
+            .post(format!("{base_url}/question/{request_id}/reply"))
+            .query(&[("directory", directory)])
+            .json(&serde_json::json!({ "answers": answers }))
+            .send()
+            .await
+    } else {
+        client
+            .post(format!("{base_url}/question/{request_id}/reject"))
+            .query(&[("directory", directory)])
+            .send()
+            .await
+    };
+    if let Err(err) = result {
+        tracing::error!("OpenCode question reply failed for request_id={request_id}: {err}");
+    }
+}
+
+async fn request_user_question(
+    approvals: Option<Arc<dyn ExecutorApprovalService>>,
+    questions: &[QuestionSpec],
+    tool_call_id: &str,
+    cancel: CancellationToken,
+) -> Result<ApprovalStatus, ExecutorApprovalError> {
+    let Some(approvals) = approvals else {
+        return Err(ExecutorApprovalError::ServiceUnavailable);
+    };
+    approvals
+        .request_user_question("question", questions.to_vec(), tool_call_id, cancel)
+        .await
 }
 
 async fn request_permission_approval(
@@ -1553,5 +1714,81 @@ async fn request_permission_approval(
             ExecutorApprovalError::ServiceUnavailable | ExecutorApprovalError::SessionNotRegistered,
         ) => Ok(ApprovalStatus::Approved),
         Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod question_reply_tests {
+    use workspace_utils::approvals::{QuestionAnswer, QuestionOption};
+
+    use super::*;
+
+    fn spec(header: &str, multi: bool) -> QuestionSpec {
+        QuestionSpec {
+            header: header.to_string(),
+            question: format!("q {header}"),
+            options: vec![QuestionOption {
+                label: "A".to_string(),
+                description: None,
+            }],
+            multi_select: multi,
+        }
+    }
+
+    fn answered(answers: Vec<QuestionAnswer>) -> ApprovalStatus {
+        ApprovalStatus::Answered { answers }
+    }
+
+    #[test]
+    fn single_select_and_free_text_become_label_arrays() {
+        let questions = vec![spec("Auth", false), spec("Db", true)];
+        let status = answered(vec![
+            QuestionAnswer {
+                header: "Auth".to_string(),
+                selected: vec!["JWT".to_string()],
+                free_text: None,
+            },
+            QuestionAnswer {
+                header: "Db".to_string(),
+                selected: vec!["Postgres".to_string()],
+                free_text: Some("also sqlite".to_string()),
+            },
+        ]);
+        assert_eq!(
+            opencode_question_answers(&questions, &status),
+            Some(vec![
+                vec!["JWT".to_string()],
+                vec!["Postgres".to_string(), "also sqlite".to_string()],
+            ])
+        );
+    }
+
+    #[test]
+    fn non_answers_are_rejected() {
+        let questions = vec![spec("Auth", false)];
+        assert_eq!(
+            opencode_question_answers(&questions, &ApprovalStatus::Approved),
+            None
+        );
+        assert_eq!(
+            opencode_question_answers(&questions, &ApprovalStatus::Denied { reason: None }),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_opencode_question_payload() {
+        let questions = parse_opencode_questions(&serde_json::json!({
+            "questions": [{
+                "header": "Auth",
+                "question": "Which auth?",
+                "multiple": true,
+                "options": [{"label": "JWT", "description": "tokens"}]
+            }]
+        }));
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].header, "Auth");
+        assert!(questions[0].multi_select);
+        assert_eq!(questions[0].options[0].label, "JWT");
     }
 }

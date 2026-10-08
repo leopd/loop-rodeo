@@ -377,6 +377,7 @@ impl StandardCodingAgentExecutor for Opencode {
     ) -> Result<SpawnedChild, ExecutorError> {
         let env = setup_permissions_env(self.auto_approve, env);
         let env = setup_compaction_env(self.auto_compact, &env);
+        let env = setup_mcp_timeout_env(&env);
         self.spawn_inner(current_dir, prompt, None, &env).await
     }
 
@@ -390,6 +391,7 @@ impl StandardCodingAgentExecutor for Opencode {
     ) -> Result<SpawnedChild, ExecutorError> {
         let env = setup_permissions_env(self.auto_approve, env);
         let env = setup_compaction_env(self.auto_compact, &env);
+        let env = setup_mcp_timeout_env(&env);
         self.spawn_inner(current_dir, prompt, Some(session_id), &env)
             .await
     }
@@ -525,12 +527,10 @@ fn setup_permissions_env(auto_approve: bool, env: &ExecutionEnv) -> ExecutionEnv
     env
 }
 
-/// OpenCode's own question tool is routed to VK rather than left to run.
-///
+/// Older OpenCode builds route the question tool through `permission.asked`.
 /// It must be `ask`, not `deny`: on `deny` OpenCode rejects the call internally
-/// and VK never sees an event, so there is no opportunity to tell the agent where
-/// it *can* reach the user. On `ask`, VK gets `permission.asked` and replies with
-/// a pointer to the `ask_user_question` MCP tool (see `sdk.rs`).
+/// and VK never sees an event. On `ask`, VK can redirect to the MCP tool.
+/// OpenCode 1.18+ emits `question.asked` instead; that path is answered directly.
 const QUESTION_PERMISSION: &str = "ask";
 
 fn build_default_permissions(auto_approve: bool) -> String {
@@ -554,6 +554,35 @@ fn merge_question_ask(existing_json: &str) -> String {
 
     serde_json::to_string(&permissions)
         .unwrap_or_else(|_| format!(r#"{{"question":"{QUESTION_PERMISSION}"}}"#))
+}
+
+/// OpenCode's MCP client defaults to 60s and kills `ask_user_question` before a
+/// person can answer. One hour is long enough to wait without leaving the call
+/// open forever.
+const OPENCODE_MCP_TIMEOUT_MS: u64 = 60 * 60 * 1000;
+
+fn setup_mcp_timeout_env(env: &ExecutionEnv) -> ExecutionEnv {
+    let mut env = env.clone();
+    let merged = merge_mcp_timeout(env.get("OPENCODE_CONFIG_CONTENT").map(String::as_str));
+    env.insert("OPENCODE_CONFIG_CONTENT", merged);
+    env
+}
+
+fn merge_mcp_timeout(existing_json: Option<&str>) -> String {
+    let mut config: Map<String, Value> = existing_json
+        .and_then(|value| serde_json::from_str(value.trim()).ok())
+        .unwrap_or_default();
+    let mut experimental = config
+        .remove("experimental")
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    experimental.insert(
+        "mcp_timeout".to_string(),
+        Value::from(OPENCODE_MCP_TIMEOUT_MS),
+    );
+    config.insert("experimental".to_string(), Value::Object(experimental));
+    serde_json::to_string(&config)
+        .unwrap_or_else(|_| r#"{"experimental":{"mcp_timeout":3600000}}"#.to_string())
 }
 
 fn setup_compaction_env(auto_compact: bool, env: &ExecutionEnv) -> ExecutionEnv {

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use workspace_utils::approvals::ApprovalStatus;
+use workspace_utils::approvals::{ApprovalStatus, QuestionOption, QuestionSpec};
 
 /// JSON log events emitted by the OpenCode SDK executor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +52,8 @@ pub(super) enum SdkEvent {
     MessagePartRemoved,
     PermissionAsked(PermissionAskedEvent),
     PermissionReplied,
+    QuestionAsked,
+    QuestionResolved,
     SessionIdle,
     SessionStatus(SessionStatusEvent),
     SessionDiff,
@@ -83,6 +85,8 @@ impl SdkEvent {
                 SdkEvent::PermissionAsked(serde_json::from_value(envelope.properties).ok()?)
             }
             "permission.replied" => SdkEvent::PermissionReplied,
+            "question.asked" => SdkEvent::QuestionAsked,
+            "question.replied" | "question.rejected" => SdkEvent::QuestionResolved,
             "session.idle" => SdkEvent::SessionIdle,
             "session.status" => {
                 SdkEvent::SessionStatus(serde_json::from_value(envelope.properties).ok()?)
@@ -221,6 +225,74 @@ pub(super) struct PermissionAskedEvent {
 pub(super) struct PermissionToolInfo {
     #[serde(rename = "callID")]
     pub(super) call_id: String,
+}
+
+/// Parse OpenCode's question payload into VK question specs.
+///
+/// Accepts either the `question.asked` `questions` array or a tool input object
+/// shaped `{ "questions": [ ... ] }`. `multiple` maps to `multi_select`.
+pub(super) fn parse_opencode_questions(value: &Value) -> Vec<QuestionSpec> {
+    let items = value
+        .get("questions")
+        .and_then(Value::as_array)
+        .or_else(|| value.as_array());
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(parse_one_opencode_question)
+        .collect()
+}
+
+fn parse_one_opencode_question(value: &Value) -> Option<QuestionSpec> {
+    let question = value.get("question")?.as_str()?.trim();
+    if question.is_empty() {
+        return None;
+    }
+    let header = value
+        .get("header")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Question")
+        .to_string();
+    let options = value
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|opts| {
+            opts.iter()
+                .filter_map(|opt| {
+                    let label = opt.get("label")?.as_str()?.trim();
+                    if label.is_empty() {
+                        return None;
+                    }
+                    let description = opt
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some(QuestionOption {
+                        label: label.to_string(),
+                        description,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let multi_select = value
+        .get("multiple")
+        .or_else(|| value.get("multi_select"))
+        .or_else(|| value.get("multiSelect"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some(QuestionSpec {
+        header,
+        question: question.to_string(),
+        options,
+        multi_select,
+    })
 }
 
 #[derive(Debug, Deserialize)]

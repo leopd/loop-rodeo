@@ -7,11 +7,14 @@ use std::{
 use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::Value;
-use workspace_utils::{approvals::ApprovalStatus, msg_store::MsgStore, path::make_path_relative};
+use workspace_utils::{
+    approvals::ApprovalStatus, log_msg::LogMsg, msg_store::MsgStore, path::make_path_relative,
+};
 
 use super::types::{
     MessageInfo, MessagePartDeltaEvent, MessageRole, OpencodeExecutorEvent, Part,
     PermissionAskedEvent, SdkEvent, SdkTodo, SessionStatus, ToolPart, ToolStateUpdate,
+    parse_opencode_questions,
 };
 use crate::{
     approvals::ToolCallMetadata,
@@ -22,7 +25,10 @@ use crate::{
         stderr_processor::normalize_stderr_logs,
         utils::{
             EntryIndexProvider,
-            patch::{add_normalized_entry, replace_normalized_entry, upsert_normalized_entry},
+            patch::{
+                add_normalized_entry, extract_normalized_entry_from_patch,
+                replace_normalized_entry, upsert_normalized_entry,
+            },
         },
     },
 };
@@ -246,6 +252,8 @@ impl LogState {
                 self.handle_permission_asked(event, worktree_path, msg_store);
             }
             SdkEvent::PermissionReplied
+            | SdkEvent::QuestionAsked
+            | SdkEvent::QuestionResolved
             | SdkEvent::MessageRemoved
             | SdkEvent::MessagePartRemoved
             | SdkEvent::CommandExecuted
@@ -497,7 +505,21 @@ impl LogState {
 
                 tool_state.set_approval_if_missing(self.approvals.get(&part.call_id).cloned());
 
+                let terminal = matches!(
+                    part.state,
+                    ToolStateUpdate::Completed { .. } | ToolStateUpdate::Error { .. }
+                );
                 tool_state.update_from_part(part);
+                // A question card is written by the approval service onto this
+                // index. Later running/title updates must not replace it with a
+                // generic tool row, or the card vanishes while the call is still
+                // waiting.
+                if let Some(index) = tool_state.index
+                    && !terminal
+                    && pending_question_at(msg_store, index)
+                {
+                    return;
+                }
                 let entry = tool_state.to_normalized_entry(worktree_path);
                 if let Some(index) = tool_state.index {
                     replace_normalized_entry(msg_store, index, entry);
@@ -1133,6 +1155,29 @@ impl ToolCallState {
                 output,
                 error,
                 ..
+            } if is_question_tool(&self.tool_name) => {
+                let questions = input
+                    .as_ref()
+                    .map(parse_opencode_questions)
+                    .unwrap_or_default();
+                if questions.is_empty() {
+                    ActionType::Tool {
+                        tool_name: self.tool_name.clone(),
+                        arguments: input.clone(),
+                        result: output
+                            .as_deref()
+                            .or(error.as_deref())
+                            .map(|o| ToolResult::markdown(o.to_string())),
+                    }
+                } else {
+                    ActionType::UserQuestion { questions }
+                }
+            }
+            ToolData::Other {
+                input,
+                output,
+                error,
+                ..
             } => ActionType::Tool {
                 tool_name: self.tool_name.clone(),
                 arguments: input
@@ -1238,6 +1283,36 @@ enum ToolStateStatus {
     Completed,
     Error,
     Unknown,
+}
+
+fn is_question_tool(name: &str) -> bool {
+    name == "question" || name.ends_with("ask_user_question")
+}
+
+/// Latest patch for `index`, if it is still a pinned question card.
+fn pending_question_at(store: &MsgStore, index: usize) -> bool {
+    store
+        .get_history()
+        .iter()
+        .rev()
+        .find_map(|msg| {
+            let LogMsg::JsonPatch(patch) = msg else {
+                return None;
+            };
+            let (idx, entry) = extract_normalized_entry_from_patch(patch)?;
+            if idx != index {
+                return None;
+            }
+            Some(matches!(
+                entry.entry_type,
+                NormalizedEntryType::ToolUse {
+                    action_type: ActionType::UserQuestion { .. },
+                    status: ToolStatus::PendingApproval { .. },
+                    ..
+                }
+            ))
+        })
+        .unwrap_or(false)
 }
 
 fn make_relative_path(path: &str, worktree_path: &Path) -> String {
@@ -1432,6 +1507,103 @@ mod tests {
                 assert_eq!(e.field.as_deref(), Some("text"));
             }
             other => panic!("expected MessagePartDelta, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn question_asked_is_not_an_unknown_event() {
+        let (mut state, msg_store, wt) = test_state();
+        state.handle_sdk_event(
+            &sdk_event(
+                "question.asked",
+                serde_json::json!({
+                    "id": "que_1",
+                    "sessionID": "ses_1",
+                    "questions": [{
+                        "header": "Auth",
+                        "question": "Which auth?",
+                        "options": [{"label": "JWT", "description": "tokens"}]
+                    }]
+                }),
+            ),
+            &wt,
+            &msg_store,
+        );
+        let texts: Vec<String> = entries(&msg_store).into_iter().map(|e| e.content).collect();
+        assert!(
+            texts.iter().all(|t| !t.contains("unknown event type")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn running_tool_update_does_not_clobber_a_pending_question() {
+        let (mut state, msg_store, wt) = test_state();
+        let part = |status: &str| {
+            sdk_event(
+                "message.part.updated",
+                serde_json::json!({
+                    "part": {
+                        "type": "tool",
+                        "messageID": "msg_1",
+                        "callID": "call_1",
+                        "tool": "question",
+                        "state": {
+                            "status": status,
+                            "input": {
+                                "questions": [{
+                                    "header": "Auth",
+                                    "question": "Which auth?",
+                                    "options": [{"label": "JWT"}]
+                                }]
+                            }
+                        }
+                    }
+                }),
+            )
+        };
+
+        state.handle_sdk_event(&part("pending"), &wt, &msg_store);
+        let before = entries(&msg_store);
+        assert_eq!(before.len(), 1);
+        let index = 0;
+        let now = chrono::Utc::now();
+        let pinned = NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ToolUse {
+                tool_name: "question".to_string(),
+                action_type: ActionType::UserQuestion {
+                    questions: parse_opencode_questions(&serde_json::json!({
+                        "questions": [{
+                            "header": "Auth",
+                            "question": "Which auth?",
+                            "options": [{"label": "JWT"}]
+                        }]
+                    })),
+                },
+                status: ToolStatus::PendingApproval {
+                    approval_id: "appr_1".to_string(),
+                    requested_at: now,
+                    timeout_at: now,
+                },
+            },
+            content: "Auth".to_string(),
+            metadata: None,
+        };
+        msg_store.push_patch(crate::logs::utils::patch::ConversationPatch::replace(
+            index, pinned,
+        ));
+
+        state.handle_sdk_event(&part("running"), &wt, &msg_store);
+
+        let latest = entries(&msg_store).into_iter().last().expect("entry");
+        match latest.entry_type {
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::UserQuestion { .. },
+                status: ToolStatus::PendingApproval { approval_id, .. },
+                ..
+            } => assert_eq!(approval_id, "appr_1"),
+            other => panic!("pending question was clobbered: {other:?}"),
         }
     }
 }

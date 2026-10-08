@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use workspace_utils::approvals::ApprovalStatus;
+use workspace_utils::approvals::{ApprovalStatus, QuestionSpec};
 
 /// Errors emitted by executor approval services.
 #[derive(Debug, Error)]
@@ -40,6 +40,21 @@ pub trait ExecutorApprovalService: Send + Sync {
         tool_call_id: &str,
         cancel: CancellationToken,
     ) -> Result<ApprovalStatus, ExecutorApprovalError>;
+
+    /// Ask the user a question and wait for the answer.
+    ///
+    /// Unlike [`Self::request_tool_approval`], this must surface a question card
+    /// and must not auto-timeout. The default rejects so an executor that has no
+    /// question backend does not hang the agent.
+    async fn request_user_question(
+        &self,
+        _tool_name: &str,
+        _questions: Vec<QuestionSpec>,
+        _tool_call_id: &str,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalStatus, ExecutorApprovalError> {
+        Err(ExecutorApprovalError::ServiceUnavailable)
+    }
 }
 
 #[derive(Debug, Default)]

@@ -1494,10 +1494,7 @@ mod tests {
         }"#;
         let parsed: CursorToolCall = serde_json::from_str(mcp_json).unwrap();
         assert_eq!(parsed.get_name(), "mcp");
-        assert_eq!(
-            parsed.tool_use_name(),
-            "mcp:vibe_kanban:ask_user_question"
-        );
+        assert_eq!(parsed.tool_use_name(), "mcp:vibe_kanban:ask_user_question");
         assert!(parsed.tool_use_name().ends_with("ask_user_question"));
     }
 
@@ -1524,17 +1521,12 @@ mod tests {
             matches!(parsed, CursorToolCall::Mcp { .. }),
             "expected Mcp variant, got {parsed:?}"
         );
-        assert_eq!(
-            parsed.tool_use_name(),
-            "mcp:vibe_kanban:ask_user_question"
-        );
+        assert_eq!(parsed.tool_use_name(), "mcp:vibe_kanban:ask_user_question");
     }
 
     #[tokio::test]
     async fn mcp_started_normalizes_to_namespaced_tool_use_name() {
-        use crate::logs::{
-            NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch,
-        };
+        use crate::logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch};
 
         let executor = CursorAgent {
             append_prompt: AppendPrompt::default(),

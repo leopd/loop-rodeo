@@ -186,7 +186,8 @@ impl Approvals {
             ))?;
 
         let questions = questions_from_tool_input(&request.tool_input)?;
-        let matched = wait_for_question_tool_use(store.clone(), tool_suffix, wait).await;
+        let matched =
+            wait_for_question_entry(store.clone(), &request.tool_call_id, tool_suffix, wait).await;
 
         let (tx, rx) = oneshot::channel();
         let waiter: ApprovalWaiter = rx
@@ -523,13 +524,19 @@ pub(crate) fn find_question_tool_use(
     None
 }
 
-async fn wait_for_question_tool_use(
+async fn wait_for_question_entry(
     store: Arc<MsgStore>,
+    tool_call_id: &str,
     tool_suffix: &str,
     wait: StdDuration,
 ) -> Option<(usize, NormalizedEntry)> {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
+        if !tool_call_id.is_empty()
+            && let Some(found) = find_matching_tool_use(store.clone(), tool_call_id)
+        {
+            return Some(found);
+        }
         if let Some(found) = find_question_tool_use(store.clone(), tool_suffix) {
             return Some(found);
         }
@@ -548,9 +555,8 @@ fn questions_from_tool_input(
             "question tool_input missing `questions` field"
         ))
     })?;
-    serde_json::from_value(questions.clone()).map_err(|e| {
-        ApprovalError::Custom(anyhow::anyhow!("invalid question tool_input: {e}"))
-    })
+    serde_json::from_value(questions.clone())
+        .map_err(|e| ApprovalError::Custom(anyhow::anyhow!("invalid question tool_input: {e}")))
 }
 
 fn created_tool_use_names(store: &MsgStore) -> Vec<String> {
@@ -845,10 +851,7 @@ mod tests {
                 ToolStatus::Created,
             ),
         ));
-        let msg_stores = Arc::new(RwLock::new(HashMap::from([(
-            process_id,
-            store.clone(),
-        )])));
+        let msg_stores = Arc::new(RwLock::new(HashMap::from([(process_id, store.clone())])));
         let approvals = Approvals::new(msg_stores);
 
         let request = ApprovalRequest::from_create(
@@ -861,11 +864,7 @@ mod tests {
         );
 
         let (request, _waiter) = approvals
-            .create_question_with_waiter_timeout(
-                request,
-                "ask_user_question",
-                StdDuration::ZERO,
-            )
+            .create_question_with_waiter_timeout(request, "ask_user_question", StdDuration::ZERO)
             .await
             .expect("should attach question");
 
@@ -907,10 +906,7 @@ mod tests {
     async fn synthesizes_user_question_when_entry_never_appears() {
         let process_id = Uuid::new_v4();
         let store = Arc::new(MsgStore::new());
-        let msg_stores = Arc::new(RwLock::new(HashMap::from([(
-            process_id,
-            store.clone(),
-        )])));
+        let msg_stores = Arc::new(RwLock::new(HashMap::from([(process_id, store.clone())])));
         let approvals = Approvals::new(msg_stores);
 
         let request = ApprovalRequest::from_create(
@@ -923,11 +919,7 @@ mod tests {
         );
 
         let (request, _waiter) = approvals
-            .create_question_with_waiter_timeout(
-                request,
-                "ask_user_question",
-                StdDuration::ZERO,
-            )
+            .create_question_with_waiter_timeout(request, "ask_user_question", StdDuration::ZERO)
             .await
             .expect("should synthesize rather than fail");
 
