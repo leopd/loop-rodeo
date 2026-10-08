@@ -16,6 +16,8 @@ import {
 const stub = vi.hoisted(() => ({
   props: { current: null as Record<string, any> | null },
   scrollToIndex: vi.fn(),
+  /** Incremented on every fresh mount, so a remount is observable. */
+  mounts: { current: 0 },
 }));
 
 vi.mock('react-virtuoso', async () => {
@@ -25,6 +27,9 @@ vi.mock('react-virtuoso', async () => {
     ref: React.Ref<unknown>
   ) {
     stub.props.current = props;
+    React.useEffect(() => {
+      stub.mounts.current += 1;
+    }, []);
     React.useImperativeHandle(
       ref,
       () => ({ scrollToIndex: stub.scrollToIndex }),
@@ -90,6 +95,7 @@ beforeEach(() => {
   // and components from earlier tests would stay mounted.
   cleanup();
   stub.props.current = null;
+  stub.mounts.current = 0;
   stub.scrollToIndex.mockClear();
   // Run scroll callbacks synchronously so tests don't have to wait a frame.
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
@@ -131,35 +137,59 @@ describe('VirtuosoMessageList', () => {
   it('seeds the mount position from initialLocation', () => {
     render(
       <VirtuosoMessageList<Row, Ctx>
-        data={{ data: rows('a') }}
+        data={{ data: rows('a', 'b', 'c') }}
         initialLocation={{ index: 'LAST', align: 'end' }}
         ItemContent={Item}
       />
     );
 
+    // `LAST` is the commercial API's spelling; react-virtuoso only takes a
+    // number here, so it has to be resolved against the list.
     expect(virtuosoProps().initialTopMostItemIndex).toStrictEqual({
-      index: 'LAST',
+      index: 2,
       align: 'end',
       behavior: undefined,
     });
   });
 
-  it('maps start-no-overflow onto start, which react-virtuoso understands', () => {
-    const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
-    render(
-      <VirtuosoMessageList<Row, Ctx>
-        ref={ref}
-        data={{ data: rows('a') }}
-        ItemContent={Item}
-      />
-    );
+  describe('index resolution', () => {
+    const scrollTo = (location: any, data = rows('a', 'b', 'c')) => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data }}
+          ItemContent={Item}
+        />
+      );
+      ref.current?.scrollToItem(location);
+      return stub.scrollToIndex.mock.calls[0]?.[0];
+    };
 
-    ref.current?.scrollToItem({ index: 3, align: 'start-no-overflow' });
+    it('maps start-no-overflow onto start, which react-virtuoso understands', () => {
+      expect(scrollTo({ index: 1, align: 'start-no-overflow' })).toStrictEqual({
+        index: 1,
+        align: 'start',
+        behavior: undefined,
+      });
+    });
 
-    expect(stub.scrollToIndex).toHaveBeenCalledWith({
-      index: 3,
-      align: 'start',
-      behavior: undefined,
+    it('clamps an index past the end to the last row', () => {
+      // react-virtuoso ignores an index it cannot find, which the user reads as
+      // the scroll simply not happening.
+      expect(scrollTo({ index: 99, align: 'start' })?.index).toBe(2);
+    });
+
+    it('clamps a negative index to the first row', () => {
+      expect(scrollTo({ index: -5, align: 'start' })?.index).toBe(0);
+    });
+
+    it('resolves LAST against the current list', () => {
+      expect(scrollTo({ index: 'LAST', align: 'end' })?.index).toBe(2);
+    });
+
+    it('survives an empty list', () => {
+      expect(scrollTo({ index: 'LAST' }, [])?.index).toBe(0);
     });
   });
 
@@ -263,6 +293,140 @@ describe('VirtuosoMessageList', () => {
         index: 1,
         align: 'start',
         behavior: 'auto',
+      });
+    });
+
+    // `purgeItemSizes` was silently ignored for a month: the flag existed in the
+    // type, the call sites set it, and nothing read it. react-virtuoso caches
+    // row heights by index, so after a collapse it computed scroll offsets from
+    // heights belonging to rows that were no longer there — landing the viewport
+    // past the real content, which reads as "I pressed collapse and nothing
+    // happened". These assert the flag does something.
+    describe('purgeItemSizes', () => {
+      const update = (
+        first: DataWithScrollModifier<Row>,
+        second: DataWithScrollModifier<Row>
+      ) => {
+        const { rerender } = render(
+          <VirtuosoMessageList<Row, Ctx>
+            data={first}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+        const mountsBefore = stub.mounts.current;
+        rerender(
+          <VirtuosoMessageList<Row, Ctx>
+            data={second}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+        return { remounted: stub.mounts.current > mountsBefore };
+      };
+
+      const collapse: DataWithScrollModifier<Row> = {
+        // Rows b and c are gone, so every cached height from index 1 on now
+        // describes a different row.
+        data: rows('a', 'd'),
+        scrollModifier: {
+          type: 'item-location',
+          location: { index: 1, align: 'start-no-overflow' },
+          purgeItemSizes: true,
+        },
+      };
+
+      it('remounts the list so nothing stale is left to measure from', () => {
+        const { remounted } = update(
+          { data: rows('a', 'b', 'c', 'd') },
+          collapse
+        );
+
+        expect(remounted).toBe(true);
+      });
+
+      it('lands the target through the fresh mount instead of scrolling', () => {
+        update({ data: rows('a', 'b', 'c', 'd') }, collapse);
+
+        expect(virtuosoProps().initialTopMostItemIndex).toStrictEqual({
+          index: 1,
+          align: 'start',
+          behavior: undefined,
+        });
+        // A scroll issued against the old measurements is the bug, not the fix.
+        expect(stub.scrollToIndex).not.toHaveBeenCalled();
+      });
+
+      it('hands the shortened list to the new mount', () => {
+        update({ data: rows('a', 'b', 'c', 'd') }, collapse);
+
+        expect(virtuosoProps().data).toHaveLength(2);
+      });
+
+      it('leaves a pure append alone, so streaming does not thrash', () => {
+        // Appending keeps every existing index on the same row, so the cached
+        // heights are still right and a remount would just destroy work.
+        const { remounted } = update(
+          { data: rows('a', 'b') },
+          {
+            data: rows('a', 'b', 'c'),
+            scrollModifier: {
+              type: 'item-location',
+              location: { index: 2, align: 'start' },
+              purgeItemSizes: true,
+            },
+          }
+        );
+
+        expect(remounted).toBe(false);
+        expect(stub.scrollToIndex).toHaveBeenCalledWith({
+          index: 2,
+          align: 'start',
+          behavior: undefined,
+        });
+      });
+
+      it('does not remount when the flag is absent', () => {
+        const { remounted } = update(
+          { data: rows('a', 'b', 'c', 'd') },
+          {
+            data: rows('a', 'd'),
+            scrollModifier: {
+              type: 'item-location',
+              location: { index: 1, align: 'start' },
+            },
+          }
+        );
+
+        expect(remounted).toBe(false);
+        expect(stub.scrollToIndex).toHaveBeenCalled();
+      });
+
+      it('forgets the visible range it was told about before the remount', () => {
+        const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+        const { rerender } = render(
+          <VirtuosoMessageList<Row, Ctx>
+            ref={ref}
+            data={{ data: rows('a', 'b', 'c', 'd') }}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+        // Row 'b' was the only one on screen. It does not survive the collapse,
+        // and index 1 of the shortened list is 'd' — a row that was never
+        // visible. Reusing the range would confidently report it as the anchor.
+        virtuosoProps().rangeChanged({ startIndex: 1, endIndex: 1 });
+
+        rerender(
+          <VirtuosoMessageList<Row, Ctx>
+            ref={ref}
+            data={collapse}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+
+        expect(ref.current?.data.getCurrentlyRendered()).toStrictEqual([]);
       });
     });
 
