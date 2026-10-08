@@ -14,8 +14,11 @@ use db::models::{
 use executors::{
     approvals::ToolCallMetadata,
     logs::{
-        NormalizedEntry, NormalizedEntryType, ToolStatus,
-        utils::patch::{ConversationPatch, extract_normalized_entry_from_patch},
+        ActionType, NormalizedEntry, NormalizedEntryType, ToolStatus,
+        utils::{
+            EntryIndexProvider,
+            patch::{ConversationPatch, extract_normalized_entry_from_patch},
+        },
     },
 };
 use futures::future::{BoxFuture, FutureExt, Shared};
@@ -23,11 +26,17 @@ use sqlx::{Error as SqlxError, SqlitePool};
 use thiserror::Error;
 use tokio::sync::{RwLock, oneshot};
 use utils::{
-    approvals::{ApprovalRequest, ApprovalResponse, ApprovalStatus},
+    approvals::{ApprovalRequest, ApprovalResponse, ApprovalStatus, QuestionSpec},
     log_msg::LogMsg,
     msg_store::MsgStore,
 };
 use uuid::Uuid;
+
+/// How long to wait for the agent's stdout normalizer to emit the tool-use
+/// entry. MCP runs in a separate process and can POST `/questions/ask` before
+/// the `started` line has been turned into a `Created` patch.
+const QUESTION_ENTRY_WAIT: StdDuration = StdDuration::from_secs(2);
+const QUESTION_ENTRY_POLL: StdDuration = StdDuration::from_millis(25);
 
 #[derive(Debug)]
 struct PendingApproval {
@@ -140,11 +149,12 @@ impl Approvals {
     /// Create a pending question raised by an agent through the MCP tool, and
     /// return a waiter for the answer.
     ///
-    /// Unlike [`Self::create_with_waiter`], a missing conversation entry is a hard
-    /// error rather than a warning. There, dropping the sender degrades to
-    /// "unanswered" for a tool the agent can continue without; here it would
-    /// block an MCP call that is waiting on a real person, so the caller needs to
-    /// know it failed and say so.
+    /// Waits briefly for the conversation entry (stdout normalize can lag the
+    /// MCP HTTP call). Always rewrites the entry to `ActionType::UserQuestion`
+    /// so the UI gets a real question card — Cursor normalizes MCP tools as a
+    /// generic `Tool` action that would otherwise render as a blank approval.
+    /// If no entry appears in time, synthesizes one rather than failing the
+    /// agent's blocked tool call.
     pub async fn create_question_with_waiter(
         &self,
         request: ApprovalRequest,
@@ -157,8 +167,25 @@ impl Approvals {
                 request.execution_process_id.to_string(),
             ))?;
 
-        let (idx, matching_tool) = find_question_tool_use(store.clone(), tool_suffix)
-            .ok_or(ApprovalError::NoToolUseEntry)?;
+        self.create_question_with_waiter_timeout(request, tool_suffix, QUESTION_ENTRY_WAIT)
+            .await
+    }
+
+    async fn create_question_with_waiter_timeout(
+        &self,
+        request: ApprovalRequest,
+        tool_suffix: &str,
+        wait: StdDuration,
+    ) -> Result<(ApprovalRequest, ApprovalWaiter), ApprovalError> {
+        let store = self
+            .msg_store_by_id(&request.execution_process_id)
+            .await
+            .ok_or(ApprovalError::NoExecutorSession(
+                request.execution_process_id.to_string(),
+            ))?;
+
+        let questions = questions_from_tool_input(&request.tool_input)?;
+        let matched = wait_for_question_tool_use(store.clone(), tool_suffix, wait).await;
 
         let (tx, rx) = oneshot::channel();
         let waiter: ApprovalWaiter = rx
@@ -167,20 +194,60 @@ impl Approvals {
             .shared();
         let req_id = request.id.clone();
 
-        let approval_entry = matching_tool
-            .with_tool_status(ToolStatus::PendingApproval {
-                approval_id: req_id.clone(),
-                requested_at: request.created_at,
-                timeout_at: request.timeout_at,
+        let tool_name = matched
+            .as_ref()
+            .and_then(|(_, entry)| match &entry.entry_type {
+                NormalizedEntryType::ToolUse { tool_name, .. } => Some(tool_name.clone()),
+                _ => None,
             })
-            .ok_or(ApprovalError::NoToolUseEntry)?;
-        store.push_patch(ConversationPatch::replace(idx, approval_entry));
+            .unwrap_or_else(|| tool_suffix.to_string());
+
+        let content = questions
+            .first()
+            .map(|q| q.header.clone())
+            .unwrap_or_else(|| "Question".to_string());
+
+        let approval_entry = NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type: ActionType::UserQuestion {
+                    questions: questions.clone(),
+                },
+                status: ToolStatus::PendingApproval {
+                    approval_id: req_id.clone(),
+                    requested_at: request.created_at,
+                    timeout_at: request.timeout_at,
+                },
+            },
+            content,
+            metadata: None,
+        };
+
+        let idx = if let Some((idx, _)) = matched {
+            store.push_patch(ConversationPatch::replace(idx, approval_entry.clone()));
+            idx
+        } else {
+            let created_names = created_tool_use_names(&store);
+            tracing::error!(
+                execution_process_id = %request.execution_process_id,
+                tool_suffix,
+                ?created_names,
+                "question tool-use entry not found after wait; synthesizing conversation entry"
+            );
+            let idx = EntryIndexProvider::start_from(&store).next();
+            store.push_patch(ConversationPatch::add_normalized_entry(
+                idx,
+                approval_entry.clone(),
+            ));
+            idx
+        };
 
         self.pending.insert(
             req_id.clone(),
             PendingApproval {
                 entry_index: idx,
-                entry: matching_tool,
+                entry: approval_entry,
                 execution_process_id: request.execution_process_id,
                 tool_name: request.tool_name.clone(),
                 response_tx: tx,
@@ -421,8 +488,8 @@ fn find_matching_tool_use(
 /// MCP tool runs in a separate process and is never told the client's id for the
 /// call. So the newest unclaimed tool use whose name looks like the question tool
 /// is used instead. Agents issue one tool call at a time and the entry is
-/// normalized before the tool's own request arrives, so "newest unclaimed" is the
-/// call being made.
+/// usually normalized before the tool's own request arrives, so "newest
+/// unclaimed" is the call being made — but see [`wait_for_question_tool_use`].
 pub(crate) fn find_question_tool_use(
     store: Arc<MsgStore>,
     tool_suffix: &str,
@@ -441,7 +508,7 @@ pub(crate) fn find_question_tool_use(
             // `mcp__vibe_kanban__ask_user_question`, and the separator differs
             // between agents - so match on the suffix rather than the full name.
             if tool_name
-                .rsplit(['_', '.', '/'])
+                .rsplit(['_', '.', '/', ':'])
                 .next()
                 .is_some_and(|last| !last.is_empty())
                 && tool_name.ends_with(tool_suffix)
@@ -454,12 +521,61 @@ pub(crate) fn find_question_tool_use(
     None
 }
 
+async fn wait_for_question_tool_use(
+    store: Arc<MsgStore>,
+    tool_suffix: &str,
+) -> Option<(usize, NormalizedEntry)> {
+    let deadline = tokio::time::Instant::now() + QUESTION_ENTRY_WAIT;
+    loop {
+        if let Some(found) = find_question_tool_use(store.clone(), tool_suffix) {
+            return Some(found);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(QUESTION_ENTRY_POLL).await;
+    }
+}
+
+fn questions_from_tool_input(
+    tool_input: &serde_json::Value,
+) -> Result<Vec<QuestionSpec>, ApprovalError> {
+    let questions = tool_input.get("questions").ok_or_else(|| {
+        ApprovalError::Custom(anyhow::anyhow!(
+            "question tool_input missing `questions` field"
+        ))
+    })?;
+    serde_json::from_value(questions.clone()).map_err(|e| {
+        ApprovalError::Custom(anyhow::anyhow!("invalid question tool_input: {e}"))
+    })
+}
+
+fn created_tool_use_names(store: &MsgStore) -> Vec<String> {
+    let mut names = Vec::new();
+    for msg in store.get_history().iter() {
+        if let LogMsg::JsonPatch(patch) = msg
+            && let Some((_, entry)) = extract_normalized_entry_from_patch(patch)
+            && let NormalizedEntryType::ToolUse {
+                status: ToolStatus::Created,
+                tool_name,
+                ..
+            } = &entry.entry_type
+        {
+            names.push(tool_name.clone());
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{collections::HashMap, sync::Arc};
 
     use executors::logs::{ActionType, NormalizedEntry, NormalizedEntryType, ToolStatus};
-    use utils::msg_store::MsgStore;
+    use utils::{
+        approvals::{CreateApprovalRequest, QuestionOption},
+        msg_store::MsgStore,
+    };
 
     use super::*;
 
@@ -485,6 +601,146 @@ mod tests {
                 })
                 .unwrap(),
             ),
+        }
+    }
+
+    fn sample_question_input() -> serde_json::Value {
+        serde_json::json!({
+            "questions": [{
+                "header": "Rate limiter",
+                "question": "Which approach?",
+                "options": [
+                    {"label": "Token bucket", "description": "Smooth"},
+                    {"label": "Fixed window", "description": "Simple"}
+                ],
+                "multi_select": false
+            }]
+        })
+    }
+
+    #[tokio::test]
+    async fn rewrites_matched_mcp_entry_as_user_question() {
+        let process_id = Uuid::new_v4();
+        let store = Arc::new(MsgStore::new());
+        store.push_patch(ConversationPatch::add_normalized_entry(
+            0,
+            create_tool_use_entry(
+                "mcp:vibe_kanban:ask_user_question",
+                "n/a",
+                "call-1",
+                ToolStatus::Created,
+            ),
+        ));
+        let msg_stores = Arc::new(RwLock::new(HashMap::from([(
+            process_id,
+            store.clone(),
+        )])));
+        let approvals = Approvals::new(msg_stores);
+
+        let request = ApprovalRequest::from_create(
+            CreateApprovalRequest {
+                tool_name: "ask_user_question".to_string(),
+                tool_input: sample_question_input(),
+                tool_call_id: String::new(),
+            },
+            process_id,
+        );
+
+        let (request, _waiter) = approvals
+            .create_question_with_waiter(request, "ask_user_question")
+            .await
+            .expect("should attach question");
+
+        let (_, entry) = store
+            .get_history()
+            .iter()
+            .rev()
+            .find_map(|msg| {
+                if let LogMsg::JsonPatch(patch) = msg {
+                    extract_normalized_entry_from_patch(patch)
+                } else {
+                    None
+                }
+            })
+            .expect("entry in store");
+
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type: ActionType::UserQuestion { questions },
+                status: ToolStatus::PendingApproval { approval_id, .. },
+            } => {
+                assert_eq!(tool_name, "mcp:vibe_kanban:ask_user_question");
+                assert_eq!(approval_id, &request.id);
+                assert_eq!(questions[0].header, "Rate limiter");
+                assert_eq!(
+                    questions[0].options[0],
+                    QuestionOption {
+                        label: "Token bucket".to_string(),
+                        description: Some("Smooth".to_string()),
+                    }
+                );
+            }
+            other => panic!("expected pending UserQuestion, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn synthesizes_user_question_when_entry_never_appears() {
+        let process_id = Uuid::new_v4();
+        let store = Arc::new(MsgStore::new());
+        let msg_stores = Arc::new(RwLock::new(HashMap::from([(
+            process_id,
+            store.clone(),
+        )])));
+        let approvals = Approvals::new(msg_stores);
+
+        let request = ApprovalRequest::from_create(
+            CreateApprovalRequest {
+                tool_name: "ask_user_question".to_string(),
+                tool_input: sample_question_input(),
+                tool_call_id: String::new(),
+            },
+            process_id,
+        );
+
+        let join = tokio::spawn(async move {
+            approvals
+                .create_question_with_waiter(request, "ask_user_question")
+                .await
+        });
+
+        tokio::task::yield_now().await;
+        tokio::time::advance(QUESTION_ENTRY_WAIT + QUESTION_ENTRY_POLL).await;
+
+        let (request, _waiter) = join
+            .await
+            .expect("join")
+            .expect("should synthesize rather than fail");
+
+        let (_, entry) = store
+            .get_history()
+            .iter()
+            .rev()
+            .find_map(|msg| {
+                if let LogMsg::JsonPatch(patch) = msg {
+                    extract_normalized_entry_from_patch(patch)
+                } else {
+                    None
+                }
+            })
+            .expect("synthesized entry");
+
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                action_type: ActionType::UserQuestion { questions },
+                status: ToolStatus::PendingApproval { approval_id, .. },
+                ..
+            } => {
+                assert_eq!(approval_id, &request.id);
+                assert_eq!(questions[0].header, "Rate limiter");
+            }
+            other => panic!("expected synthesized UserQuestion, got {other:?}"),
         }
     }
 
