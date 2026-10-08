@@ -160,13 +160,6 @@ impl Approvals {
         request: ApprovalRequest,
         tool_suffix: &str,
     ) -> Result<(ApprovalRequest, ApprovalWaiter), ApprovalError> {
-        let store = self
-            .msg_store_by_id(&request.execution_process_id)
-            .await
-            .ok_or(ApprovalError::NoExecutorSession(
-                request.execution_process_id.to_string(),
-            ))?;
-
         self.create_question_with_waiter_timeout(request, tool_suffix, QUESTION_ENTRY_WAIT)
             .await
     }
@@ -524,13 +517,14 @@ pub(crate) fn find_question_tool_use(
 async fn wait_for_question_tool_use(
     store: Arc<MsgStore>,
     tool_suffix: &str,
+    wait: StdDuration,
 ) -> Option<(usize, NormalizedEntry)> {
-    let deadline = tokio::time::Instant::now() + QUESTION_ENTRY_WAIT;
+    let deadline = tokio::time::Instant::now() + wait;
     loop {
         if let Some(found) = find_question_tool_use(store.clone(), tool_suffix) {
             return Some(found);
         }
-        if tokio::time::Instant::now() >= deadline {
+        if wait.is_zero() || tokio::time::Instant::now() >= deadline {
             return None;
         }
         tokio::time::sleep(QUESTION_ENTRY_POLL).await;
@@ -647,7 +641,11 @@ mod tests {
         );
 
         let (request, _waiter) = approvals
-            .create_question_with_waiter(request, "ask_user_question")
+            .create_question_with_waiter_timeout(
+                request,
+                "ask_user_question",
+                StdDuration::ZERO,
+            )
             .await
             .expect("should attach question");
 
@@ -685,7 +683,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn synthesizes_user_question_when_entry_never_appears() {
         let process_id = Uuid::new_v4();
         let store = Arc::new(MsgStore::new());
@@ -704,18 +702,13 @@ mod tests {
             process_id,
         );
 
-        let join = tokio::spawn(async move {
-            approvals
-                .create_question_with_waiter(request, "ask_user_question")
-                .await
-        });
-
-        tokio::task::yield_now().await;
-        tokio::time::advance(QUESTION_ENTRY_WAIT + QUESTION_ENTRY_POLL).await;
-
-        let (request, _waiter) = join
+        let (request, _waiter) = approvals
+            .create_question_with_waiter_timeout(
+                request,
+                "ask_user_question",
+                StdDuration::ZERO,
+            )
             .await
-            .expect("join")
             .expect("should synthesize rather than fail");
 
         let (_, entry) = store
