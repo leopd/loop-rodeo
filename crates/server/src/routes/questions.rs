@@ -122,7 +122,7 @@ pub async fn ask_question(
     );
 
     let (_, waiter) = match approvals
-        .create_question_with_waiter(approval_request, QUESTION_TOOL_SUFFIX)
+        .create_question_with_waiter(pool, approval_request, QUESTION_TOOL_SUFFIX)
         .await
     {
         Ok(pair) => pair,

@@ -157,9 +157,17 @@ impl Approvals {
     /// agent's blocked tool call.
     pub async fn create_question_with_waiter(
         &self,
+        pool: &SqlitePool,
         request: ApprovalRequest,
         tool_suffix: &str,
     ) -> Result<(ApprovalRequest, ApprovalWaiter), ApprovalError> {
+        // Surface the question on the board the same way executor-native
+        // approvals do: an unanswered question needs the user's attention, so
+        // flip the task InProgress -> InReview. `respond` flips it back when the
+        // answer arrives. Without this, MCP-path questions (Cursor, Codex, …)
+        // leave the card sitting in InProgress with no signal.
+        ensure_task_in_review(pool, request.execution_process_id).await;
+
         self.create_question_with_waiter_timeout(request, tool_suffix, QUESTION_ENTRY_WAIT)
             .await
     }
@@ -566,13 +574,224 @@ fn created_tool_use_names(store: &MsgStore) -> Vec<String> {
 mod tests {
     use std::{collections::HashMap, sync::Arc};
 
-    use executors::logs::{ActionType, NormalizedEntry, NormalizedEntryType, ToolStatus};
+    use db::models::{
+        execution_process::{CreateExecutionProcess, ExecutionProcessRunReason},
+        project::{CreateProject, Project},
+        session::{CreateSession, Session},
+        task::CreateTask,
+        workspace::{CreateWorkspace, Workspace},
+    };
+    use executors::{
+        actions::{
+            ExecutorAction, ExecutorActionType,
+            script::{ScriptContext, ScriptRequest, ScriptRequestLanguage},
+        },
+        logs::{ActionType, NormalizedEntry, NormalizedEntryType, ToolStatus},
+    };
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use utils::{
-        approvals::{CreateApprovalRequest, QuestionOption},
+        approvals::{CreateApprovalRequest, QuestionAnswer, QuestionOption},
         msg_store::MsgStore,
     };
 
     use super::*;
+
+    /// Fresh in-memory DB with the real schema applied.
+    async fn test_pool() -> SqlitePool {
+        let options = SqliteConnectOptions::new()
+            .filename(":memory:")
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("in-memory sqlite");
+        sqlx::migrate!("../db/migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+        pool
+    }
+
+    /// Seed a project/task/workspace/session plus a running coding-agent process,
+    /// with the task already `InProgress` (as it is once an attempt is running).
+    /// Returns `(task_id, execution_process_id)`.
+    async fn seed_in_progress_task(pool: &SqlitePool) -> (Uuid, Uuid) {
+        let project_id = Uuid::new_v4();
+        Project::create(
+            pool,
+            &CreateProject {
+                name: "p".to_string(),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .unwrap();
+
+        let task_id = Uuid::new_v4();
+        Task::create(
+            pool,
+            &CreateTask::from_title_description(project_id, "t".to_string(), None),
+            task_id,
+        )
+        .await
+        .unwrap();
+        Task::update_status(pool, task_id, TaskStatus::InProgress)
+            .await
+            .unwrap();
+
+        let workspace_id = Uuid::new_v4();
+        Workspace::create(
+            pool,
+            &CreateWorkspace {
+                branch: "main".to_string(),
+                agent_working_dir: None,
+            },
+            workspace_id,
+            task_id,
+        )
+        .await
+        .unwrap();
+
+        let session = Session::create(
+            pool,
+            &CreateSession { executor: None },
+            Uuid::new_v4(),
+            workspace_id,
+        )
+        .await
+        .unwrap();
+
+        // The action shape is irrelevant to the status logic; load_context only
+        // needs the row to exist and join through to the task.
+        let action = ExecutorAction::new(
+            ExecutorActionType::ScriptRequest(ScriptRequest {
+                script: "true".to_string(),
+                language: ScriptRequestLanguage::Bash,
+                context: ScriptContext::SetupScript,
+                working_dir: None,
+            }),
+            None,
+        );
+        let process_id = Uuid::new_v4();
+        ExecutionProcess::create(
+            pool,
+            &CreateExecutionProcess {
+                session_id: session.id,
+                executor_action: action,
+                run_reason: ExecutionProcessRunReason::CodingAgent,
+            },
+            process_id,
+            &[],
+        )
+        .await
+        .unwrap();
+
+        (task_id, process_id)
+    }
+
+    /// Build the approvals service with a msg_store that already holds a `Created`
+    /// question tool-use entry for `process_id`, so the waiter attaches without
+    /// having to synthesize. Returns the service and the attached request.
+    async fn ask_question_for(pool: &SqlitePool, process_id: Uuid) -> (Approvals, ApprovalRequest) {
+        let store = Arc::new(MsgStore::new());
+        store.push_patch(ConversationPatch::add_normalized_entry(
+            0,
+            create_tool_use_entry(
+                "mcp__vibe_kanban__ask_user_question",
+                "n/a",
+                "call-1",
+                ToolStatus::Created,
+            ),
+        ));
+        let msg_stores = Arc::new(RwLock::new(HashMap::from([(process_id, store)])));
+        let approvals = Approvals::new(msg_stores);
+
+        let request = ApprovalRequest::from_create_question(
+            CreateApprovalRequest {
+                tool_name: "ask_user_question".to_string(),
+                tool_input: sample_question_input(),
+                tool_call_id: String::new(),
+            },
+            process_id,
+        );
+
+        let (request, _waiter) = approvals
+            .create_question_with_waiter(pool, request, "ask_user_question")
+            .await
+            .expect("question should attach");
+        (approvals, request)
+    }
+
+    async fn task_status(pool: &SqlitePool, task_id: Uuid) -> TaskStatus {
+        Task::find_by_id(pool, task_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+    }
+
+    /// Asking a question over the MCP path must surface the task on the board the
+    /// same way executor-native approvals do: InProgress -> InReview.
+    #[tokio::test]
+    async fn mcp_question_moves_task_from_in_progress_to_in_review() {
+        let pool = test_pool().await;
+        let (task_id, process_id) = seed_in_progress_task(&pool).await;
+
+        let _ = ask_question_for(&pool, process_id).await;
+
+        assert_eq!(task_status(&pool, task_id).await, TaskStatus::InReview);
+    }
+
+    /// Answering flips the task back to InProgress, so a resolved question no
+    /// longer looks like it needs attention.
+    #[tokio::test]
+    async fn answering_mcp_question_moves_task_back_to_in_progress() {
+        let pool = test_pool().await;
+        let (task_id, process_id) = seed_in_progress_task(&pool).await;
+
+        let (approvals, request) = ask_question_for(&pool, process_id).await;
+        assert_eq!(task_status(&pool, task_id).await, TaskStatus::InReview);
+
+        approvals
+            .respond(
+                &pool,
+                &request.id,
+                ApprovalResponse {
+                    execution_process_id: process_id,
+                    status: ApprovalStatus::Answered {
+                        answers: vec![QuestionAnswer {
+                            header: "Rate limiter".to_string(),
+                            selected: vec!["Fixed window".to_string()],
+                            free_text: None,
+                        }],
+                    },
+                },
+            )
+            .await
+            .expect("respond should succeed");
+
+        assert_eq!(task_status(&pool, task_id).await, TaskStatus::InProgress);
+    }
+
+    /// `cancel` deliberately does NOT revert the task status. It is only reached
+    /// when a running process is stopped, and the stop flow (local-deployment
+    /// container) sets the task to InReview immediately afterwards — reverting
+    /// here would fight that and flip a card belonging to a no-longer-running
+    /// agent back to "in progress". This pins that decision.
+    #[tokio::test]
+    async fn cancelling_mcp_question_leaves_task_in_review() {
+        let pool = test_pool().await;
+        let (task_id, process_id) = seed_in_progress_task(&pool).await;
+
+        let (approvals, request) = ask_question_for(&pool, process_id).await;
+        assert_eq!(task_status(&pool, task_id).await, TaskStatus::InReview);
+
+        approvals.cancel(&request.id).await;
+
+        assert_eq!(task_status(&pool, task_id).await, TaskStatus::InReview);
+    }
 
     fn create_tool_use_entry(
         tool_name: &str,

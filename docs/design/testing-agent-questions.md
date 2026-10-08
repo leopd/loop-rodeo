@@ -1,6 +1,6 @@
 # Testing: agent questions
 
-Status: Claude Code verified end to end; every MCP-based agent unverified
+Status: Claude Code and Cursor verified end to end; remaining MCP-based agents unverified
 Scope: `crates/server/src/mcp`, `crates/server/src/routes/questions.rs`,
 `crates/executors/src/mcp_config.rs`, `crates/executors/src/executors/opencode`
 
@@ -16,15 +16,17 @@ tool** instead of asking in prose and ending its turn. That is what this is for.
 | Agent | Route | Verified? |
 | --- | --- | --- |
 | Claude Code | native `AskUserQuestion`, intercepted in the executor | ✅ works end to end |
-| Cursor | `ask_user_question` MCP tool | ❌ never run |
+| Cursor | `ask_user_question` MCP tool | ✅ works end to end (see record below) |
 | Codex | `ask_user_question` MCP tool | ❌ never run |
 | OpenCode | native tool redirected to the MCP tool | ❌ never run |
 | Gemini / Copilot / Qwen / Amp / Droid | `ask_user_question` MCP tool | ❌ never run, not installed here |
 
-Cursor is known to ask in prose when it has no question tool — that was measured,
+Cursor was known to ask in prose when it has no question tool — that was measured,
 not assumed (`cursor-agent -p`, 4 typed tool calls, no ask tool, no prompt event).
-So "it asked in prose" is the *expected failure*, not a surprise, and it means the
-tool description needs strengthening rather than that the plumbing is broken.
+So "it asked in prose" was the *expected failure*. That is now resolved: with the
+`vibe_kanban` MCP server registered, Cursor calls `ask_user_question` every time
+(see the Cursor verification record below). If it ever regresses to prose, the fix
+is the tool description rather than the plumbing.
 
 ## Build and run
 
@@ -240,6 +242,60 @@ through the executor's control protocol carrying the real `tool_use` id, so
 entry-matching-by-name (#1) and the normalise-before-HTTP race (#2) are MCP-only
 concerns. A green Claude run therefore says nothing about whether the MCP agents
 work — it does not retire those risks.
+
+## Verification record: Cursor, 2026-10-07
+
+All four answer paths re-run against a live Cursor session inside VK (execution
+`7743169a-3f59-4cc5-97d4-f6e75543eeeb`, model `claude-opus-4-8-thinking-high`).
+The agent called the `ask_user_question` MCP tool every time — no prose fallback.
+Every answer returned well inside Cursor's ~60s `tools/call` cap because it was
+answered promptly in the UI.
+
+| Path | Sent | Answer received by the agent |
+| --- | --- | --- |
+| Single-select | 1 question, 3 options | `Fixed window` |
+| Multi-select | 1 question, 4 options | `Per API key, Global` |
+| "Other…" free text | 1 question, 2 decoy options | `something` |
+| Batched | 2 questions, one single + one multi | `Storage: In-memory; Headers: X-RateLimit-Limit, X-RateLimit-Remaining` |
+
+Config in `~/.cursor/mcp.json` (absolute path to the sibling binary, not `npx`):
+
+```json
+"vibe_kanban": {
+  "command": "/home/leo/dev/vibe-kanban/target/release/mcp_task_server",
+  "args": []
+}
+```
+
+`cursor-agent mcp list` → `vibe_kanban: ready`; `cursor-agent mcp list-tools
+vibe_kanban` lists `ask_user_question (questions)`.
+
+The ground-truth raw event (the two MCP-only assumptions below both held):
+
+```json
+{"type":"tool_call","subtype":"started","call_id":"toolu_bdrk_01Ybh8RdkmtG2fh68stz26zF",
+ "tool_call":{"mcpToolCall":{"args":{"name":"vibe_kanban-ask_user_question",
+   "args":{"questions":[ ... ]}}}}}
+```
+
+Two things worth knowing:
+
+1. **The tool name arrives as `vibe_kanban-ask_user_question`** (hyphen between
+   server and tool). Entry-matching is by the `ask_user_question` *suffix*
+   (assumption #1), so this spelling matches — but it means the full name is
+   agent-specific and only the suffix is stable.
+2. **`mcpToolCall` carries envelope fields** (`call_id`, `startedAtMs`, …) as
+   siblings of the variant key. The lenient `CursorToolCall` parse added in take 1
+   is what keeps those from falling through to `Unknown` and breaking the match;
+   without it the entry is never named `ask_user_question` and the question fails
+   hard. This run confirms the fix holds against live output.
+
+**Standing caveat — Cursor's ~60s `tools/call` cap.** The VK card never
+auto-times-out, but Cursor aborts the agent's blocking tool call around 60s with
+`-32001`. A prompt answer (as here) returns cleanly; a slow answer leaves the card
+answerable in VK while the agent's turn has already ended. That limit is outside
+VK (tracked Cursor bug), so "answered within ~60s" is a precondition for a clean
+end-to-end run, not a VK bug.
 
 ## What to capture for a handoff
 
