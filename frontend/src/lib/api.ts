@@ -48,6 +48,7 @@ import {
   CheckEditorAvailabilityResponse,
   AvailabilityInfo,
   DiscoveredModelInfo,
+  DiscoverySummary,
   BaseCodingAgent,
   ExecutorProfileId,
   RunAgentSetupRequest,
@@ -966,11 +967,30 @@ export const configApi = {
     const response = await makeRequest('/api/agents/models');
     return handleApiResponse<DiscoveredModelInfo[]>(response);
   },
-  refreshDiscoveredModels: async (): Promise<DiscoveredModelInfo[]> => {
-    const response = await makeRequest('/api/agents/models/refresh', {
+  /**
+   * WebSocket URL for a manual discovery run.
+   *
+   * Connecting starts the run; the stream narrates it and ends with a summary
+   * carrying the `run_id` to confirm or discard.
+   */
+  getModelDiscoveryStreamUrl: (): string => '/api/agents/models/discover/ws',
+  /** Accept a finished run: backs up the models file and applies the result. */
+  applyDiscoveredModels: async (
+    runId: string
+  ): Promise<DiscoverySummary> => {
+    const response = await makeRequest('/api/agents/models/apply', {
       method: 'POST',
+      body: JSON.stringify({ run_id: runId }),
     });
-    return handleApiResponse<DiscoveredModelInfo[]>(response);
+    return handleApiResponse<DiscoverySummary>(response);
+  },
+  /** Throw a finished run away without touching disk or the live config. */
+  discardDiscoveredModels: async (runId: string): Promise<void> => {
+    const response = await makeRequest('/api/agents/models/discard', {
+      method: 'POST',
+      body: JSON.stringify({ run_id: runId }),
+    });
+    await handleApiResponse<void>(response);
   },
 };
 

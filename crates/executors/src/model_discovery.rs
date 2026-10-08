@@ -15,11 +15,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     sync::{LazyLock, RwLock},
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedSender;
 use ts_rs::TS;
 
 use crate::{
@@ -31,9 +33,6 @@ use crate::{
 /// this bounds the whole pass, not the sum. Generous because a cold `npx` fetch
 /// of the pinned CLI can dominate the first run.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
-
-/// How long a cached discovery result is trusted before re-probing.
-const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 const CACHE_VERSION: u32 = 1;
 
@@ -82,6 +81,99 @@ impl DiscoveredVariant {
 type DiscoveredMap = HashMap<BaseCodingAgent, Vec<DiscoveredVariant>>;
 
 static DISCOVERED: LazyLock<RwLock<DiscoveredMap>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+// ---------------------------------------------------------------------------
+// Manual discovery runs
+// ---------------------------------------------------------------------------
+
+/// Severity of a line in the live run log.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryLogLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+/// A message streamed to the UI while a manual discovery run is in flight.
+///
+/// Discovery spawns agent CLIs and can fail in many quiet ways, so the run is
+/// narrated rather than summarised after the fact — the user watches it happen
+/// and decides whether to keep the result.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DiscoveryEvent {
+    Log {
+        level: DiscoveryLogLevel,
+        message: String,
+    },
+    /// Terminal message: the run finished and a result is pending confirmation.
+    Summary(DiscoverySummary),
+    /// Terminal message: the run itself broke, so there is nothing to confirm.
+    Failed { message: String },
+}
+
+/// What applying a finished run would change, per agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentDiscoveryDiff {
+    pub executor: BaseCodingAgent,
+    /// Variant labels that would appear.
+    pub added: Vec<String>,
+    /// Variant labels that would disappear.
+    pub removed: Vec<String>,
+    /// Variants that would be left alone.
+    pub unchanged: u32,
+    /// False when the agent was skipped because it isn't installed. Its existing
+    /// entry in the file is preserved rather than treated as "removed".
+    pub probed: bool,
+    /// Set when the probe ran and failed. The agent's existing entry is kept.
+    pub error: Option<String>,
+}
+
+/// Result of a finished run, held pending the user's decision.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiscoverySummary {
+    /// Identifies this run when confirming or discarding it.
+    pub run_id: String,
+    pub agents: Vec<AgentDiscoveryDiff>,
+    pub total_added: u32,
+    pub total_removed: u32,
+    pub total_unchanged: u32,
+    /// True when applying would change nothing — the UI can say "already up to
+    /// date" instead of asking a pointless question.
+    pub is_noop: bool,
+    /// Absolute path the current file would be renamed to on apply.
+    pub backup_path: Option<String>,
+}
+
+/// A finished run awaiting confirmation. Only the most recent is kept.
+#[derive(Debug, Clone)]
+struct PendingRun {
+    id: String,
+    /// Full replacement contents for the models file.
+    cache: CacheFile,
+    /// Variants to merge into the in-memory profile cache on apply.
+    variants: DiscoveredMap,
+    summary: DiscoverySummary,
+}
+
+static PENDING: LazyLock<RwLock<Option<PendingRun>>> = LazyLock::new(|| RwLock::new(None));
+
+#[derive(Debug, thiserror::Error)]
+pub enum DiscoveryApplyError {
+    #[error("no discovery run is awaiting confirmation")]
+    NothingPending,
+    #[error("that discovery run is no longer current; re-run discovery")]
+    StaleRun,
+    #[error("failed to back up the existing models file: {0}")]
+    Backup(std::io::Error),
+    #[error("failed to write the models file: {0}")]
+    Write(std::io::Error),
+}
 
 /// Build the profile variant key for a (model, effort) pair.
 ///
@@ -264,7 +356,7 @@ struct CacheEntry {
     models: Vec<DiscoveredModel>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct CacheFile {
     #[serde(default)]
     version: u32,
@@ -297,31 +389,6 @@ fn load_cache() -> CacheFile {
     }
 }
 
-fn save_cache(cache: &CacheFile) {
-    let path = workspace_utils::assets::models_cache_path();
-    match serde_json::to_string_pretty(cache) {
-        Ok(content) => {
-            if let Err(e) = std::fs::write(&path, content) {
-                tracing::warn!("Failed to write model discovery cache: {e}");
-            }
-        }
-        Err(e) => tracing::warn!("Failed to serialize model discovery cache: {e}"),
-    }
-}
-
-/// A cache entry is reusable when it matches the current agent config, is within
-/// the TTL, and was produced while authenticated.
-///
-/// The authentication condition matters: Codex's `model/list` answers when
-/// logged out, but serves the CLI's baked-in fallback rather than the live list.
-/// Caching that for a day would leave a user staring at a stale list right after
-/// logging in.
-fn entry_is_fresh(entry: &CacheEntry, config_key: &str) -> bool {
-    entry.config_key == config_key
-        && entry.authenticated
-        && now_secs().saturating_sub(entry.fetched_at) < CACHE_TTL.as_secs()
-}
-
 // ---------------------------------------------------------------------------
 // Discovery pass
 // ---------------------------------------------------------------------------
@@ -330,144 +397,428 @@ fn config_key(agent: &CodingAgent) -> String {
     serde_json::to_string(agent).unwrap_or_default()
 }
 
-/// Probe one agent, preferring a fresh cache entry unless `force` is set.
-async fn discover_one(
-    executor: BaseCodingAgent,
-    agent: &CodingAgent,
-    cache: &CacheFile,
-    force: bool,
-) -> Option<(Vec<DiscoveredModel>, bool, bool)> {
-    let key = config_key(agent);
-    let cache_key = executor.to_string();
+/// Outcome of probing a single agent.
+enum ProbeOutcome {
+    /// Fresh model list.
+    Models(Vec<DiscoveredModel>, bool),
+    /// The agent has no discovery mechanism, or reported nothing usable.
+    Nothing,
+    /// The probe ran and failed. The existing file entry is preserved.
+    Failed(String),
+}
 
-    if !force
-        && let Some(entry) = cache.entries.get(&cache_key)
-        && entry_is_fresh(entry, &key)
-    {
-        tracing::debug!("Using cached model list for {executor}");
-        // `false` = nothing new to persist.
-        return Some((entry.models.clone(), entry.authenticated, false));
-    }
-
+async fn probe_one(executor: BaseCodingAgent, agent: &CodingAgent) -> ProbeOutcome {
     match tokio::time::timeout(PROBE_TIMEOUT, agent.discover_models()).await {
-        Ok(Ok(Some(discovery))) => {
-            tracing::info!(
-                "Discovered {} models for {executor} (authenticated: {})",
-                discovery.models.len(),
-                discovery.authenticated
-            );
-            Some((discovery.models, discovery.authenticated, true))
-        }
-        Ok(Ok(None)) => {
-            tracing::debug!("{executor} does not support model discovery");
-            None
-        }
+        Ok(Ok(Some(discovery))) => ProbeOutcome::Models(discovery.models, discovery.authenticated),
+        Ok(Ok(None)) => ProbeOutcome::Nothing,
         Ok(Err(e)) => {
             tracing::warn!("Model discovery failed for {executor}: {e}");
-            // Fall back to a stale cache entry rather than losing the list.
-            cache
-                .entries
-                .get(&cache_key)
-                .map(|entry| (entry.models.clone(), entry.authenticated, false))
+            ProbeOutcome::Failed(e.to_string())
         }
         Err(_) => {
             tracing::warn!("Model discovery timed out for {executor}");
-            cache
-                .entries
-                .get(&cache_key)
-                .map(|entry| (entry.models.clone(), entry.authenticated, false))
+            ProbeOutcome::Failed(format!("timed out after {}s", PROBE_TIMEOUT.as_secs()))
         }
     }
 }
 
-/// Run discovery across every installed agent and merge the results into the
-/// profile cache.
+/// Probe every installed agent and stage the result for confirmation.
 ///
-/// Agents reporting `AvailabilityInfo::NotFound` are skipped so we never pay a
-/// cold `npx` fetch for an agent the user doesn't have.
-pub async fn refresh_all(force: bool) {
-    let profiles = ExecutorConfigs::get_cached();
-    let cache = load_cache();
+/// Nothing is written to disk and nothing becomes selectable until
+/// [`apply_pending`] is called with the returned `run_id`. Progress is narrated
+/// through `events` so the user can watch the probes happen.
+///
+/// Agents reporting `AvailabilityInfo::NotFound` are skipped — we never pay a
+/// cold `npx` fetch for an agent the user doesn't have — and their existing file
+/// entries are carried over untouched rather than counted as removals.
+pub async fn run_discovery(events: &UnboundedSender<DiscoveryEvent>) -> DiscoverySummary {
+    let emit = |level: DiscoveryLogLevel, message: String| {
+        // A closed receiver just means the UI navigated away; keep probing so the
+        // result is still staged for when they come back.
+        let _ = events.send(DiscoveryEvent::Log { level, message });
+    };
 
+    let profiles = ExecutorConfigs::get_cached();
+    // Start from what's on disk so skipped agents keep their models.
+    let mut cache = load_cache();
+    let previous = snapshot_discovered();
+
+    let mut skipped: Vec<AgentDiscoveryDiff> = Vec::new();
     let mut probes = Vec::new();
+
     for &executor in profiles.executors.keys() {
         let Some(agent) = profiles.get_coding_agent(&ExecutorProfileId::new(executor)) else {
             continue;
         };
         if !agent.get_availability_info().is_available() {
-            tracing::debug!("Skipping model discovery for unavailable agent {executor}");
+            emit(
+                DiscoveryLogLevel::Info,
+                format!("{executor}: not installed — skipping, existing entry kept"),
+            );
+            skipped.push(AgentDiscoveryDiff {
+                executor,
+                added: Vec::new(),
+                removed: Vec::new(),
+                unchanged: previous.get(&executor).map_or(0, |v| v.len() as u32),
+                probed: false,
+                error: None,
+            });
             continue;
         }
-        let cache = &cache;
+        emit(
+            DiscoveryLogLevel::Info,
+            format!("{executor}: probing for available models…"),
+        );
         probes.push(async move {
-            let result = discover_one(executor, &agent, cache, force).await;
-            (executor, agent, result)
+            let outcome = probe_one(executor, &agent).await;
+            (executor, agent, outcome)
         });
+    }
+
+    if probes.is_empty() && skipped.is_empty() {
+        emit(
+            DiscoveryLogLevel::Warn,
+            "No coding agents configured — nothing to probe".to_string(),
+        );
     }
 
     let results = futures::future::join_all(probes).await;
 
-    let mut updated_cache = cache;
-    let mut cache_dirty = false;
-
-    for (executor, agent, result) in results {
-        let Some((models, authenticated, is_fresh_probe)) = result else {
-            continue;
-        };
-
-        let variants = expand_variants(&agent, &models);
-        if variants.is_empty() {
-            tracing::debug!("No usable variants synthesized for {executor}");
-            continue;
-        }
-        tracing::info!(
-            "Synthesized {} model variants for {executor}",
-            variants.len()
-        );
-        store(executor, variants.clone());
-        ExecutorConfigs::apply_discovered(executor, &variants);
-
-        if is_fresh_probe {
-            updated_cache.entries.insert(
-                executor.to_string(),
-                CacheEntry {
-                    config_key: config_key(&agent),
-                    fetched_at: now_secs(),
-                    authenticated,
-                    models,
-                },
-            );
-            cache_dirty = true;
+    let mut agents: Vec<AgentDiscoveryDiff> = Vec::new();
+    for (executor, agent, outcome) in results {
+        match outcome {
+            ProbeOutcome::Models(models, authenticated) => {
+                if !authenticated {
+                    emit(
+                        DiscoveryLogLevel::Warn,
+                        format!(
+                            "{executor}: answered but reports it is not logged in — the list may \
+                             be the CLI's built-in fallback rather than your real entitlements"
+                        ),
+                    );
+                }
+                let variants = expand_variants(&agent, &models);
+                emit(
+                    DiscoveryLogLevel::Info,
+                    format!(
+                        "{executor}: {} model(s) → {} selectable variant(s)",
+                        models.len(),
+                        variants.len()
+                    ),
+                );
+                if variants.is_empty() {
+                    emit(
+                        DiscoveryLogLevel::Warn,
+                        format!("{executor}: no usable variants — existing entry kept"),
+                    );
+                    agents.push(AgentDiscoveryDiff {
+                        executor,
+                        added: Vec::new(),
+                        removed: Vec::new(),
+                        unchanged: previous.get(&executor).map_or(0, |v| v.len() as u32),
+                        probed: true,
+                        error: Some("probe returned no usable variants".to_string()),
+                    });
+                    continue;
+                }
+                agents.push(diff_variants(
+                    executor,
+                    previous.get(&executor).map(Vec::as_slice).unwrap_or(&[]),
+                    &variants,
+                ));
+                cache.entries.insert(
+                    executor.to_string(),
+                    CacheEntry {
+                        config_key: config_key(&agent),
+                        fetched_at: now_secs(),
+                        authenticated,
+                        models,
+                    },
+                );
+            }
+            ProbeOutcome::Nothing => {
+                emit(
+                    DiscoveryLogLevel::Info,
+                    format!("{executor}: no discovery support — static list stands"),
+                );
+                agents.push(AgentDiscoveryDiff {
+                    executor,
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                    unchanged: previous.get(&executor).map_or(0, |v| v.len() as u32),
+                    probed: true,
+                    error: None,
+                });
+            }
+            ProbeOutcome::Failed(error) => {
+                emit(
+                    DiscoveryLogLevel::Error,
+                    format!("{executor}: {error} — existing entry kept"),
+                );
+                agents.push(AgentDiscoveryDiff {
+                    executor,
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                    unchanged: previous.get(&executor).map_or(0, |v| v.len() as u32),
+                    probed: true,
+                    error: Some(error),
+                });
+            }
         }
     }
 
-    if cache_dirty {
-        updated_cache.version = CACHE_VERSION;
-        save_cache(&updated_cache);
+    agents.extend(skipped);
+    agents.sort_by_key(|diff| diff.executor.to_string());
+
+    cache.version = CACHE_VERSION;
+
+    // Rebuild the variant map that applying would install, including carried-over
+    // entries, so apply is a straight assignment rather than a second merge.
+    let mut variants: DiscoveredMap = HashMap::new();
+    for (executor_key, entry) in &cache.entries {
+        let Ok(executor) = executor_key.parse::<BaseCodingAgent>() else {
+            continue;
+        };
+        let Some(agent) = profiles.get_coding_agent(&ExecutorProfileId::new(executor)) else {
+            continue;
+        };
+        let expanded = expand_variants(&agent, &entry.models);
+        if !expanded.is_empty() {
+            variants.insert(executor, expanded);
+        }
+    }
+
+    let summary = build_summary(agents, backup_path_for_now());
+    emit(
+        DiscoveryLogLevel::Info,
+        if summary.is_noop {
+            "Done — no changes.".to_string()
+        } else {
+            format!(
+                "Done — {} added, {} removed.",
+                summary.total_added, summary.total_removed
+            )
+        },
+    );
+
+    if let Ok(mut pending) = PENDING.write() {
+        *pending = Some(PendingRun {
+            id: summary.run_id.clone(),
+            cache,
+            variants,
+            summary: summary.clone(),
+        });
+    }
+
+    let _ = events.send(DiscoveryEvent::Summary(summary.clone()));
+    summary
+}
+
+/// Totals and the no-op verdict, derived from per-agent diffs.
+fn build_summary(agents: Vec<AgentDiscoveryDiff>, backup_path: Option<String>) -> DiscoverySummary {
+    let total_added: u32 = agents.iter().map(|a| a.added.len() as u32).sum();
+    let total_removed: u32 = agents.iter().map(|a| a.removed.len() as u32).sum();
+    let total_unchanged: u32 = agents.iter().map(|a| a.unchanged).sum();
+    DiscoverySummary {
+        run_id: uuid::Uuid::new_v4().to_string(),
+        agents,
+        total_added,
+        total_removed,
+        total_unchanged,
+        is_noop: total_added == 0 && total_removed == 0,
+        backup_path,
     }
 }
 
-/// Load cached results synchronously, then refresh in the background.
+/// Compare the variants a probe produced against those currently in effect.
 ///
-/// Called once at startup. The synchronous half means the fresh list is already
-/// present at t=0 on every launch after the first; the background half keeps it
-/// current without delaying boot.
-pub fn init_on_startup() {
-    apply_cached();
-    tokio::spawn(async {
-        refresh_all(false).await;
-    });
+/// Keyed on the variant key, since that is what a saved config refers to; the
+/// label is carried for display because it is what the user recognises.
+fn diff_variants(
+    executor: BaseCodingAgent,
+    previous: &[DiscoveredVariant],
+    next: &[DiscoveredVariant],
+) -> AgentDiscoveryDiff {
+    let before: HashMap<&str, &DiscoveredVariant> =
+        previous.iter().map(|v| (v.key.as_str(), v)).collect();
+    let after: HashMap<&str, &DiscoveredVariant> =
+        next.iter().map(|v| (v.key.as_str(), v)).collect();
+
+    let mut added: Vec<String> = next
+        .iter()
+        .filter(|v| !before.contains_key(v.key.as_str()))
+        .map(|v| v.label.clone())
+        .collect();
+    let mut removed: Vec<String> = previous
+        .iter()
+        .filter(|v| !after.contains_key(v.key.as_str()))
+        .map(|v| v.label.clone())
+        .collect();
+    added.sort();
+    removed.sort();
+
+    let unchanged = next
+        .iter()
+        .filter(|v| before.contains_key(v.key.as_str()))
+        .count() as u32;
+
+    AgentDiscoveryDiff {
+        executor,
+        added,
+        removed,
+        unchanged,
+        probed: true,
+        error: None,
+    }
+}
+
+fn snapshot_discovered() -> DiscoveredMap {
+    DISCOVERED.read().map(|map| map.clone()).unwrap_or_default()
+}
+
+/// The summary awaiting confirmation, if any.
+pub fn pending_summary() -> Option<DiscoverySummary> {
+    PENDING
+        .read()
+        .ok()
+        .and_then(|pending| pending.as_ref().map(|run| run.summary.clone()))
+}
+
+/// Accept a finished run: back up the current models file, write the new one,
+/// and make the variants selectable.
+///
+/// The old file is renamed rather than copied, so reverting is a matter of
+/// renaming it back — no bespoke restore path to get wrong.
+pub fn apply_pending(run_id: &str) -> Result<DiscoverySummary, DiscoveryApplyError> {
+    let run = {
+        let mut pending = PENDING
+            .write()
+            .map_err(|_| DiscoveryApplyError::NothingPending)?;
+        let matches = pending
+            .as_ref()
+            .map(|run| run.id == run_id)
+            .ok_or(DiscoveryApplyError::NothingPending)?;
+        if !matches {
+            return Err(DiscoveryApplyError::StaleRun);
+        }
+        pending.take().ok_or(DiscoveryApplyError::NothingPending)?
+    };
+
+    let backup = backup_existing_models_file().map_err(DiscoveryApplyError::Backup)?;
+    if let Some(path) = &backup {
+        tracing::info!("Previous model list moved to {}", tidy_for_display(path));
+    }
+
+    let content = serde_json::to_string_pretty(&run.cache)
+        .map_err(|e| DiscoveryApplyError::Write(e.into()))?;
+    std::fs::write(models_file_path(), content).map_err(DiscoveryApplyError::Write)?;
+
+    for (executor, variants) in &run.variants {
+        store(*executor, variants.clone());
+        ExecutorConfigs::apply_discovered(*executor, variants);
+    }
+    tracing::info!(
+        "Applied discovered models for {} agent(s)",
+        run.variants.len()
+    );
+
+    let mut summary = run.summary;
+    summary.backup_path = backup.as_deref().map(tidy_for_display);
+    Ok(summary)
+}
+
+/// Throw away a finished run without touching disk or the live config.
+pub fn discard_pending(run_id: &str) -> bool {
+    let Ok(mut pending) = PENDING.write() else {
+        return false;
+    };
+    if pending.as_ref().is_some_and(|run| run.id == run_id) {
+        *pending = None;
+        return true;
+    }
+    false
+}
+
+fn models_file_path() -> PathBuf {
+    workspace_utils::assets::models_cache_path()
+}
+
+/// Tidy a path for display.
+///
+/// In dev builds the asset dir is reached via `crates/utils/../../dev_assets`,
+/// which is correct but unreadable — and this string is what we tell the user to
+/// rename in order to revert, so it needs to be copy-pasteable. Resolving the
+/// parent (which exists even when the file itself does not yet) collapses the
+/// traversal without requiring the target to exist.
+fn tidy_for_display(path: &std::path::Path) -> String {
+    let Some(parent) = path.parent() else {
+        return path.display().to_string();
+    };
+    let Some(name) = path.file_name() else {
+        return path.display().to_string();
+    };
+    match parent.canonicalize() {
+        Ok(resolved) => resolved.join(name).display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// `models_cache.json` -> `models_cache.20261007T031451Z.json`.
+///
+/// Colons are illegal in Windows filenames, so the timestamp is compact rather
+/// than RFC 3339.
+fn backup_path_for(path: &std::path::Path, now: chrono::DateTime<chrono::Utc>) -> PathBuf {
+    let stamp = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "models_cache".to_string());
+    let extension = path
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "json".to_string());
+    path.with_file_name(format!("{stem}.{stamp}.{extension}"))
+}
+
+/// Where a backup taken right now would land, for display before the user commits.
+fn backup_path_for_now() -> Option<String> {
+    let path = models_file_path();
+    path.exists()
+        .then(|| tidy_for_display(&backup_path_for(&path, chrono::Utc::now())))
+}
+
+fn backup_existing_models_file() -> std::io::Result<Option<PathBuf>> {
+    let path = models_file_path();
+    if !path.exists() {
+        return Ok(None);
+    }
+    let backup = backup_path_for(&path, chrono::Utc::now());
+    std::fs::rename(&path, &backup)?;
+    Ok(Some(backup))
 }
 
 /// Apply whatever is already on disk, without probing.
-fn apply_cached() {
+///
+/// This is the whole of startup: discovery is a manual action, so the file is the
+/// source of truth for which models exist. Variants are re-derived from the
+/// stored model lists on every launch, which means a hand-edited file takes
+/// effect immediately and changes to key synthesis apply without invalidation.
+pub fn init_on_startup() {
     let cache = load_cache();
     if cache.entries.is_empty() {
+        tracing::info!(
+            "No discovered models on file ({}); using the bundled model list. \
+             Use Settings → Agents → Check for new models to probe.",
+            tidy_for_display(&models_file_path())
+        );
         return;
     }
+
     let profiles = ExecutorConfigs::get_cached();
+    let mut applied = 0usize;
     for (executor_key, entry) in &cache.entries {
         let Ok(executor) = executor_key.parse::<BaseCodingAgent>() else {
+            tracing::warn!("Ignoring unknown executor {executor_key:?} in the models file");
             continue;
         };
         let Some(agent) = profiles.get_coding_agent(&ExecutorProfileId::new(executor)) else {
@@ -477,9 +828,16 @@ fn apply_cached() {
         if variants.is_empty() {
             continue;
         }
+        applied += variants.len();
         store(executor, variants.clone());
         ExecutorConfigs::apply_discovered(executor, &variants);
     }
+
+    tracing::info!(
+        "Loaded {applied} model variant(s) for {} agent(s) from {}",
+        cache.entries.len(),
+        tidy_for_display(&models_file_path())
+    );
 }
 
 #[cfg(test)]
@@ -535,29 +893,171 @@ mod tests {
         assert_eq!(variant_label(&model, None), "grok-4.5");
     }
 
+    fn sample_agent() -> CodingAgent {
+        ExecutorConfigs::from_defaults()
+            .get_coding_agent(&ExecutorProfileId::new(BaseCodingAgent::ClaudeCode))
+            .expect("bundled default profile for CLAUDE_CODE")
+    }
+
+    fn variant(key: &str, label: &str) -> DiscoveredVariant {
+        DiscoveredVariant {
+            key: key.to_string(),
+            label: label.to_string(),
+            description: None,
+            model_id: key.to_lowercase(),
+            effort: None,
+            is_default: false,
+            config: sample_agent(),
+        }
+    }
+
     #[test]
-    fn stale_or_unauthenticated_cache_entries_are_not_fresh() {
-        let fresh = CacheEntry {
-            config_key: "k".to_string(),
-            fetched_at: now_secs(),
-            authenticated: true,
-            models: vec![],
-        };
-        assert!(entry_is_fresh(&fresh, "k"));
+    fn diff_reports_added_removed_and_unchanged_by_key() {
+        let previous = [variant("OPUS_HIGH", "Opus High"), variant("HAIKU", "Haiku")];
+        let next = [
+            variant("OPUS_HIGH", "Opus High"),
+            variant("FABLE_HIGH", "Fable High"),
+        ];
 
-        // Different agent config -> different model availability.
-        assert!(!entry_is_fresh(&fresh, "other"));
+        let diff = diff_variants(BaseCodingAgent::ClaudeCode, &previous, &next);
+        assert_eq!(diff.added, ["Fable High"]);
+        assert_eq!(diff.removed, ["Haiku"]);
+        assert_eq!(diff.unchanged, 1);
+        assert!(diff.probed);
+        assert_eq!(diff.error, None);
+    }
 
-        let unauthenticated = CacheEntry {
-            authenticated: false,
-            ..fresh.clone()
-        };
-        assert!(!entry_is_fresh(&unauthenticated, "k"));
+    #[test]
+    fn diff_keys_on_the_variant_key_not_the_label() {
+        // A relabelled model is not a new one: saved configs refer to the key, so
+        // reporting it as added+removed would scare the user into thinking their
+        // selection broke.
+        let previous = [variant("OPUS_HIGH", "Opus High")];
+        let next = [variant("OPUS_HIGH", "Opus (1M context) High")];
 
-        let expired = CacheEntry {
-            fetched_at: now_secs() - CACHE_TTL.as_secs() - 1,
-            ..fresh.clone()
-        };
-        assert!(!entry_is_fresh(&expired, "k"));
+        let diff = diff_variants(BaseCodingAgent::ClaudeCode, &previous, &next);
+        assert!(diff.added.is_empty());
+        assert!(diff.removed.is_empty());
+        assert_eq!(diff.unchanged, 1);
+    }
+
+    #[test]
+    fn first_run_against_an_empty_previous_set_is_all_additions() {
+        let next = [variant("OPUS_HIGH", "Opus High"), variant("HAIKU", "Haiku")];
+        let diff = diff_variants(BaseCodingAgent::ClaudeCode, &[], &next);
+        assert_eq!(diff.added, ["Haiku", "Opus High"], "labels are sorted");
+        assert!(diff.removed.is_empty());
+        assert_eq!(diff.unchanged, 0);
+    }
+
+    #[test]
+    fn summary_totals_sum_across_agents_and_detect_a_noop() {
+        let unchanged_only = build_summary(
+            vec![AgentDiscoveryDiff {
+                executor: BaseCodingAgent::ClaudeCode,
+                added: Vec::new(),
+                removed: Vec::new(),
+                unchanged: 26,
+                probed: true,
+                error: None,
+            }],
+            None,
+        );
+        assert!(unchanged_only.is_noop);
+        assert_eq!(unchanged_only.total_unchanged, 26);
+
+        let changed = build_summary(
+            vec![
+                AgentDiscoveryDiff {
+                    executor: BaseCodingAgent::ClaudeCode,
+                    added: vec!["Fable High".to_string()],
+                    removed: Vec::new(),
+                    unchanged: 25,
+                    probed: true,
+                    error: None,
+                },
+                AgentDiscoveryDiff {
+                    executor: BaseCodingAgent::Codex,
+                    added: Vec::new(),
+                    removed: vec!["GPT-5 Low".to_string()],
+                    unchanged: 3,
+                    probed: true,
+                    error: None,
+                },
+            ],
+            None,
+        );
+        assert!(!changed.is_noop);
+        assert_eq!(changed.total_added, 1);
+        assert_eq!(changed.total_removed, 1);
+        assert_eq!(changed.total_unchanged, 28);
+    }
+
+    #[test]
+    fn a_failed_probe_is_not_a_noop_free_pass() {
+        // An agent that errored contributes no adds or removes, so a run where
+        // every agent failed must still read as "nothing changed" rather than
+        // claiming success.
+        let summary = build_summary(
+            vec![AgentDiscoveryDiff {
+                executor: BaseCodingAgent::ClaudeCode,
+                added: Vec::new(),
+                removed: Vec::new(),
+                unchanged: 0,
+                probed: true,
+                error: Some("timed out after 45s".to_string()),
+            }],
+            None,
+        );
+        assert!(summary.is_noop);
+        assert!(summary.agents[0].error.is_some());
+    }
+
+    #[test]
+    fn backup_filename_carries_a_sortable_timestamp_and_no_colons() {
+        let when = chrono::DateTime::parse_from_rfc3339("2026-10-07T03:14:51Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let backup = backup_path_for(std::path::Path::new("/data/vk/models_cache.json"), when);
+
+        assert_eq!(
+            backup,
+            std::path::PathBuf::from("/data/vk/models_cache.20261007T031451Z.json")
+        );
+        // Colons are illegal in Windows filenames.
+        assert!(!backup.to_string_lossy().contains(':'));
+        // Stays beside the original, so reverting is a rename in place.
+        assert_eq!(backup.parent(), Some(std::path::Path::new("/data/vk")));
+    }
+
+    #[test]
+    fn applying_an_unknown_run_is_rejected_without_touching_disk() {
+        // Serialised through one test because PENDING is process-wide.
+        assert!(!discard_pending("nonexistent"), "nothing is pending yet");
+
+        let summary = build_summary(Vec::new(), None);
+        let run_id = summary.run_id.clone();
+        *PENDING.write().unwrap() = Some(PendingRun {
+            id: run_id.clone(),
+            cache: CacheFile::default(),
+            variants: HashMap::new(),
+            summary,
+        });
+
+        assert!(matches!(
+            apply_pending("some-other-run"),
+            Err(DiscoveryApplyError::StaleRun)
+        ));
+        assert!(
+            pending_summary().is_some(),
+            "a rejected apply must leave the pending run intact"
+        );
+
+        assert!(discard_pending(&run_id));
+        assert!(pending_summary().is_none());
+        assert!(matches!(
+            apply_pending(&run_id),
+            Err(DiscoveryApplyError::NothingPending)
+        ));
     }
 }

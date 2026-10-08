@@ -514,10 +514,11 @@ impl TaskServer {
             let body = resp.text().await.unwrap_or_default();
             let detail = api_error_detail(&body);
             tracing::error!(%status, %detail, "VK API returned non-success status");
-            return Err(
-                Self::err(format!("VK API returned error status: {status}"), Some(detail))
-                    .unwrap(),
-            );
+            return Err(Self::err(
+                format!("VK API returned error status: {status}"),
+                Some(detail),
+            )
+            .unwrap());
         }
 
         let api_response = resp.json::<ApiResponseEnvelope<T>>().await.map_err(|e| {
@@ -546,10 +547,11 @@ impl TaskServer {
             let body = resp.text().await.unwrap_or_default();
             let detail = api_error_detail(&body);
             tracing::error!(%status, %detail, "VK API returned non-success status");
-            return Err(
-                Self::err(format!("VK API returned error status: {status}"), Some(detail))
-                    .unwrap(),
-            );
+            return Err(Self::err(
+                format!("VK API returned error status: {status}"),
+                Some(detail),
+            )
+            .unwrap());
         }
 
         #[derive(Deserialize)]
@@ -673,14 +675,10 @@ Prefer this over writing a question in your reply and ending your turn, which no
         // (Cursor-agent's own MCP tools/call still hard-caps around 60s — that
         // limit is outside this server.)
         let response: AskQuestionResponse = match self
-            .send_json(
-                self.client
-                    .post(&url)
-                    .json(&serde_json::json!({
-                        "container_ref": container_ref,
-                        "questions": questions,
-                    })),
-            )
+            .send_json(self.client.post(&url).json(&serde_json::json!({
+                "container_ref": container_ref,
+                "questions": questions,
+            })))
             .await
         {
             Ok(r) => r,

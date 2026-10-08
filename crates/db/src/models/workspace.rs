@@ -816,12 +816,10 @@ mod resolve_container_ref_tests {
         let pool = test_pool().await;
         let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
 
-        let info = Workspace::resolve_container_ref_by_prefix(
-            &pool,
-            "/tmp/vk-worktree/vibe-kanban",
-        )
-        .await
-        .expect("repo subdir should resolve via parent");
+        let info =
+            Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/vk-worktree/vibe-kanban")
+                .await
+                .expect("repo subdir should resolve via parent");
         assert_eq!(info.workspace_id, seeded.workspace_id);
 
         // Exact match alone must still fail for the subdir — otherwise we are

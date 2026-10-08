@@ -50,7 +50,9 @@ pub fn router() -> Router<DeploymentImpl> {
         )
         .route("/agents/check-availability", get(check_agent_availability))
         .route("/agents/models", get(get_discovered_models))
-        .route("/agents/models/refresh", post(refresh_discovered_models))
+        .route("/agents/models/discover/ws", get(stream_model_discovery_ws))
+        .route("/agents/models/apply", post(apply_discovered_models))
+        .route("/agents/models/discard", post(discard_discovered_models))
         .route(
             "/agents/slash-commands/ws",
             get(stream_agent_slash_commands_ws),
@@ -515,15 +517,87 @@ async fn get_discovered_models(
     ResponseJson(ApiResponse::success(model_discovery::discovered_info()))
 }
 
-/// Force a re-probe of every installed agent, ignoring the cache TTL.
+/// Probe every installed agent, narrating progress over the socket.
 ///
-/// The escape hatch for "a model shipped an hour ago and I don't want to restart
-/// VK".
-async fn refresh_discovered_models(
+/// Discovery is a manual action, so this is the only thing that probes. Nothing
+/// is written and nothing becomes selectable until the client confirms the run
+/// via `POST /agents/models/apply` — the terminal `Summary` message carries the
+/// `run_id` to confirm with.
+pub async fn stream_model_discovery_ws(
+    ws: WebSocketUpgrade,
     State(_deployment): State<DeploymentImpl>,
-) -> ResponseJson<ApiResponse<Vec<DiscoveredModelInfo>>> {
-    model_discovery::refresh_all(true).await;
-    ResponseJson(ApiResponse::success(model_discovery::discovered_info()))
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| async move {
+        if let Err(e) = handle_model_discovery_ws(socket).await {
+            tracing::warn!("model discovery WS closed: {}", e);
+        }
+    })
+}
+
+/// Frames are bare `DiscoveryEvent` JSON rather than the `LogMsg` envelope the
+/// other sockets use: `LogMsg::Stdout` would nest the event as a JSON *string*
+/// inside JSON, forcing the client to parse twice and losing the generated type.
+async fn handle_model_discovery_ws(socket: WebSocket) -> anyhow::Result<()> {
+    use axum::extract::ws::Message;
+    use futures_util::{SinkExt, StreamExt};
+
+    let (mut sender, mut receiver) = socket.split();
+    tokio::spawn(async move { while let Some(Ok(_)) = receiver.next().await {} });
+
+    let (events, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    // The task owns the sender; it is dropped when the run ends, which closes the
+    // channel and terminates the pump below.
+    let run = tokio::spawn(async move { model_discovery::run_discovery(&events).await });
+
+    while let Some(event) = rx.recv().await {
+        let Ok(payload) = serde_json::to_string(&event) else {
+            continue;
+        };
+        if sender.send(Message::Text(payload.into())).await.is_err() {
+            // Client navigated away. Let the run finish so its result is still
+            // staged for when they come back.
+            break;
+        }
+    }
+
+    if let Err(e) = run.await {
+        tracing::warn!("model discovery run failed: {e}");
+        let payload = serde_json::to_string(&model_discovery::DiscoveryEvent::Failed {
+            message: "the discovery run terminated unexpectedly".to_string(),
+        })?;
+        let _ = sender.send(Message::Text(payload.into())).await;
+    }
+
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DiscoveryRunBody {
+    run_id: String,
+}
+
+/// Accept a finished run: back up the current models file and apply the result.
+async fn apply_discovered_models(
+    State(_deployment): State<DeploymentImpl>,
+    Json(body): Json<DiscoveryRunBody>,
+) -> ResponseJson<ApiResponse<model_discovery::DiscoverySummary>> {
+    match model_discovery::apply_pending(&body.run_id) {
+        Ok(summary) => ResponseJson(ApiResponse::success(summary)),
+        Err(e) => ResponseJson(ApiResponse::error(&e.to_string())),
+    }
+}
+
+/// Throw a finished run away without touching disk or the live config.
+async fn discard_discovered_models(
+    State(_deployment): State<DeploymentImpl>,
+    Json(body): Json<DiscoveryRunBody>,
+) -> ResponseJson<ApiResponse<()>> {
+    if model_discovery::discard_pending(&body.run_id) {
+        ResponseJson(ApiResponse::success(()))
+    } else {
+        ResponseJson(ApiResponse::error("no matching discovery run to discard"))
+    }
 }
 
 #[derive(Debug, Deserialize)]

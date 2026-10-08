@@ -5,8 +5,8 @@ import { configApi } from './api';
 
 // The model-discovery endpoints are thin, but the details they encode are easy
 // to get wrong and invisible until runtime: the exact paths the Rust router
-// registers, and the fact that refresh is a POST (it re-probes every installed
-// agent) while the read is a GET.
+// registers, and which verbs they use — reads are GETs, while applying and
+// discarding a run are POSTs because they rewrite the models file on disk.
 const fetchMock = vi.fn();
 
 function jsonResponse(body: unknown, init: ResponseInit = {}) {
@@ -75,31 +75,72 @@ describe('configApi.getDiscoveredModels', () => {
   });
 });
 
-describe('configApi.refreshDiscoveredModels', () => {
-  it('POSTs to the refresh endpoint and returns the fresh list', async () => {
-    const models = [model({ variant: 'XAI_GROK_4_5' })];
+describe('configApi.applyDiscoveredModels', () => {
+  it('POSTs the run id to the apply endpoint', async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ success: true, data: models })
+      jsonResponse({
+        success: true,
+        data: {
+          run_id: 'run-7',
+          agents: [],
+          total_added: 1,
+          total_removed: 0,
+          total_unchanged: 0,
+          is_noop: false,
+          backup_path: '/data/vk/models_cache.20261007T031451Z.json',
+        },
+      })
     );
 
-    const result = await configApi.refreshDiscoveredModels();
+    const result = await configApi.applyDiscoveredModels('run-7');
 
-    expect(result).toEqual(models);
+    // The backup path is what the UI tells the user to revert with, so it has
+    // to survive the round trip.
+    expect(result.backup_path).toBe(
+      '/data/vk/models_cache.20261007T031451Z.json'
+    );
     const [url, options] = fetchMock.mock.calls[0];
-    expect(url).toBe('/api/agents/models/refresh');
-    // Must be POST: this re-probes every installed agent, ignoring the cache
-    // TTL, so it is not a safe/idempotent read.
+    expect(url).toBe('/api/agents/models/apply');
+    // Must be POST: this rewrites the models file and moves the old one aside.
     expect(options?.method).toBe('POST');
+    expect(JSON.parse(options?.body as string)).toEqual({ run_id: 'run-7' });
   });
 
-  it('surfaces failures so the UI can report a failed refresh', async () => {
+  it('surfaces a stale run rather than silently doing nothing', async () => {
+    // The server rejects a run id that is no longer current. If this resolved,
+    // the UI would claim success while the file was never written.
     fetchMock.mockResolvedValue(
-      jsonResponse({ success: false, message: 'probe timed out' })
+      jsonResponse({
+        success: false,
+        message: 'that discovery run is no longer current; re-run discovery',
+      })
     );
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await expect(configApi.refreshDiscoveredModels()).rejects.toThrow(
-      'probe timed out'
+    await expect(configApi.applyDiscoveredModels('old-run')).rejects.toThrow(
+      /no longer current/
+    );
+  });
+});
+
+describe('configApi.discardDiscoveredModels', () => {
+  it('POSTs the run id to the discard endpoint', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ success: true, data: null }));
+
+    await configApi.discardDiscoveredModels('run-7');
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/agents/models/discard');
+    expect(options?.method).toBe('POST');
+    expect(JSON.parse(options?.body as string)).toEqual({ run_id: 'run-7' });
+  });
+});
+
+describe('configApi.getModelDiscoveryStreamUrl', () => {
+  it('points at the websocket route the Rust router registers', () => {
+    // Easy to drift from the backend and only fail at runtime.
+    expect(configApi.getModelDiscoveryStreamUrl()).toBe(
+      '/api/agents/models/discover/ws'
     );
   });
 });

@@ -524,6 +524,48 @@ export type AvailabilityInfo = { "type": "LOGIN_DETECTED", last_auth_timestamp: 
 
 export type DiscoveredModelInfo = { executor: BaseCodingAgent, variant: string, label: string, description: string | null, model_id: string, effort: string | null, is_default: boolean, };
 
+export type DiscoveryLogLevel = "info" | "warn" | "error";
+
+export type DiscoveryEvent = { "type": "log", level: DiscoveryLogLevel, message: string, } | { "type": "summary" } & DiscoverySummary | { "type": "failed", message: string, };
+
+export type AgentDiscoveryDiff = { executor: BaseCodingAgent, 
+/**
+ * Variant labels that would appear.
+ */
+added: Array<string>, 
+/**
+ * Variant labels that would disappear.
+ */
+removed: Array<string>, 
+/**
+ * Variants that would be left alone.
+ */
+unchanged: number, 
+/**
+ * False when the agent was skipped because it isn't installed. Its existing
+ * entry in the file is preserved rather than treated as "removed".
+ */
+probed: boolean, 
+/**
+ * Set when the probe ran and failed. The agent's existing entry is kept.
+ */
+error: string | null, };
+
+export type DiscoverySummary = { 
+/**
+ * Identifies this run when confirming or discarding it.
+ */
+run_id: string, agents: Array<AgentDiscoveryDiff>, total_added: number, total_removed: number, total_unchanged: number, 
+/**
+ * True when applying would change nothing — the UI can say "already up to
+ * date" instead of asking a pointless question.
+ */
+is_noop: boolean, 
+/**
+ * Absolute path the current file would be renamed to on apply.
+ */
+backup_path: string | null, };
+
 export type CommandBuilder = { 
 /**
  * Base executable command (e.g., "npx -y @anthropic-ai/claude-code@latest")

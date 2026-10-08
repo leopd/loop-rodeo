@@ -1,7 +1,8 @@
 # Design: Runtime model discovery
 
-Status: implemented, with two pieces of §5/§8 deliberately not built — see "As built"
-for deviations and "Observability" for how to debug a probe
+Status: implemented. Discovery is a **manual** action — see "Revision 2" for how and
+why that replaced the automatic startup pass, "As built" for earlier deviations, and
+"Observability" for how to debug a probe
 Scope: `crates/executors`, `crates/server/src/routes/config.rs`, frontend selectors
 
 ## Problem
@@ -365,18 +366,68 @@ Deviations from the proposal above, all discovered during implementation:
 - **The per-agent timeout is 45s, not the ~8s in §5.** A cold `npx` fetch of a pinned
   CLI dominates the first probe and 8s was not enough for it. Agents are probed
   concurrently, so this bounds the whole pass rather than summing.
-- **§5 item 4 (notify the frontend when a background pass finishes) was not built.**
-  `useDiscoveredModels` is a plain react-query hook with a five-minute `staleTime` and
-  no invalidation, so a probe that completes *after* the UI has loaded does not push
-  new models into an open selector. In practice `apply_cached` makes this invisible
-  from the second launch onward — the list is already correct at t=0 — but on a genuine
-  first run, or right after a model appears, the selector can lag by up to the
-  `staleTime`. Fixing it means invalidating `DISCOVERED_MODELS_QUERY_KEY` plus the
-  profiles query when a pass stores new variants.
-- **§8's manual refresh is backend-only.** `POST /api/agents/models/refresh` and
-  `configApi.refreshDiscoveredModels` both exist and are tested, but **no UI calls
-  them** — the "Refresh models" button in agent settings was never added. Until it is,
-  restarting VK is the only user-facing way to force a re-probe.
+- §5 item 4 (notify the frontend when a background pass finishes) and §8's refresh
+  button were both initially unbuilt. Superseded — see "Revision 2" below, which
+  removes the background pass entirely and makes the button the only trigger.
+
+## Revision 2: discovery is a manual action
+
+§5's background probe is gone. Startup no longer spawns an agent CLI at all; it reads
+the models file and applies it. Discovery runs only when you ask, from
+**Settings → Agents → Check for new models**.
+
+The reasoning: an automatic pass means the model list changes under you at launch, with
+no record of what changed and nothing to revert to. Making it explicit turns the file
+into something you can read, diff, and keep in version control — the same property the
+rest of VK's config has. The cost is accepting that a newly released model does not
+appear until you ask for it, which is the intended trade.
+
+### The flow
+
+1. `GET /api/agents/models/discover/ws` — connecting starts the run. `run_discovery`
+   probes installed agents concurrently and narrates progress as `DiscoveryEvent`
+   frames, ending with a terminal `Summary` (or `Failed`).
+2. The result is staged in a process-wide `PENDING` slot. **Nothing is written to disk
+   and nothing becomes selectable yet.** The summary carries a `run_id`.
+3. `POST /api/agents/models/apply` with that `run_id` renames the existing file to
+   `models_cache.<UTC timestamp>.json`, writes the new one, and merges the variants
+   into the live profile cache. `POST .../discard` drops it, touching nothing.
+
+Frames are bare `DiscoveryEvent` JSON rather than the `LogMsg` envelope the other
+sockets use: `LogMsg::Stdout` would nest the event as a JSON *string* inside JSON,
+forcing the client to parse twice and discarding the ts-rs type.
+
+### Decisions worth recording
+
+- **Reverting is a rename, not a restore path.** The old file is moved aside rather
+  than copied, so recovery is `mv models_cache.20261008T033728Z.json
+  models_cache.json` — no bespoke restore code to get wrong. Timestamps are
+  `%Y%m%dT%H%M%SZ` because colons are illegal in Windows filenames.
+- **Skipped and failed agents keep their existing entries.** The run starts from the
+  file on disk rather than from empty, so an agent that is uninstalled, logged out, or
+  times out is reported as such and its models are carried over. Otherwise one offline
+  agent would silently delete its own model list.
+- **The diff keys on the variant key, not the label.** A relabelled model
+  (`Opus High` → `Opus (1M context) High`) is unchanged, because saved configs refer to
+  the key. Reporting it as added-and-removed would imply the user's selection broke.
+- **A run where every agent failed still reads as a no-op**, not as success. `is_noop`
+  is computed from adds and removes, and the per-agent `error` fields drive a separate
+  warning before the user commits.
+- **The TTL, the `config_key` freshness check, and `entry_is_fresh` are gone.** They
+  existed to decide whether an automatic pass should re-probe. With no automatic pass
+  there is nothing to decide, and keeping them would mean an unrelated profile edit
+  could silently discard the file.
+- **Apply invalidates `DISCOVERED_MODELS_QUERY_KEY` and the profiles query**, which
+  closes the §5-item-4 gap: the only moment the list can change is now a user action,
+  so there is a definite point at which to refetch.
+
+### Verified end to end
+
+Against a real server: startup logged `Loaded 64 model variant(s) for 3 agent(s)` with
+zero probes; a run narrated 5 probes and 4 skips and staged 64 additions; apply wrote
+the file and renamed the previous one; re-applying the same `run_id` was rejected; a
+second run correctly reported "no changes" and previewed its backup path; discard left
+both files untouched.
 
 ## Observability
 
@@ -384,18 +435,38 @@ Discovery fails *soft* by design — every failure path falls through to the cac
 the REST/static fallback — which makes it quiet. These are the handles for working out
 what it actually did.
 
+**The run log in the UI is the primary handle.** Settings → Agents streams every probe
+as it happens, which is the point of making discovery manual: you watch it, then decide.
+Levels map to colour, so a logged-out agent or a timeout is visible without opening a
+terminal.
+
+```
+CLAUDE_CODE: probing for available models…
+GEMINI: not installed — skipping, existing entry kept
+CLAUDE_CODE: 6 model(s) → 26 selectable variant(s)
+CURSOR_AGENT: no discovery support — static list stands
+Done — 64 added, 0 removed.
+```
+
 **Logs.** `crates/server/src/main.rs` interpolates `RUST_LOG` as a bare *level* into a
 fixed per-crate filter, so use `RUST_LOG=debug`; a directive-style value such as
 `RUST_LOG=executors=debug` is spliced into `server=executors=debug` and will not work.
-At `info` you get the per-agent outcome:
+At `info`, startup states what it loaded and from where — and, because nothing probes at
+startup, that is all you get until you run discovery:
 
 ```
-Discovered 6 models for CLAUDE_CODE (authenticated: true)
-Synthesized 26 model variants for CLAUDE_CODE
+Loaded 64 model variant(s) for 3 agent(s) from /home/you/.local/share/vibe-kanban/models_cache.json
+No discovered models on file (…); using the bundled model list. Use Settings → Agents → Check for new models to probe.
+Previous model list moved to /home/you/.local/share/vibe-kanban/models_cache.20261008T033728Z.json
+Applied discovered models for 3 agent(s)
 Claude Code reports 1 model(s) requiring a newer CLI than the pinned one: Fable 5.1 (disabled)
 ```
 
-At `debug` you additionally get cache hits, "does not support model discovery", and —
+Paths in these messages go through `tidy_for_display`, which resolves the
+`crates/utils/../../dev_assets` traversal a dev build would otherwise print — they are
+meant to be copy-pasteable, since renaming one is how you revert.
+
+At `debug` you additionally get "does not support model discovery" and —
 for Claude Code — the CLI's own explanation of a failed probe, drained from its stderr
 and bounded to `PROBE_STDERR_LOG_LIMIT`:
 
@@ -417,7 +488,8 @@ edited:
 | release | `~/.local/share/vibe-kanban/models_cache.json` (platform data dir) |
 | dev (`debug_assertions`) | `<repo>/dev_assets/models_cache.json` |
 
-Delete the relevant file to force a cold probe.
+Delete the relevant file to fall back to the bundled list; rename a timestamped backup
+over it to revert to an earlier one.
 
 **Direct inspection**, bypassing VK's startup entirely:
 

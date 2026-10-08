@@ -70,9 +70,9 @@ impl Deployment for LocalDeployment {
     async fn new() -> Result<Self, DeploymentError> {
         let mut raw_config = load_config_from_file(&config_path()).await;
 
-        // Apply cached model discovery synchronously so the model list is
-        // already current at t=0, then re-probe installed agents in the
-        // background. Startup is never blocked on an agent CLI.
+        // Load the discovered model list from disk. Discovery itself is a manual
+        // action (Settings → Agents), so startup never spawns an agent CLI and
+        // the file on disk is the source of truth for which models exist.
         executors::model_discovery::init_on_startup();
 
         let profiles = ExecutorConfigs::get_cached();
