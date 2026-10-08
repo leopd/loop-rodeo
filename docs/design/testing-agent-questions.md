@@ -190,6 +190,39 @@ If it fails, suspect these first:
    newest *running* coding-agent process. A workspace with concurrent sessions
    could attach to the wrong conversation.
 
+## Verification record: Claude Code, 2026-10-07
+
+All four answer paths re-run against a live Claude Code session inside VK
+(execution `7d2af83e-a966-4c4b-998d-b889a48b4197`). The agent called the tool
+every time — no prose fallback, no retries.
+
+| Path | Sent | Answer received by the agent |
+| --- | --- | --- |
+| Single-select | 1 question, 3 options | `Fixed window` |
+| Multi-select | 1 question, 4 options | `Per IP address, Per API key` |
+| "Other…" free text | 1 question, decoy options only | `something.  haha` — verbatim, double space preserved |
+| Batched | 2 questions, one single + one multi | `Reject mode: HTTP 429 + Retry-After; Telemetry: Structured log line, Response headers` |
+
+Two things worth knowing, both by design but both surprising on first contact:
+
+1. **Answers arrive as tool *errors*.** They ride the `deny` channel, because
+   `allow` would let the CLI run `AskUserQuestion` itself and resolve it as
+   unanswered (`crates/executors/src/executors/claude/client.rs`). So the model
+   reads `<error>The user answered your question: …</error>`. It parsed fine here,
+   but it is a standing adherence risk: a model could read the error wrapper as a
+   failed call and fall back to prose. If Claude adherence ever regresses without
+   a code change, suspect this first.
+2. **Batched answers are flattened into one string**, prefixed by each question's
+   `header` and joined with `; `. There is no per-question structure in the result.
+
+**The known unverified assumptions do not apply to Claude.** `QUESTION_TOOL_SUFFIX`
+and `create_question_with_waiter` are reached only from
+`crates/server/src/routes/questions.rs`, i.e. the MCP HTTP path. Claude goes
+through the executor's control protocol carrying the real `tool_use` id, so
+entry-matching-by-name (#1) and the normalise-before-HTTP race (#2) are MCP-only
+concerns. A green Claude run therefore says nothing about whether the MCP agents
+work — it does not retire those risks.
+
 ## What to capture for a handoff
 
 So the next session has something better than a description to work from:
