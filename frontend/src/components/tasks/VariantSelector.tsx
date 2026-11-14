@@ -1,7 +1,14 @@
-import { memo, forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  memo,
+  forwardRef,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { ChevronDown, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { SearchableDropdownContainer } from '@/components/ui-new/containers/SearchableDropdownContainer';
+import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import { cn } from '@/lib/utils';
 import { useDiscoveredModels } from '@/hooks/useDiscoveredModels';
 import {
@@ -23,7 +30,14 @@ type Props = {
 
 const VariantSelectorInner = forwardRef<HTMLButtonElement, Props>(
   (
-    { currentProfile, selectedVariant, onChange, executor, disabled, className },
+    {
+      currentProfile,
+      selectedVariant,
+      onChange,
+      executor,
+      disabled,
+      className,
+    },
     ref
   ) => {
     // Bump-effect animation when cycling through variants
@@ -78,7 +92,7 @@ const VariantSelectorInner = forwardRef<HTMLButtonElement, Props>(
     }
 
     return (
-      <SearchableDropdownContainer<ModelOption>
+      <SearchableDropdown<ModelOption>
         items={options}
         selectedValue={selectedVariant}
         getItemKey={(option) => option.variant}
@@ -91,7 +105,6 @@ const VariantSelectorInner = forwardRef<HTMLButtonElement, Props>(
         placeholder="Search models"
         emptyMessage="No models found"
         getItemBadge={(option) => option.provider ?? undefined}
-        getItemIcon={null}
         trigger={
           <Button
             ref={ref}

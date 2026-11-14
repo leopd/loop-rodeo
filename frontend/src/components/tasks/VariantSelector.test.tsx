@@ -15,8 +15,8 @@ const stub = vi.hoisted(() => ({
   props: { current: null as Record<string, any> | null },
 }));
 
-vi.mock('@/components/ui-new/containers/SearchableDropdownContainer', () => ({
-  SearchableDropdownContainer: (props: Record<string, any>) => {
+vi.mock('@/components/ui/searchable-dropdown', () => ({
+  SearchableDropdown: (props: Record<string, any>) => {
     stub.props.current = props;
     return props.trigger;
   },
