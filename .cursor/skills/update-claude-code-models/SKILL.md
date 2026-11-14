@@ -26,18 +26,36 @@ What that leaves for this skill:
    know `list_models`). Worth refreshing occasionally, but it is no longer what most
    users see.
 
-### The pin is now the model gate
+### The pin is the model gate
 
-The note below about there being "no client-side model allow-list" is still true of
-`--model` resolution, but discovery adds a wrinkle: the catalogue reflects what the
-*pinned* CLI will let you select. Models that exist server-side but need a newer CLI
-come back flagged `disabled` with a `cc-update-required-*` id. VK drops them and logs:
+A stale pin serves stale models, and runtime discovery does not save you from it.
+Measured on one account on 2026-11-14, bumping 2.1.219 → 2.1.311:
+
+| alias | resolves to on 2.1.219 | on 2.1.311 |
+|---|---|---|
+| `default` / `opus` | `claude-opus-5` | `claude-opus-5-5` |
+| `sonnet` | `claude-sonnet-5` | `claude-sonnet-5-5` |
+| `haiku` | `claude-haiku-4-5-20251001` | `claude-haiku-5-5` |
+
+Alias resolution lives in the CLI, so **the pin decides which model an alias runs**.
+This is the main reason to bump, and it is invisible without a before/after diff —
+both catalogues just say "Opus". The fixture pair `CLAUDE_LIST_MODELS_2_1_219` /
+`_2_1_311` in `crates/executors/src/model_discovery/fixtures.rs` is that diff,
+preserved.
+
+The `disabled` / `cc-update-required-*` flag is a **weaker** signal than it looks.
+VK drops those entries and logs:
 
 ```
 Claude Code reports 1 model(s) requiring a newer CLI than the pinned one: Fable 5.1 (disabled)
 ```
 
-That log line is the signal to bump the pin. To see the current catalogue directly:
+But the `Fable 5.1 (disabled)` entry asking for "2.1.255+" comes back identical on
+2.1.219, 2.1.311 *and* 2.1.325 — so it is not purely version-gated (entitlement is
+the likely other factor) and its stated floor can be wrong. Investigate it; don't
+bump on it alone, and don't expect the bump to clear it.
+
+To see the current catalogue directly:
 
 ```bash
 cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
@@ -64,15 +82,16 @@ VK invokes this CLI in headless mode (`-p`) and passes the model via `--model`.
 
 ### Pin a known-good CLI version; pass full model IDs
 
-The pinned CLI version is a **stability** choice, not a model-availability gate.
-The CLI passes the `--model` string straight through to the Anthropic API and
-the API resolves it. There is **no client-side model allow-list**: an older CLI
-will happily run a model released after it (verified: CLI `2.1.32` runs
-`claude-opus-4-8` and `claude-sonnet-4-6`).
+The pinned CLI version is both a **stability** choice and a model-availability
+gate. There is no client-side allow-list on *full* IDs — an older CLI will run a
+model released after it, since the ID goes straight through to the API (verified:
+CLI `2.1.32` runs `claude-opus-4-8` and `claude-sonnet-4-6`). But **aliases are
+resolved by the CLI**, not the API (see the table above), and discovery returns
+aliases, so in practice the pin selects the model.
 
-Because of this, **prefer pinning full model IDs** (e.g. `claude-opus-4-8`) in
-the profiles rather than aliases like `"opus"`/`"sonnet"`. Aliases resolve to
-whatever the **pinned CLI** considers latest, so on an older pin an alias
+Because of this, **prefer pinning full model IDs** (e.g. `claude-opus-5-5`) in
+the static profiles rather than aliases like `"opus"`/`"sonnet"`. Aliases resolve
+to whatever the **pinned CLI** considers latest, so on an older pin an alias
 silently selects an old model. Full IDs are explicit and stable.
 
 > Do **not** assume newer CLI versions are drop-in compatible. Anthropic does
@@ -142,15 +161,34 @@ presets, verify the task chat box variant dropdown shows them sorted.
 
 ## Step 3: Bump the pinned CLI version
 
-Do this when you need a newer CLI's behaviour, or when the discovery log reports
-`cc-update-required-*` models you want to make selectable:
+Do this when you need a newer CLI's behaviour, or — the usual reason — because
+aliases on the current pin are resolving to superseded models.
 
 ```bash
-npm view @anthropic-ai/claude-code version
+npm view @anthropic-ai/claude-code dist-tags --json   # stable lags latest; prefer stable
 ```
 
-Edit `base_command()` in `crates/executors/src/executors/claude.rs`, then
-**manually re-test** a headless run for each model before trusting it.
+Pin the **`stable`** tag's version, not `latest`. Edit `base_command()` in
+`crates/executors/src/executors/claude.rs`, then do all three of these:
+
+1. **Diff the catalogue** across old and new pin on the same account, and record
+   the new capture as a fixture *beside* the old one (`CLAUDE_LIST_MODELS_<ver>`),
+   with a doc comment listing what moved. The raw probe command is in
+   `docs/design/runtime-model-discovery.md`. This is the only way to see an alias
+   quietly changing targets.
+2. **Smoke-test VK's actual flag set**, not just `-p --model`. 92 versions is a lot
+   of flag drift, and a removed flag is a startup failure for every task:
+   ```bash
+   printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with exactly: OK"}]}}' \
+     | npx -y @anthropic-ai/claude-code@<NEW> -p --permission-prompt-tool=stdio \
+         --dangerously-skip-permissions --model sonnet --verbose \
+         --output-format=stream-json --input-format=stream-json \
+         --include-partial-messages --replay-user-messages --no-session-persistence
+   ```
+   Expect a `system/init` naming the resolved model, then `assistant` and
+   `result/success`. An auth error here still proves the flags parse.
+3. **Note any entry that disappeared.** 2.1.311 dropped `opus[1m]`, which means the
+   `OPUS_1_M_*` variants vanish from discovery; anyone with one saved falls back.
 
 ## Step 4: Verify Changes
 
@@ -179,7 +217,7 @@ The `init` event should report the requested `model`.
 
 | Aspect | Cursor Agent | Claude Code |
 |--------|-------------|-------------|
-| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Usually none — bump the pin if the catalogue reports gated models |
+| Primary update action | Run `cursor-agent --list-models`, update `#[schemars]` description and profiles | Bump the pin when its aliases resolve to superseded models (diff the catalogue) |
 | Runtime discovery | `cursor-agent --list-models` (needs auth) | `list_models` control request (any credentials) |
 | Model resolution | Exact IDs from `--list-models` | Aliases and full IDs from the catalogue, passed straight to the API |
 | CLI version role | n/a | Stability pin, and the gate on which models the catalogue offers. Bump deliberately, not to "latest" |

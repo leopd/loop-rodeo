@@ -67,7 +67,7 @@ fn base_command(claude_code_router: bool) -> &'static str {
     if claude_code_router {
         "npx -y @musistudio/claude-code-router@1.0.66 code"
     } else {
-        "npx -y @anthropic-ai/claude-code@2.1.219"
+        "npx -y @anthropic-ai/claude-code@2.1.311"
     }
 }
 
@@ -3004,6 +3004,31 @@ mod tests {
         assert!(
             models[2].effort_levels.is_empty(),
             "Haiku reports no effort"
+        );
+    }
+
+    #[test]
+    fn the_currently_pinned_cli_fixture_parses() {
+        // The 2.1.219 fixture above is kept as evidence of an older shape; this
+        // one is what the pin we actually ship answers with. Both must parse.
+        use crate::model_discovery::fixtures::CLAUDE_LIST_MODELS_2_1_311;
+
+        let models = parse_fixture(CLAUDE_LIST_MODELS_2_1_311);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["default", "opus", "claude-fable-5[1m]", "sonnet", "haiku"],
+            "the disabled cc-update-required entry is dropped, the rest survive"
+        );
+        assert!(models[0].is_default);
+        assert!(
+            !models[4].effort_levels.is_empty(),
+            "Haiku reports effort levels on this pin, unlike on 2.1.219"
+        );
+        assert!(
+            !models
+                .iter()
+                .any(|m| m.id.contains("[1m]") && m.id != "claude-fable-5[1m]"),
+            "the opus[1m] entry is gone from this CLI, so OPUS_1_M_* variants stop appearing"
         );
     }
 

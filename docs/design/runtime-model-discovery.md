@@ -99,9 +99,24 @@ old concern about aliases silently resolving to an old model on an old pinned CL
 the catalogue is produced *by* that pinned CLI, so it describes what the CLI will
 actually do.
 
+The resolution itself is firmly CLI-side, though, which is what makes the pin a
+model gate in practice. Same account, same day: `opus` resolves to `claude-opus-5`
+on 2.1.219 and `claude-opus-5-5` on 2.1.311; `haiku` goes from
+`claude-haiku-4-5-20251001` to `claude-haiku-5-5`. Nothing server-side rescues a
+stale pin from serving a stale model behind a current-looking alias.
+
 Entries the pinned CLI cannot select are marked `disabled` and carry a
-`cc-update-required-*` id. They are dropped from discovery, but logged — they are the
-CLI telling us which models exist server-side that our pin is too old to reach.
+`cc-update-required-*` id. They are dropped from discovery, but logged.
+
+That log line reads like "our pin is too old to reach this model", and it was
+originally written that way. It is weaker than that. Measured 2026-11-14: the
+`Fable 5.1 (disabled)` entry asking to "Update to 2.1.255+" is returned *unchanged*
+by 2.1.219, 2.1.311, and 2.1.325 on the same account — three CLIs, two of them past
+the version it names. So the flag conflates "needs a newer CLI" with at least one
+other gate (entitlement, most likely), and its message can be stale. Treat it as a
+hint worth investigating, not as evidence the pin is behind. What *does* prove a
+stale pin is a diff of the catalogue between two CLI versions on one account, which
+is what the fixture pair `CLAUDE_LIST_MODELS_2_1_219` / `_2_1_311` records.
 
 ## Design
 
@@ -499,7 +514,7 @@ cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
 
 # Raw protocol, no VK at all
 echo '{"type":"control_request","request_id":"r1","request":{"subtype":"list_models"}}' \
-  | npx -y @anthropic-ai/claude-code@2.1.219 -p --input-format stream-json \
+  | npx -y @anthropic-ai/claude-code@2.1.311 -p --input-format stream-json \
       --output-format stream-json --verbose --no-session-persistence
 ```
 
@@ -583,5 +598,6 @@ per discovery path plus a deliberately-failing probe.
   control channel lists models under any credentials. Two things remain unverified.
   First, the behaviour when the CLI is logged out — the probe treats any non-success as
   `Ok(None)`, which is the safe direction, but the actual response was never observed.
-  Second, how far back `list_models` exists; it is present in the pinned 2.1.219, and an
+  Second, how far back `list_models` exists; it is present in 2.1.219 and in the now-pinned
+  2.1.311, and an
   older CLI reached via `base_command_override` falls through to the REST path.

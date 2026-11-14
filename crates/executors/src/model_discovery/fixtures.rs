@@ -58,6 +58,96 @@ pub const CLAUDE_LIST_MODELS_2_1_219: &str = r#"{
   ]
 }"#;
 
+/// `claude@2.1.311`, captured 2026-11-14 on the same OAuth-only install as
+/// `CLAUDE_LIST_MODELS_2_1_219`, so the diff between the two is purely the CLI
+/// bump. Verbatim, all 6 entries. What moved in 92 versions:
+///
+/// - Aliases resolve to newer models — `opus` → `claude-opus-5-5` (was
+///   `claude-opus-5`), `haiku` → `claude-haiku-5-5` (was `claude-haiku-4-5-…`).
+///   The alias table lives in the CLI, so the pin decides what an alias runs.
+/// - Haiku grew effort support; on 2.1.219 it reported none.
+/// - The `opus[1m]` entry is gone, so the `OPUS_1_M_*` variants it generated
+///   disappear from discovery after the bump.
+/// - New boolean `supportsThinkingOff`, which we ignore.
+/// - The `cc-update-required-1` entry *survives the bump unchanged*, still
+///   asking for "2.1.255+" on a CLI well past that. Verified identical on
+///   2.1.325. So a `disabled` entry does not reliably mean "our pin is behind" —
+///   it can also be an account the model isn't enabled for, with a misleading
+///   message. Don't bump a pin on the strength of this flag alone.
+pub const CLAUDE_LIST_MODELS_2_1_311: &str = r#"{
+  "models": [
+    {
+      "value": "default",
+      "resolvedModel": "claude-opus-5-5",
+      "displayName": "Default (recommended)",
+      "description": "Use the default model (currently Opus 5.5) · $4/$20 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsFastMode": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+    },
+    {
+      "value": "opus",
+      "resolvedModel": "claude-opus-5-5",
+      "displayName": "Opus",
+      "description": "Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsFastMode": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+    },
+    {
+      "value": "claude-fable-5[1m]",
+      "resolvedModel": "claude-fable-5",
+      "displayName": "Fable",
+      "description": "Fable 5 · Most capable for your hardest and longest-running tasks",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+    },
+    {
+      "value": "sonnet",
+      "resolvedModel": "claude-sonnet-5-5",
+      "displayName": "Sonnet",
+      "description": "Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+    },
+    {
+      "value": "haiku",
+      "resolvedModel": "claude-haiku-5-5",
+      "displayName": "Haiku",
+      "description": "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": false
+    },
+    {
+      "value": "cc-update-required-1",
+      "resolvedModel": "cc-update-required-1",
+      "displayName": "Fable 5.1 (disabled)",
+      "description": "Update to 2.1.255+ to use Fable 5.1",
+      "supportsEffort": true,
+      "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+      "supportsAdaptiveThinking": true,
+      "supportsAutoMode": true,
+      "supportsThinkingOff": true,
+      "disabled": true
+    }
+  ]
+}"#;
+
 /// `@openai/codex@0.86.0` `app-server`, captured 2026-10-07, the `result` of a
 /// `model/list` JSON-RPC request. Trimmed to 3 of 4 entries. Note
 /// `gpt-5.1-codex-mini` offers only medium/high — per-model effort sets really
