@@ -135,7 +135,16 @@ function MessageList<T, C>(
   } = props;
 
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
-  const rangeRef = useRef<ListRange | null>(null);
+  /**
+   * The last range Virtuoso reported, together with the items it was reported
+   * for. A range is only meaningful against the list it described: the data
+   * can change (a collapse, a backfill) before Virtuoso reports again, and
+   * slicing the *new* items with the *old* indices would confidently name
+   * rows that were never on screen. Keeping the pair means
+   * `getCurrentlyRendered` always answers "what did the user last see" —
+   * which is exactly what the anchoring call sites need, even mid-update.
+   */
+  const renderedRef = useRef<{ range: ListRange; items: T[] } | null>(null);
 
   const items = (data?.data ?? EMPTY) as T[];
   const itemsRef = useRef(items);
@@ -205,7 +214,7 @@ function MessageList<T, C>(
   );
 
   const rangeChanged = useCallback((range: ListRange) => {
-    rangeRef.current = range;
+    renderedRef.current = { range, items: itemsRef.current };
   }, []);
 
   /** Item keys of the list we last handed over, to spot a pure append. */
@@ -249,9 +258,10 @@ function MessageList<T, C>(
       // `react-virtuoso` can't be told to forget what it measured, so remount
       // it: a fresh list has nothing stale to compute from, and
       // `initialTopMostItemIndex` lands the target as part of that first render
-      // rather than as a scroll afterwards. The visible range we were told
-      // about describes the list that's going away, so it goes too.
-      rangeRef.current = null;
+      // rather than as a scroll afterwards. The last reported range survives
+      // the remount: it is pinned to the items it described, and until the
+      // fresh mount reports, those rows remain the best answer to "what was
+      // the user looking at".
       setMount((m) => ({ generation: m.generation + 1, location }));
       return;
     }
@@ -274,10 +284,10 @@ function MessageList<T, C>(
       },
       data: {
         getCurrentlyRendered: () => {
-          const range = rangeRef.current;
-          const current = itemsRef.current;
-          if (!range || current.length === 0) return [];
-          return current.slice(range.startIndex, range.endIndex + 1);
+          const rendered = renderedRef.current;
+          if (!rendered) return [];
+          const { range, items } = rendered;
+          return items.slice(range.startIndex, range.endIndex + 1);
         },
       },
     }),

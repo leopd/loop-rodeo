@@ -23,6 +23,14 @@ type State = {
   revision: number;
   /** Turn to keep anchored after a change (null = keep the top-most visible). */
   anchorKey: string | null;
+  /**
+   * What collapse-all last asked for. Long conversations load tail-first, so
+   * when the user collapses everything, most of the history hasn't arrived
+   * yet; turns that later backfill in *above* the known ones inherit this, or
+   * "collapse all" visibly undoes itself as the rest of the history loads.
+   * Turns that appear *below* are new activity and always start expanded.
+   */
+  collapseBackfilled: boolean;
 
   setTurns: (turns: ConversationTurn[]) => void;
   toggleTurn: (key: string) => void;
@@ -76,12 +84,30 @@ export const useTurnCollapseStore = create<State>((set, get) => ({
   collapsed: {},
   revision: 0,
   anchorKey: null,
+  collapseBackfilled: false,
 
   setTurns: (turns) => {
-    const { turns: previous, collapsed } = get();
+    const { turns: previous, collapsed, collapseBackfilled } = get();
     const merged = reconcileTurns(previous, turns, collapsed);
-    if (sameTurns(previous, merged)) return;
-    set({ turns: merged });
+
+    // Collapse turns that backfilled in above the ones we already knew, when
+    // the user has asked for everything collapsed. The leading run of unknown
+    // keys is prepended history; everything from the first known key on is
+    // either known or new activity, and keeps its own state.
+    let nextCollapsed = collapsed;
+    if (collapseBackfilled && previous.length > 0) {
+      const known = new Set(previous.map((t) => t.key));
+      for (const turn of turns) {
+        if (known.has(turn.key)) break;
+        if (!(turn.key in nextCollapsed)) {
+          if (nextCollapsed === collapsed) nextCollapsed = { ...collapsed };
+          nextCollapsed[turn.key] = true;
+        }
+      }
+    }
+
+    if (sameTurns(previous, merged) && nextCollapsed === collapsed) return;
+    set({ turns: merged, collapsed: nextCollapsed });
   },
 
   toggleTurn: (key) =>
@@ -96,9 +122,17 @@ export const useTurnCollapseStore = create<State>((set, get) => ({
       collapsed: Object.fromEntries(s.turns.map((t) => [t.key, collapsed])),
       revision: s.revision + 1,
       anchorKey: null,
+      collapseBackfilled: collapsed,
     })),
 
-  reset: () => set({ turns: [], collapsed: {}, revision: 0, anchorKey: null }),
+  reset: () =>
+    set({
+      turns: [],
+      collapsed: {},
+      revision: 0,
+      anchorKey: null,
+      collapseBackfilled: false,
+    }),
 }));
 
 /** Per-turn state for the toggle rendered on a user message. */

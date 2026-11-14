@@ -31,6 +31,18 @@ export const isPinnedOpen = (entry: PatchTypeWithKey) =>
   entry.content.entry_type.status.status === 'pending_approval';
 
 /**
+ * Synthetic entries the history hook appends to the running or finished tail
+ * of a conversation: the next-action bar (the controls for sending the next
+ * follow-up) and the loading spinner for a process that is still producing
+ * output. They narrate the attempt's *current* state rather than belonging to
+ * the response, so a collapse keeps them visible and doesn't count them.
+ */
+export const isTurnStatus = (entry: PatchTypeWithKey) =>
+  entry.type === 'NORMALIZED_ENTRY' &&
+  (entry.content.entry_type.type === 'next_action' ||
+    entry.content.entry_type.type === 'loading');
+
+/**
  * Split the flat entry list into turns. Entries before the first user message
  * (setup script output and friends) belong to no turn and are never
  * collapsible.
@@ -45,7 +57,8 @@ export const computeTurns = (
     } else if (
       turns.length > 0 &&
       !isInvisible(entry) &&
-      !isPinnedOpen(entry)
+      !isPinnedOpen(entry) &&
+      !isTurnStatus(entry)
     ) {
       turns[turns.length - 1].hiddenCount++;
     }
@@ -64,7 +77,7 @@ export const filterEntries = (
       turnKey = entry.patchKey;
       return true;
     }
-    if (isPinnedOpen(entry)) return true;
+    if (isPinnedOpen(entry) || isTurnStatus(entry)) return true;
     return !(turnKey && collapsed[turnKey]);
   });
 };

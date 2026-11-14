@@ -13,7 +13,9 @@ type EntryKind =
   | 'assistant_message'
   | 'thinking'
   | 'token_usage_info'
-  | 'user_feedback';
+  | 'user_feedback'
+  | 'loading'
+  | 'next_action';
 
 /** A `user_question` tool call in the given state. */
 const question = (key: string, status: string): PatchTypeWithKey =>
@@ -150,6 +152,19 @@ describe('computeTurns', () => {
     expect(turns).toEqual([{ key: 'u1', hiddenCount: 1 }]);
   });
 
+  it('excludes the loading spinner and next-action bar from the count', () => {
+    // They stay visible through a collapse, so counting them would promise to
+    // hide more than actually disappears.
+    const turns = computeTurns([
+      prompt('u1'),
+      reply('a1'),
+      entry('spinner', 'loading'),
+      entry('next', 'next_action'),
+    ]);
+
+    expect(turns).toEqual([{ key: 'u1', hiddenCount: 1 }]);
+  });
+
   it('excludes a pending question from the count', () => {
     // It survives the collapse, so counting it would promise to hide something
     // that stays on screen.
@@ -258,6 +273,25 @@ describe('filterEntries', () => {
     const answered = [prompt('u1'), reply('a1'), question('q1', 'answered')];
 
     expect(keys(filterEntries(answered, { u1: true }))).toEqual(['u1']);
+  });
+
+  it('keeps the loading spinner of a collapsed turn', () => {
+    // The spinner is what says "the agent is still working". Collapsing the
+    // turn must not make a running attempt look idle.
+    const running = [prompt('u1'), reply('a1'), entry('spinner', 'loading')];
+
+    expect(keys(filterEntries(running, { u1: true }))).toEqual([
+      'u1',
+      'spinner',
+    ]);
+  });
+
+  it('keeps the next-action bar when the last turn is collapsed', () => {
+    // The bar holds the controls for sending a follow-up; hiding it leaves the
+    // attempt with no visible way forward.
+    const finished = [prompt('u1'), reply('a1'), entry('next', 'next_action')];
+
+    expect(keys(filterEntries(finished, { u1: true }))).toEqual(['u1', 'next']);
   });
 });
 

@@ -109,8 +109,6 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
   const setTurns = useTurnCollapseStore((s) => s.setTurns);
   const resetTurns = useTurnCollapseStore((s) => s.reset);
   const rawEntriesRef = useRef<PatchTypeWithKey[]>([]);
-  const collapsedRef = useRef(collapsed);
-  collapsedRef.current = collapsed;
 
   // The filtered list the message list is currently showing, so we can tell
   // where an item used to sit when a new emission moves it.
@@ -166,7 +164,17 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     addType: AddEntryType,
     newLoading: boolean
   ) => {
-    const data = filterEntries(newEntries, collapsedRef.current);
+    rawEntriesRef.current = newEntries;
+    // Register the turns first: a backfill can introduce turns that the store
+    // decides to start collapsed (collapse-all was pressed while they were
+    // still loading), and this emission must already filter them out. Reading
+    // the store directly — not through React state — also means a toggle that
+    // landed a moment ago is honoured even if we haven't re-rendered yet.
+    setTurns(computeTurns(newEntries));
+    const data = filterEntries(
+      newEntries,
+      useTurnCollapseStore.getState().collapsed
+    );
 
     // While the first payload is still arriving, land at the end. Afterwards
     // follow output that's actually being produced; anything else (a historic
@@ -182,8 +190,6 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
           : anchorToViewport(data);
     }
 
-    rawEntriesRef.current = newEntries;
-    setTurns(computeTurns(newEntries));
     show(data, scrollModifier);
     setEntries(newEntries);
 

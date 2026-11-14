@@ -402,7 +402,7 @@ describe('VirtuosoMessageList', () => {
         expect(stub.scrollToIndex).toHaveBeenCalled();
       });
 
-      it('forgets the visible range it was told about before the remount', () => {
+      it('keeps reporting the rows that were really on screen across the remount', () => {
         const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
         const { rerender } = render(
           <VirtuosoMessageList<Row, Ctx>
@@ -412,9 +412,11 @@ describe('VirtuosoMessageList', () => {
             computeItemKey={key}
           />
         );
-        // Row 'b' was the only one on screen. It does not survive the collapse,
-        // and index 1 of the shortened list is 'd' — a row that was never
-        // visible. Reusing the range would confidently report it as the anchor.
+        // Row 'b' was the only one on screen. Index 1 of the shortened list is
+        // 'd' — a row that was never visible — so reusing the range against the
+        // new items would confidently report the wrong anchor. The range stays
+        // pinned to the items it described: 'b' is the honest answer until the
+        // fresh mount reports, and the caller can map it back to its turn.
         virtuosoProps().rangeChanged({ startIndex: 1, endIndex: 1 });
 
         rerender(
@@ -426,7 +428,9 @@ describe('VirtuosoMessageList', () => {
           />
         );
 
-        expect(ref.current?.data.getCurrentlyRendered()).toStrictEqual([]);
+        expect(
+          ref.current?.data.getCurrentlyRendered().map((row) => row.id)
+        ).toStrictEqual(['b']);
       });
     });
 
@@ -484,6 +488,64 @@ describe('VirtuosoMessageList', () => {
       expect(
         ref.current?.data.getCurrentlyRendered().map((row) => row.id)
       ).toStrictEqual(['b', 'c']);
+    });
+
+    it('slices the items the range was reported for, not the current ones', () => {
+      // Data can change before Virtuoso reports a fresh range — a collapse
+      // removing rows, a backfill prepending them. Until it does, the honest
+      // viewport is the old rows at the old indices; the new list at those
+      // indices holds different rows entirely.
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      const { rerender } = render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b', 'c', 'd') }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      virtuosoProps().rangeChanged({ startIndex: 2, endIndex: 3 });
+
+      rerender(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          // No scroll modifier at all: a plain data swap, no remount.
+          data={{ data: rows('x', 'y', 'c', 'd') }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+
+      expect(
+        ref.current?.data.getCurrentlyRendered().map((row) => row.id)
+      ).toStrictEqual(['c', 'd']);
+    });
+
+    it('switches to the new list once a fresh range arrives', () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      const { rerender } = render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b', 'c', 'd') }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      virtuosoProps().rangeChanged({ startIndex: 1, endIndex: 2 });
+
+      rerender(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('x', 'y') }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      virtuosoProps().rangeChanged({ startIndex: 0, endIndex: 1 });
+
+      expect(
+        ref.current?.data.getCurrentlyRendered().map((row) => row.id)
+      ).toStrictEqual(['x', 'y']);
     });
   });
 });

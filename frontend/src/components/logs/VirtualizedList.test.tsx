@@ -11,8 +11,16 @@ import type { WorkspaceWithSession } from '@/types/attempt';
 // so a real virtualized list renders no rows anyway.)
 const stub = vi.hoisted(() => ({
   props: { current: null as Record<string, any> | null },
-  /** What the message list claims is on screen, as [start, end] indices. */
-  range: { current: null as [number, number] | null },
+  /**
+   * What the message list last reported as on screen: a [start, end] index
+   * range *together with the items it was reported against*, mirroring the
+   * real shim — a range only ever describes the list that produced it.
+   */
+  rendered: {
+    current: null as { range: [number, number]; items: any[] } | null,
+  },
+  /** Every distinct data payload handed to the list, in order. */
+  dataLog: { current: [] as any[] },
   onEntriesUpdated: {
     current: null as
       | ((entries: any[], addType: string, loading: boolean) => void)
@@ -27,19 +35,20 @@ vi.mock('@/lib/MessageList', async () => {
     ref: React.Ref<unknown>
   ) {
     stub.props.current = props;
-    const items: any[] = props.data?.data ?? [];
-    const itemsRef = React.useRef(items);
-    itemsRef.current = items;
+    const log = stub.dataLog.current;
+    if (props.data && log[log.length - 1] !== props.data) {
+      log.push(props.data);
+    }
 
     React.useImperativeHandle(ref, () => ({
       scrollToItem: vi.fn(),
       data: {
-        // Mirrors the real shim: it slices the *current* items with the last
-        // range the list reported, which is what makes a stale range visible.
+        // Mirrors the real shim: slices the items the range was reported for,
+        // not whatever the list is being handed right now.
         getCurrentlyRendered: () => {
-          const range = stub.range.current;
-          if (!range) return [];
-          return itemsRef.current.slice(range[0], range[1] + 1);
+          const rendered = stub.rendered.current;
+          if (!rendered) return [];
+          return rendered.items.slice(rendered.range[0], rendered.range[1] + 1);
         },
       },
     }));
@@ -160,15 +169,27 @@ const stream = (
   act(() => push(entries, addType, loading));
 };
 
+/**
+ * Simulate the message list reporting that rows [start..end] of the list it is
+ * *currently showing* are on screen. Like the real list, the report pins the
+ * range to those items; later data changes don't retroactively move it.
+ */
+const reportRange = (start: number, end: number) => {
+  stub.rendered.current = {
+    range: [start, end],
+    items: listProps().data?.data ?? [],
+  };
+};
+
 beforeEach(() => {
   // Vitest runs without globals, so RTL never registers its automatic cleanup.
   // Without this, lists from earlier tests stay mounted, stay subscribed to the
   // collapse store, and overwrite `stub.props` when it changes.
   cleanup();
   stub.props.current = null;
+  stub.rendered.current = null;
+  stub.dataLog.current = [];
   stub.onEntriesUpdated.current = null;
-  // Default: the whole conversation is on screen.
-  stub.range.current = [0, conversation.length - 1];
   act(() => store().reset());
 });
 
@@ -297,6 +318,8 @@ describe('scroll anchoring', () => {
   const renderWithConversation = () => {
     render(<VirtualizedList attempt={attempt} />);
     stream(conversation);
+    // The list has reported the whole conversation as on screen.
+    reportRange(0, conversation.length - 1);
   };
 
   it('anchors on the toggled prompt, indexed into the filtered list', () => {
@@ -315,7 +338,7 @@ describe('scroll anchoring', () => {
   it('anchors on the prompt that owned the entry you were looking at', () => {
     renderWithConversation();
     // Viewport sits on b2/b3, inside u2's response.
-    stub.range.current = [8, 9];
+    reportRange(8, 9);
 
     act(() => store().setAllCollapsed(true));
 
@@ -325,7 +348,7 @@ describe('scroll anchoring', () => {
 
   it('keeps the top-most visible prompt in place on collapse all', () => {
     renderWithConversation();
-    stub.range.current = [1, 5]; // u1 and its replies
+    reportRange(1, 5); // u1 and its replies
 
     act(() => store().setAllCollapsed(true));
 
@@ -333,38 +356,39 @@ describe('scroll anchoring', () => {
     expect(shownKeys()[index]).toBe('u1');
   });
 
-  it('does not jump to the end when the viewport is past the collapsed list', () => {
+  it('anchors the owning prompt even when every reported row was collapsed away', () => {
     renderWithConversation();
-    // A range left over from the taller, expanded list: every index in it is
-    // out of bounds once the list collapses down to three rows.
-    stub.range.current = [7, 10];
+    // The viewport sat on b1..b4 — all inside u2's response, none of which
+    // survive the collapse. The report stays pinned to those rows, so the
+    // list can walk back to the prompt that owned them instead of guessing.
+    reportRange(7, 10);
 
     act(() => store().setAllCollapsed(true));
 
-    const modifier = scrollModifier();
-    expect(modifier?.location?.index).not.toBe('LAST');
+    const index = scrollModifier()?.location?.index;
+    expect(shownKeys()[index]).toBe('u2');
   });
 
-  it('does not jump to the end on a second toggle before the range catches up', () => {
-    // The list reports its visible range asynchronously, so between two quick
-    // clicks (collapse all, then expand all) the range still describes the tall
-    // expanded list while the items are already the short collapsed one.
-    // Slicing one with the other yields nothing, and "nothing visible" must not
-    // be read as "scroll to the end".
+  it('re-anchors the rows you were on when expand-all follows collapse-all quickly', () => {
+    // Between two quick clicks the list has not reported a fresh range: the
+    // last report still describes the tall expanded list. Because the report
+    // is pinned to those rows, the expand can put the exact same content back
+    // under the viewport instead of jumping anywhere.
     renderWithConversation();
-    stub.range.current = [7, 10];
+    reportRange(7, 10); // b1..b4
 
-    act(() => store().setAllCollapsed(true)); // items shrink to 3, range stale
+    act(() => store().setAllCollapsed(true)); // items shrink, no new report
     act(() => store().setAllCollapsed(false));
 
-    expect(scrollModifier()?.location?.index).not.toBe('LAST');
+    const index = scrollModifier()?.location?.index;
+    expect(shownKeys()[index]).toBe('b1');
   });
 
   it('leaves the position alone when it cannot work out an anchor', () => {
-    // Nothing on screen and no toggled turn to fall back on: the honest answer
-    // is to re-filter without moving, not to guess.
+    // Nothing ever reported on screen and no toggled turn to fall back on: the
+    // honest answer is to re-filter without moving, not to guess.
     renderWithConversation();
-    stub.range.current = null;
+    stub.rendered.current = null;
 
     act(() => store().setAllCollapsed(true));
 
@@ -375,7 +399,7 @@ describe('scroll anchoring', () => {
     // A single turn toggle carries its own anchor, so a stale range is
     // recoverable: the prompt you clicked is the anchor.
     renderWithConversation();
-    stub.range.current = [7, 10];
+    reportRange(7, 10);
 
     act(() => store().setAllCollapsed(true));
     act(() => store().toggleTurn('u2'));
@@ -484,7 +508,7 @@ describe('opening a conversation', () => {
     stream([], 'initial', true);
     stream(tail, 'initial', false);
     // The list has settled at the end of the tail.
-    stub.range.current = [0, tail.length - 1];
+    reportRange(0, tail.length - 1);
   };
 
   it('stays at the end of the conversation when the backfill prepends history', () => {
@@ -500,7 +524,7 @@ describe('opening a conversation', () => {
 
   it('keeps a mid-conversation viewport when the backfill prepends history', () => {
     openWithTail();
-    stub.range.current = [2, 3]; // scrolled up to b2/b3 while loading
+    reportRange(2, 3); // scrolled up to b2/b3 while loading
 
     stream(conversation, 'historic');
 
@@ -631,6 +655,150 @@ describe('turn counts while an agent is streaming', () => {
     stream(followUp('c1', 'c2'), 'running');
 
     expect(store().turns.find((t) => t.key === 'u3')?.hiddenCount).toBe(2);
+  });
+});
+
+describe('collapsing while the history is still loading', () => {
+  // Long conversations load tail-first: the user sees (and collapses) the
+  // last few turns, and the rest of the history prepends in one `historic`
+  // emission seconds later.
+  const tail = conversation.slice(6); // u2, b1..b4
+
+  const openWithTail = () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream([], 'initial', true);
+    stream(tail, 'initial', false);
+    reportRange(0, tail.length - 1);
+  };
+
+  it('applies collapse-all to turns that backfill in above the known ones', () => {
+    openWithTail();
+    act(() => store().setAllCollapsed(true));
+    expect(shownKeys()).toEqual(['u2']);
+
+    stream(conversation, 'historic');
+
+    // u1 was unknown when the user pressed collapse-all; it has to arrive
+    // collapsed, or the button visibly undoes itself as the history loads.
+    expect(shownKeys()).toEqual(['setup', 'u1', 'u2']);
+  });
+
+  it('leaves backfilled turns expanded when nothing was collapsed', () => {
+    openWithTail();
+
+    stream(conversation, 'historic');
+
+    expect(shownKeys()).toEqual(conversation.map((e) => e.patchKey));
+  });
+
+  it('expand-all reaches turns that arrived collapsed from the backfill', () => {
+    openWithTail();
+    act(() => store().setAllCollapsed(true));
+    stream(conversation, 'historic');
+
+    act(() => store().setAllCollapsed(false));
+
+    expect(shownKeys()).toEqual(conversation.map((e) => e.patchKey));
+  });
+
+  it('keeps collapsing further backfills until the user expands again', () => {
+    openWithTail();
+    act(() => store().setAllCollapsed(true));
+
+    stream(conversation, 'historic');
+    stream([entry('older', 'assistant_message'), ...conversation], 'historic');
+
+    expect(shownKeys()).toEqual(['older', 'setup', 'u1', 'u2']);
+  });
+
+  it('still anchors the backfill when no fresh range arrived since a collapse', () => {
+    // A collapse remounts the real list, and the remount only reports its
+    // range a frame later. If the big historic backfill lands inside that
+    // window, the last report — pinned to the rows it described — is still
+    // good enough to hold the viewport.
+    openWithTail();
+    act(() => store().toggleTurn('u2')); // no new report after this
+
+    stream(conversation, 'historic');
+
+    const index = scrollModifier()?.location?.index;
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(shownKeys()[index]).toBe('u2');
+  });
+});
+
+describe('status entries at the tail of a turn', () => {
+  // The history hook appends synthetic entries that narrate the attempt's
+  // current state: a loading spinner while a process runs, and the
+  // next-action bar (the controls for the next follow-up) once it stops.
+  const running = [
+    ...conversation,
+    prompt('u3'),
+    reply('c1'),
+    entry('spinner', 'loading'),
+  ];
+  const finished = [...conversation, entry('next', 'next_action')];
+
+  it('keeps the loading spinner visible when the streaming turn is collapsed', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(running, 'running');
+
+    act(() => store().toggleTurn('u3'));
+
+    expect(shownKeys()).toContain('spinner');
+    expect(shownKeys()).not.toContain('c1');
+  });
+
+  it('keeps the next-action bar visible when the last turn is collapsed', () => {
+    // Hiding it would leave no way to send a follow-up — the attempt looks
+    // dead for no reason the user can see.
+    render(<VirtualizedList attempt={attempt} />);
+    stream(finished);
+
+    act(() => store().toggleTurn('u2'));
+
+    expect(shownKeys()).toContain('next');
+  });
+
+  it('keeps both through collapse-all', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(running, 'running');
+
+    act(() => store().setAllCollapsed(true));
+
+    expect(shownKeys()).toEqual(['setup', 'u1', 'u2', 'u3', 'spinner']);
+  });
+
+  it('does not count them in the hidden count', () => {
+    render(<VirtualizedList attempt={attempt} />);
+    stream(running, 'running');
+
+    expect(store().turns.find((t) => t.key === 'u3')?.hiddenCount).toBe(1);
+  });
+});
+
+describe('toggles racing stream updates', () => {
+  it('never commits a frame showing the collapsed entries after a toggle', () => {
+    // A toggle updates the store synchronously; a stream emission can land
+    // before React has re-rendered. However the two interleave, no list the
+    // message list is actually handed may contain the entries the user just
+    // collapsed — a frame of them re-expanded reads as the click not working.
+    render(<VirtualizedList attempt={attempt} />);
+    stream(conversation);
+    const push = stub.onEntriesUpdated.current!;
+
+    const before = stub.dataLog.current.length;
+    act(() => {
+      store().toggleTurn('u1');
+      push([...conversation, reply('b5')], 'running', false);
+    });
+
+    const after = stub.dataLog.current.slice(before);
+    expect(after.length).toBeGreaterThan(0);
+    for (const payload of after) {
+      const keys = payload.data.map((d: PatchTypeWithKey) => d.patchKey);
+      expect(keys).not.toContain('a1');
+    }
   });
 });
 

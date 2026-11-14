@@ -257,6 +257,78 @@ describe('setAllCollapsed', () => {
   });
 });
 
+describe('collapse-all and backfilled history', () => {
+  // Long conversations load tail-first: collapse-all runs while most turns are
+  // still unknown, and they later prepend in *above* the known ones.
+  beforeEach(() => {
+    act(() => store().setTurns(turns(['u5', 3], ['u6', 2])));
+  });
+
+  it('collapses turns that backfill in above the known ones', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() =>
+      store().setTurns(turns(['u1', 4], ['u2', 1], ['u5', 3], ['u6', 2]))
+    );
+
+    expect(store().collapsed).toEqual({
+      u1: true,
+      u2: true,
+      u5: true,
+      u6: true,
+    });
+  });
+
+  it('keeps collapsing later backfills too', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() => store().setTurns(turns(['u2', 1], ['u5', 3], ['u6', 2])));
+    act(() =>
+      store().setTurns(turns(['u1', 4], ['u2', 1], ['u5', 3], ['u6', 2]))
+    );
+
+    expect(store().collapsed.u1).toBe(true);
+  });
+
+  it('leaves backfilled turns expanded when nothing was collapsed', () => {
+    act(() => store().setTurns(turns(['u1', 4], ['u5', 3], ['u6', 2])));
+
+    expect(store().collapsed.u1).toBeUndefined();
+  });
+
+  it('stops once expand-all has been pressed', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() => store().setAllCollapsed(false));
+    act(() => store().setTurns(turns(['u1', 4], ['u5', 3], ['u6', 2])));
+
+    expect(store().collapsed.u1).toBeUndefined();
+  });
+
+  it('still leaves a turn appended below expanded', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() => store().setTurns(turns(['u5', 3], ['u6', 2], ['u7', 1])));
+
+    expect(store().collapsed.u7).toBeUndefined();
+  });
+
+  it('collapses a prepend and spares an append in the same emission', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() =>
+      store().setTurns(turns(['u1', 4], ['u5', 3], ['u6', 2], ['u7', 1]))
+    );
+
+    expect(store().collapsed.u1).toBe(true);
+    expect(store().collapsed.u7).toBeUndefined();
+  });
+
+  it('does not reach into a brand-new conversation after reset', () => {
+    act(() => store().setAllCollapsed(true));
+    act(() => store().reset());
+    act(() => store().setTurns(turns(['v1', 2])));
+    act(() => store().setTurns(turns(['v0', 2], ['v1', 2])));
+
+    expect(store().collapsed).toEqual({});
+  });
+});
+
 describe('reset', () => {
   it('clears everything', () => {
     act(() => store().setTurns(turns(['u1', 3])));
