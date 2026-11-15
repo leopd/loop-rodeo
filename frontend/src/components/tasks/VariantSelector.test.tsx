@@ -162,7 +162,11 @@ describe('VariantSelector', () => {
   it('reports the variant key, not the label, when an option is selected', () => {
     const onChange = vi.fn();
     discoveredModels.current = [
-      model({ variant: 'XAI_GROK_4_5', label: 'grok-4.5', model_id: 'xai/grok-4.5' }),
+      model({
+        variant: 'XAI_GROK_4_5',
+        label: 'grok-4.5',
+        model_id: 'xai/grok-4.5',
+      }),
     ];
     render(
       <VariantSelector

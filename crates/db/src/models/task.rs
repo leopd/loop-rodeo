@@ -30,6 +30,9 @@ pub struct Task {
     pub description: Option<String>,
     pub status: TaskStatus,
     pub parent_workspace_id: Option<Uuid>, // Foreign key to parent Workspace
+    /// Order within the task's kanban column, lowest at the top. Only
+    /// comparable between tasks with the same project and status.
+    pub position: f64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -100,6 +103,82 @@ pub struct UpdateTask {
     pub image_ids: Option<Vec<Uuid>>,
 }
 
+/// A request to put a task at a particular spot on the board, as left by a
+/// drag and drop. The neighbours are the cards the user saw either side of
+/// the drop; either may be absent at the ends of a column or both in an empty
+/// one.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct ReorderTask {
+    pub status: TaskStatus,
+    pub above_task_id: Option<Uuid>,
+    pub below_task_id: Option<Uuid>,
+}
+
+/// How to write a task's new position.
+#[derive(Debug, PartialEq)]
+pub enum Placement {
+    /// Only the moved task needs a new position.
+    At(f64),
+    /// There was no room between the neighbours, so every task in the column,
+    /// the moved one included, gets a fresh evenly spaced position.
+    Renumber(Vec<(Uuid, f64)>),
+}
+
+/// Decide where `moved` goes in a column, given the column's tasks in board
+/// order. The column may or may not already contain `moved`.
+///
+/// The neighbours are what the user saw, which isn't always the whole column
+/// (a search filter hides cards), so the task goes directly below `above` if
+/// that's in the column, else directly above `below`, else at the top.
+pub fn plan_placement(
+    column: &[(Uuid, f64)],
+    moved: Uuid,
+    above: Option<Uuid>,
+    below: Option<Uuid>,
+) -> Placement {
+    let column: Vec<(Uuid, f64)> = column
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id != moved)
+        .collect();
+    let index_of = |target: Option<Uuid>| {
+        target.and_then(|target| column.iter().position(|(id, _)| *id == target))
+    };
+    let index = index_of(above)
+        .map(|i| i + 1)
+        .or_else(|| index_of(below))
+        .unwrap_or(0);
+
+    let prev = index.checked_sub(1).map(|i| column[i].1);
+    let next = column.get(index).map(|(_, p)| *p);
+    let position = match (prev, next) {
+        (None, None) => Some(0.0),
+        (None, Some(next)) => Some(next - 1.0),
+        (Some(prev), None) => Some(prev + 1.0),
+        (Some(prev), Some(next)) => {
+            let mid = prev + (next - prev) / 2.0;
+            // Fails both when repeated halving has used up the gap and when the
+            // neighbours share a position.
+            (prev < mid && mid < next).then_some(mid)
+        }
+    };
+
+    match position {
+        Some(position) => Placement::At(position),
+        None => {
+            let mut order: Vec<Uuid> = column.iter().map(|(id, _)| *id).collect();
+            order.insert(index, moved);
+            Placement::Renumber(
+                order
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, id)| (id, i as f64))
+                    .collect(),
+            )
+        }
+    }
+}
+
 impl Task {
     pub fn to_prompt(&self) -> String {
         if let Some(description) = self.description.as_ref().filter(|d| !d.trim().is_empty()) {
@@ -125,6 +204,7 @@ impl Task {
   t.description,
   t.status                        AS "status!: TaskStatus",
   t.parent_workspace_id           AS "parent_workspace_id: Uuid",
+  t.position                      AS "position!: f64",
   t.created_at                    AS "created_at!: DateTime<Utc>",
   t.updated_at                    AS "updated_at!: DateTime<Utc>",
 
@@ -177,6 +257,7 @@ ORDER BY t.created_at DESC"#,
                     description: rec.description,
                     status: rec.status,
                     parent_workspace_id: rec.parent_workspace_id,
+                    position: rec.position,
                     created_at: rec.created_at,
                     updated_at: rec.updated_at,
                 },
@@ -192,7 +273,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                ORDER BY created_at ASC"#
         )
@@ -203,7 +284,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_by_id(pool: &SqlitePool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE id = $1"#,
             id
@@ -215,7 +296,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_by_rowid(pool: &SqlitePool, rowid: i64) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE rowid = $1"#,
             rowid
@@ -224,6 +305,7 @@ ORDER BY t.created_at DESC"#,
         .await
     }
 
+    /// New tasks go to the top of their column.
     pub async fn create(
         pool: &SqlitePool,
         data: &CreateTask,
@@ -232,9 +314,10 @@ ORDER BY t.created_at DESC"#,
         let status = data.status.clone().unwrap_or_default();
         sqlx::query_as!(
             Task,
-            r#"INSERT INTO tasks (id, project_id, title, description, status, parent_workspace_id)
-               VALUES ($1, $2, $3, $4, $5, $6)
-               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
+            r#"INSERT INTO tasks (id, project_id, title, description, status, parent_workspace_id, position)
+               VALUES ($1, $2, $3, $4, $5, $6,
+                       (SELECT COALESCE(MIN(position) - 1, 0) FROM tasks WHERE project_id = $2 AND status = $5))
+               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
             task_id,
             data.project_id,
             data.title,
@@ -246,6 +329,8 @@ ORDER BY t.created_at DESC"#,
         .await
     }
 
+    /// A task whose status changes goes to the top of its new column; otherwise
+    /// it keeps its place. Use [`Task::reorder`] to put it somewhere specific.
     pub async fn update(
         pool: &SqlitePool,
         id: Uuid,
@@ -258,9 +343,12 @@ ORDER BY t.created_at DESC"#,
         sqlx::query_as!(
             Task,
             r#"UPDATE tasks
-               SET title = $3, description = $4, status = $5, parent_workspace_id = $6
+               SET title = $3, description = $4, status = $5, parent_workspace_id = $6,
+                   position = CASE WHEN status = $5 THEN position ELSE
+                       (SELECT COALESCE(MIN(t.position) - 1, 0) FROM tasks t
+                        WHERE t.project_id = tasks.project_id AND t.status = $5) END
                WHERE id = $1 AND project_id = $2
-               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
+               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
             id,
             project_id,
             title,
@@ -272,19 +360,104 @@ ORDER BY t.created_at DESC"#,
         .await
     }
 
+    /// Used for status changes the app makes on its own (an attempt starting or
+    /// finishing, a PR merging...). A task that changes column goes to the top
+    /// of its new one.
     pub async fn update_status(
         pool: &SqlitePool,
         id: Uuid,
         status: TaskStatus,
     ) -> Result<(), sqlx::Error> {
         sqlx::query!(
-            "UPDATE tasks SET status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+            r#"UPDATE tasks
+               SET status = $2, updated_at = CURRENT_TIMESTAMP,
+                   position = CASE WHEN status = $2 THEN position ELSE
+                       (SELECT COALESCE(MIN(t.position) - 1, 0) FROM tasks t
+                        WHERE t.project_id = tasks.project_id AND t.status = $2) END
+               WHERE id = $1"#,
             id,
             status
         )
         .execute(pool)
         .await?;
         Ok(())
+    }
+
+    /// Move a task to the given column, between the given neighbours. See
+    /// [`plan_placement`] for how the neighbours are interpreted.
+    pub async fn reorder(
+        pool: &SqlitePool,
+        id: Uuid,
+        request: &ReorderTask,
+    ) -> Result<Self, sqlx::Error> {
+        // Take the write lock up front: the column is read and then written,
+        // and a deferred transaction could find it changed underneath it.
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let task = sqlx::query!(
+            r#"SELECT project_id as "project_id!: Uuid", status as "status!: TaskStatus"
+               FROM tasks WHERE id = $1"#,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+
+        let column: Vec<(Uuid, f64)> = sqlx::query!(
+            r#"SELECT id as "id!: Uuid", position as "position!: f64"
+               FROM tasks
+               WHERE project_id = $1 AND status = $2
+               ORDER BY position ASC, created_at DESC, id ASC"#,
+            task.project_id,
+            request.status
+        )
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row.position))
+        .collect();
+
+        let position =
+            match plan_placement(&column, id, request.above_task_id, request.below_task_id) {
+                Placement::At(position) => position,
+                Placement::Renumber(positions) => {
+                    for (other, position) in &positions {
+                        if *other != id {
+                            sqlx::query!(
+                                "UPDATE tasks SET position = $2 WHERE id = $1",
+                                other,
+                                position
+                            )
+                            .execute(&mut *tx)
+                            .await?;
+                        }
+                    }
+                    positions
+                        .iter()
+                        .find(|(other, _)| *other == id)
+                        .map(|(_, position)| *position)
+                        .expect("renumbering includes the moved task")
+                }
+            };
+
+        let changes_column = task.status != request.status;
+        sqlx::query!(
+            r#"UPDATE tasks
+               SET status = $2, position = $3,
+                   updated_at = CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE updated_at END
+               WHERE id = $1"#,
+            id,
+            request.status,
+            position,
+            changes_column
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Self::find_by_id(pool, id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)
     }
 
     /// Update the parent_workspace_id field for a task
@@ -338,7 +511,7 @@ ORDER BY t.created_at DESC"#,
         // Find only child tasks that have this workspace as their parent
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE parent_workspace_id = $1
                ORDER BY created_at DESC"#,
@@ -380,5 +553,593 @@ ORDER BY t.created_at DESC"#,
             current_workspace: workspace.clone(),
             children,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use sqlx::{
+        SqlitePool,
+        migrate::Migrator,
+        sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    };
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::models::project::{CreateProject, Project};
+
+    fn ids(n: usize) -> Vec<Uuid> {
+        (0..n).map(|_| Uuid::new_v4()).collect()
+    }
+
+    fn column(ids: &[Uuid], positions: &[f64]) -> Vec<(Uuid, f64)> {
+        ids.iter().copied().zip(positions.iter().copied()).collect()
+    }
+
+    mod plan_placement {
+        use super::*;
+
+        #[test]
+        fn empty_column_starts_at_zero() {
+            let [moved] = ids(1)[..] else { unreachable!() };
+            assert_eq!(plan_placement(&[], moved, None, None), Placement::At(0.0));
+        }
+
+        #[test]
+        fn above_the_first_card() {
+            let [a, b, moved] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b], &[3.0, 4.0]);
+            assert_eq!(
+                plan_placement(&col, moved, None, Some(a)),
+                Placement::At(2.0)
+            );
+        }
+
+        #[test]
+        fn below_the_last_card() {
+            let [a, b, moved] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b], &[3.0, 4.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(b), None),
+                Placement::At(5.0)
+            );
+        }
+
+        #[test]
+        fn between_two_cards() {
+            let [a, b, moved] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b], &[3.0, 4.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(a), Some(b)),
+                Placement::At(3.5)
+            );
+        }
+
+        #[test]
+        fn goes_directly_below_a_neighbour_hidden_cards_sit_under() {
+            // With a search filter on, the user saw a and c adjacent; b was
+            // hidden between them. The card goes right under a.
+            let [a, b, c, moved] = ids(4)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b, c], &[0.0, 1.0, 2.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(a), Some(c)),
+                Placement::At(0.5)
+            );
+        }
+
+        #[test]
+        fn falls_back_to_the_lower_neighbour_when_the_upper_is_gone() {
+            let [a, b, gone, moved] = ids(4)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b], &[0.0, 1.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(gone), Some(b)),
+                Placement::At(0.5)
+            );
+        }
+
+        #[test]
+        fn goes_to_the_top_when_no_neighbour_is_in_the_column() {
+            let [a, gone, moved] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a], &[5.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(gone), Some(gone)),
+                Placement::At(4.0)
+            );
+        }
+
+        #[test]
+        fn goes_to_the_top_when_dropped_into_a_column_that_looked_empty() {
+            // Every card in it was hidden by a search filter.
+            let [a, moved] = ids(2)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a], &[5.0]);
+            assert_eq!(plan_placement(&col, moved, None, None), Placement::At(4.0));
+        }
+
+        #[test]
+        fn ignores_its_own_current_place_when_moving_within_a_column() {
+            let [a, moved, b] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, moved, b], &[0.0, 1.0, 2.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(b), None),
+                Placement::At(3.0)
+            );
+            assert_eq!(
+                plan_placement(&col, moved, None, Some(a)),
+                Placement::At(-1.0)
+            );
+        }
+
+        #[test]
+        fn renumbers_when_neighbours_share_a_position() {
+            let [a, b, moved] = ids(3)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b], &[0.0, 0.0]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(a), Some(b)),
+                Placement::Renumber(vec![(a, 0.0), (moved, 1.0), (b, 2.0)])
+            );
+        }
+
+        #[test]
+        fn renumbering_keeps_the_rest_of_the_column_in_order() {
+            let [a, b, c, d, moved] = ids(5)[..] else {
+                unreachable!()
+            };
+            let col = column(&[a, b, c, d], &[-7.0, 2.0, 2.0, 9.5]);
+            assert_eq!(
+                plan_placement(&col, moved, Some(b), Some(c)),
+                Placement::Renumber(vec![(a, 0.0), (b, 1.0), (moved, 2.0), (c, 3.0), (d, 4.0)])
+            );
+        }
+
+        #[test]
+        fn renumbers_once_repeated_drops_exhaust_the_gap() {
+            // Keep dropping a new card directly under `a`, as a user might.
+            // Floats are dense near zero, so start where a long-lived board's
+            // positions would be; around 0.0 it takes ~1000 drops instead.
+            let [a, b] = ids(2)[..] else { unreachable!() };
+            let mut col = column(&[a, b], &[1000.0, 1001.0]);
+            for drop in 1.. {
+                let moved = Uuid::new_v4();
+                let below = col[1].0;
+                match plan_placement(&col, moved, Some(a), Some(below)) {
+                    Placement::At(position) => col.insert(1, (moved, position)),
+                    Placement::Renumber(positions) => {
+                        assert!(drop > 30, "renumbered too early, after {drop} drops");
+                        assert_eq!(positions[1].0, moved);
+                        let values: Vec<f64> = positions.iter().map(|(_, p)| *p).collect();
+                        let expected: Vec<f64> = (0..values.len()).map(|i| i as f64).collect();
+                        assert_eq!(values, expected);
+                        return;
+                    }
+                }
+                assert!(drop < 1000, "never renumbered");
+            }
+        }
+    }
+
+    async fn test_pool() -> SqlitePool {
+        let options = SqliteConnectOptions::new()
+            .filename(":memory:")
+            .create_if_missing(true);
+        // Single connection so all queries share the same in-memory DB.
+        SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .expect("in-memory sqlite")
+    }
+
+    async fn migrated_pool() -> SqlitePool {
+        let pool = test_pool().await;
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+        pool
+    }
+
+    async fn seed_project(pool: &SqlitePool) -> Uuid {
+        let project_id = Uuid::new_v4();
+        Project::create(
+            pool,
+            &CreateProject {
+                name: "p".to_string(),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .unwrap();
+        project_id
+    }
+
+    async fn create(pool: &SqlitePool, project_id: Uuid, status: TaskStatus) -> Uuid {
+        let id = Uuid::new_v4();
+        let mut data = CreateTask::from_title_description(project_id, "t".to_string(), None);
+        data.status = Some(status);
+        Task::create(pool, &data, id).await.unwrap();
+        id
+    }
+
+    /// Task ids in a column, top to bottom, as the board shows them.
+    async fn board_column(pool: &SqlitePool, project_id: Uuid, status: TaskStatus) -> Vec<Uuid> {
+        let mut tasks: Vec<Task> = Task::find_by_project_id_with_attempt_status(pool, project_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.task)
+            .filter(|t| t.status == status)
+            .collect();
+        tasks.sort_by(|a, b| {
+            a.position
+                .total_cmp(&b.position)
+                .then(b.created_at.cmp(&a.created_at))
+                .then(a.id.cmp(&b.id))
+        });
+        tasks.into_iter().map(|t| t.id).collect()
+    }
+
+    async fn position(pool: &SqlitePool, id: Uuid) -> f64 {
+        Task::find_by_id(pool, id).await.unwrap().unwrap().position
+    }
+
+    fn reorder_to(status: TaskStatus, above: Option<Uuid>, below: Option<Uuid>) -> ReorderTask {
+        ReorderTask {
+            status,
+            above_task_id: above,
+            below_task_id: below,
+        }
+    }
+
+    #[tokio::test]
+    async fn migration_keeps_existing_boards_newest_first() {
+        // Apply every migration before the one that adds positions, insert
+        // tasks the old way, then let the real migrator finish the job.
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let earlier = std::env::temp_dir().join(format!("vk-migrations-{}", Uuid::new_v4()));
+        std::fs::create_dir(&earlier).unwrap();
+        for entry in std::fs::read_dir(&source).unwrap() {
+            let entry = entry.unwrap();
+            if !entry
+                .file_name()
+                .to_string_lossy()
+                .contains("add_position_to_tasks")
+            {
+                std::fs::copy(entry.path(), earlier.join(entry.file_name())).unwrap();
+            }
+        }
+        let pool = test_pool().await;
+        Migrator::new(earlier.as_path())
+            .await
+            .unwrap()
+            .run(&pool)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&earlier).unwrap();
+
+        let project_id = seed_project(&pool).await;
+        let other_project = seed_project(&pool).await;
+        let [old, mid, new, done, other, tie_a, tie_b] = ids(7)[..] else {
+            unreachable!()
+        };
+        let rows = [
+            (old, project_id, "todo", "2026-01-01 00:00:00.000"),
+            (new, project_id, "todo", "2026-03-01 00:00:00.000"),
+            (mid, project_id, "todo", "2026-02-01 00:00:00.000"),
+            (done, project_id, "done", "2026-01-15 00:00:00.000"),
+            (other, other_project, "todo", "2026-04-01 00:00:00.000"),
+            (tie_a, project_id, "inreview", "2026-05-01 00:00:00.000"),
+            (tie_b, project_id, "inreview", "2026-05-01 00:00:00.000"),
+        ];
+        for (id, project, status, created_at) in rows {
+            sqlx::query(
+                "INSERT INTO tasks (id, project_id, title, status, created_at) VALUES ($1, $2, 't', $3, $4)",
+            )
+            .bind(id)
+            .bind(project)
+            .bind(status)
+            .bind(created_at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![new, mid, old]
+        );
+        assert_eq!(position(&pool, new).await, 0.0);
+        assert_eq!(position(&pool, mid).await, 1.0);
+        assert_eq!(position(&pool, old).await, 2.0);
+        // Each column and each project is numbered on its own.
+        assert_eq!(position(&pool, done).await, 0.0);
+        assert_eq!(position(&pool, other).await, 0.0);
+        // Same created_at still yields distinct positions.
+        let mut ties = vec![position(&pool, tie_a).await, position(&pool, tie_b).await];
+        ties.sort_by(f64::total_cmp);
+        assert_eq!(ties, vec![0.0, 1.0]);
+    }
+
+    #[tokio::test]
+    async fn new_tasks_go_to_the_top_of_their_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+
+        let first = create(&pool, project_id, TaskStatus::Todo).await;
+        let second = create(&pool, project_id, TaskStatus::Todo).await;
+        let elsewhere = create(&pool, project_id, TaskStatus::Done).await;
+        let third = create(&pool, project_id, TaskStatus::Todo).await;
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![third, second, first]
+        );
+        // Unaffected by the other column's positions.
+        assert_eq!(position(&pool, elsewhere).await, 0.0);
+    }
+
+    #[tokio::test]
+    async fn new_tasks_go_above_cards_that_were_dragged_to_the_top() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let a = create(&pool, project_id, TaskStatus::Todo).await;
+        let b = create(&pool, project_id, TaskStatus::Todo).await;
+        Task::reorder(&pool, a, &reorder_to(TaskStatus::Todo, None, Some(b)))
+            .await
+            .unwrap();
+
+        let c = create(&pool, project_id, TaskStatus::Todo).await;
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![c, a, b]
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_status_changes_go_to_the_top_of_the_new_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let moving = create(&pool, project_id, TaskStatus::Todo).await;
+        let r1 = create(&pool, project_id, TaskStatus::InReview).await;
+        let r2 = create(&pool, project_id, TaskStatus::InReview).await;
+
+        Task::update_status(&pool, moving, TaskStatus::InReview)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::InReview).await,
+            vec![moving, r2, r1]
+        );
+    }
+
+    #[tokio::test]
+    async fn automatic_status_change_into_an_empty_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let moving = create(&pool, project_id, TaskStatus::Todo).await;
+
+        Task::update_status(&pool, moving, TaskStatus::Done)
+            .await
+            .unwrap();
+
+        assert_eq!(position(&pool, moving).await, 0.0);
+    }
+
+    #[tokio::test]
+    async fn setting_the_same_status_keeps_a_task_in_place() {
+        // Several automatic paths set InReview on a task that may already be
+        // there; that mustn't yank it back to the top.
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let bottom = create(&pool, project_id, TaskStatus::InReview).await;
+        let top = create(&pool, project_id, TaskStatus::InReview).await;
+
+        Task::update_status(&pool, bottom, TaskStatus::InReview)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::InReview).await,
+            vec![top, bottom]
+        );
+    }
+
+    #[tokio::test]
+    async fn editing_a_task_moves_it_only_if_its_status_changes() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let a = create(&pool, project_id, TaskStatus::Todo).await;
+        let b = create(&pool, project_id, TaskStatus::Todo).await;
+        let d = create(&pool, project_id, TaskStatus::Done).await;
+        let edit = |status: TaskStatus| {
+            let pool = pool.clone();
+            async move {
+                Task::update(
+                    &pool,
+                    a,
+                    project_id,
+                    "renamed".to_string(),
+                    None,
+                    status,
+                    None,
+                )
+                .await
+                .unwrap()
+            }
+        };
+
+        edit(TaskStatus::Todo).await;
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![b, a]
+        );
+
+        let updated = edit(TaskStatus::Done).await;
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Done).await,
+            vec![a, d]
+        );
+        assert_eq!(updated.position, position(&pool, a).await);
+    }
+
+    #[tokio::test]
+    async fn reorder_within_a_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let c = create(&pool, project_id, TaskStatus::Todo).await;
+        let b = create(&pool, project_id, TaskStatus::Todo).await;
+        let a = create(&pool, project_id, TaskStatus::Todo).await;
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![a, b, c]
+        );
+
+        let moved = Task::reorder(&pool, a, &reorder_to(TaskStatus::Todo, Some(b), Some(c)))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![b, a, c]
+        );
+        assert_eq!(moved.status, TaskStatus::Todo);
+    }
+
+    #[tokio::test]
+    async fn reorder_into_another_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let moving = create(&pool, project_id, TaskStatus::Todo).await;
+        let y = create(&pool, project_id, TaskStatus::InProgress).await;
+        let x = create(&pool, project_id, TaskStatus::InProgress).await;
+
+        let moved = Task::reorder(
+            &pool,
+            moving,
+            &reorder_to(TaskStatus::InProgress, Some(x), Some(y)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(moved.status, TaskStatus::InProgress);
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::InProgress).await,
+            vec![x, moving, y]
+        );
+        assert!(
+            board_column(&pool, project_id, TaskStatus::Todo)
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn reorder_renumbers_a_crowded_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let b = create(&pool, project_id, TaskStatus::Todo).await;
+        let a = create(&pool, project_id, TaskStatus::Todo).await;
+        // Simulate two cards that ended up sharing a position. Creation time
+        // then decides which shows first; pin it, since two tasks created in
+        // the same millisecond would fall through to comparing ids.
+        for (id, created_at) in [
+            (a, "2026-02-01 00:00:00.000"),
+            (b, "2026-01-01 00:00:00.000"),
+        ] {
+            sqlx::query("UPDATE tasks SET position = 0, created_at = $2 WHERE id = $1")
+                .bind(id)
+                .bind(created_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let moving = create(&pool, project_id, TaskStatus::Done).await;
+
+        Task::reorder(
+            &pool,
+            moving,
+            &reorder_to(TaskStatus::Todo, Some(a), Some(b)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            board_column(&pool, project_id, TaskStatus::Todo).await,
+            vec![a, moving, b]
+        );
+        assert_eq!(position(&pool, a).await, 0.0);
+        assert_eq!(position(&pool, moving).await, 1.0);
+        assert_eq!(position(&pool, b).await, 2.0);
+    }
+
+    #[tokio::test]
+    async fn reorder_only_touches_updated_at_when_changing_column() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let a = create(&pool, project_id, TaskStatus::Todo).await;
+        let b = create(&pool, project_id, TaskStatus::Todo).await;
+        sqlx::query("UPDATE tasks SET updated_at = '2000-01-01 00:00:00.000'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stamp = |id| {
+            let pool = pool.clone();
+            async move {
+                Task::find_by_id(&pool, id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .updated_at
+            }
+        };
+        let original = stamp(a).await;
+
+        Task::reorder(&pool, a, &reorder_to(TaskStatus::Todo, None, Some(b)))
+            .await
+            .unwrap();
+        assert_eq!(stamp(a).await, original);
+
+        Task::reorder(&pool, a, &reorder_to(TaskStatus::Done, None, None))
+            .await
+            .unwrap();
+        assert!(stamp(a).await > original);
+    }
+
+    #[tokio::test]
+    async fn reorder_of_an_unknown_task_is_not_found() {
+        let pool = migrated_pool().await;
+
+        let result = Task::reorder(
+            &pool,
+            Uuid::new_v4(),
+            &reorder_to(TaskStatus::Todo, None, None),
+        )
+        .await;
+
+        assert!(matches!(result, Err(sqlx::Error::RowNotFound)));
     }
 }

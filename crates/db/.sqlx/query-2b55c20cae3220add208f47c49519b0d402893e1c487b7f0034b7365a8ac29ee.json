@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id as \"id!: Uuid\", position as \"position!: f64\"\n               FROM tasks\n               WHERE project_id = $1 AND status = $2\n               ORDER BY position ASC, created_at DESC, id ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "position!: f64",
+        "ordinal": 1,
+        "type_info": "Float"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "2b55c20cae3220add208f47c49519b0d402893e1c487b7f0034b7365a8ac29ee"
+}

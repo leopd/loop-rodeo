@@ -48,11 +48,9 @@ import {
   useKeyCycleViewBackward,
 } from '@/keyboard';
 
-import TaskKanbanBoard, {
-  type KanbanColumns,
-} from '@/components/tasks/TaskKanbanBoard';
-import type { DragEndEvent } from '@/components/ui/shadcn-io/kanban';
+import TaskKanbanBoard from '@/components/tasks/TaskKanbanBoard';
 import { useProjectTasks } from '@/hooks/useProjectTasks';
+import { buildKanbanColumns } from '@/utils/kanbanBoard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useHotkeysContext } from 'react-hotkeys-hook';
 import { TasksLayout, type LayoutMode } from '@/components/layout/TasksLayout';
@@ -74,7 +72,11 @@ import { AttemptHeaderActions } from '@/components/panels/AttemptHeaderActions';
 import { TaskPanelHeaderActions } from '@/components/panels/TaskPanelHeaderActions';
 import { useSelectedOrgId } from '@/stores/useOrganizationStore';
 
-import type { TaskWithAttemptStatus, TaskStatus } from 'shared/types';
+import type {
+  ReorderTask,
+  TaskWithAttemptStatus,
+  TaskStatus,
+} from 'shared/types';
 
 type Task = TaskWithAttemptStatus;
 
@@ -352,50 +354,10 @@ export function ProjectTasks() {
     { scope: Scope.KANBAN }
   );
 
-  const hasSearch = Boolean(searchQuery.trim());
-  const normalizedSearch = searchQuery.trim().toLowerCase();
-
-  const kanbanColumns = useMemo(() => {
-    const columns: KanbanColumns = {
-      todo: [],
-      inprogress: [],
-      inreview: [],
-      done: [],
-      cancelled: [],
-    };
-
-    const matchesSearch = (
-      title: string,
-      description?: string | null
-    ): boolean => {
-      if (!hasSearch) return true;
-      const lowerTitle = title.toLowerCase();
-      const lowerDescription = description?.toLowerCase() ?? '';
-      return (
-        lowerTitle.includes(normalizedSearch) ||
-        lowerDescription.includes(normalizedSearch)
-      );
-    };
-
-    tasks.forEach((task) => {
-      const statusKey = normalizeStatus(task.status);
-
-      if (!matchesSearch(task.title, task.description)) {
-        return;
-      }
-
-      columns[statusKey].push(task);
-    });
-
-    TASK_STATUSES.forEach((status) => {
-      columns[status].sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
-    });
-
-    return columns;
-  }, [hasSearch, normalizedSearch, tasks]);
+  const kanbanColumns = useMemo(
+    () => buildKanbanColumns(tasks, searchQuery),
+    [tasks, searchQuery]
+  );
 
   const visibleTasksByStatus = useMemo(() => {
     const map: Record<TaskStatus, Task[]> = {
@@ -677,29 +639,10 @@ export function ProjectTasks() {
     }
   }, [selectedTask, visibleTasksByStatus, handleViewTaskDetails]);
 
-  const handleDragEnd = useCallback(
-    async (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || !active.data.current) return;
-
-      const draggedTaskId = active.id as string;
-      const newStatus = over.id as Task['status'];
-      const task = tasksById[draggedTaskId];
-      if (!task || task.status === newStatus) return;
-
-      try {
-        await tasksApi.update(draggedTaskId, {
-          title: task.title,
-          description: task.description,
-          status: newStatus,
-          parent_workspace_id: task.parent_workspace_id,
-          image_ids: null,
-        });
-      } catch (err) {
-        console.error('Failed to update task status:', err);
-      }
-    },
-    [tasksById]
+  const handleReorder = useCallback(
+    (taskId: string, placement: ReorderTask) =>
+      tasksApi.reorder(taskId, placement),
+    []
   );
 
   const isInitialTasksLoad = isLoading && tasks.length === 0;
@@ -763,7 +706,7 @@ export function ProjectTasks() {
       <div className="w-full h-full overflow-x-auto overflow-y-auto overscroll-x-contain">
         <TaskKanbanBoard
           columns={kanbanColumns}
-          onDragEnd={handleDragEnd}
+          onReorder={handleReorder}
           onViewTaskDetails={handleViewTaskDetails}
           selectedTaskId={selectedTask?.id}
           onCreateTask={handleCreateNewTask}

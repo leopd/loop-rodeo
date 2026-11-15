@@ -33,6 +33,7 @@ import {
   UpdateProject,
   ReorderProjects,
   UpdateTask,
+  ReorderTask,
   UpdateTag,
   UserSystemInfo,
   McpServerQuery,
@@ -366,6 +367,14 @@ export const tasksApi = {
   update: async (taskId: string, data: UpdateTask): Promise<Task> => {
     const response = await makeRequest(`/api/tasks/${taskId}`, {
       method: 'PUT',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<Task>(response);
+  },
+
+  reorder: async (taskId: string, data: ReorderTask): Promise<Task> => {
+    const response = await makeRequest(`/api/tasks/${taskId}/reorder`, {
+      method: 'POST',
       body: JSON.stringify(data),
     });
     return handleApiResponse<Task>(response);

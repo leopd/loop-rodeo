@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tasks\n               SET status = $2, position = $3,\n                   updated_at = CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE updated_at END\n               WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "27cf4d33320cd6701b71fe94168c2d641eeb165e4cca862eea62609986aa721b"
+}

@@ -8,24 +8,41 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import type { DragEndEvent, Modifier } from '@dnd-kit/core';
+import type {
+  CollisionDetection,
+  DragEndEvent,
+  DragOverEvent,
+  DragStartEvent,
+  Modifier,
+  UniqueIdentifier,
+} from '@dnd-kit/core';
 import {
+  closestCenter,
   DndContext,
   PointerSensor,
+  pointerWithin,
   rectIntersection,
-  useDraggable,
   useDroppable,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
+import {
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
 import { type ReactNode, type Ref, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Plus } from 'lucide-react';
 import type { ClientRect } from '@dnd-kit/core';
-import type { Transform } from '@dnd-kit/utilities';
+import { CSS, type Transform } from '@dnd-kit/utilities';
 import { Button } from '../../button';
-export type { DragEndEvent } from '@dnd-kit/core';
+export type {
+  DragEndEvent,
+  DragOverEvent,
+  DragStartEvent,
+} from '@dnd-kit/core';
 
 export type Status = {
   id: string;
@@ -48,7 +65,7 @@ export type KanbanBoardProps = {
 };
 
 export const KanbanBoard = ({ id, children, className }: KanbanBoardProps) => {
-  const { isOver, setNodeRef } = useDroppable({ id });
+  const { isOver, setNodeRef } = useDroppable({ id, data: { type: 'column' } });
 
   return (
     <div
@@ -91,12 +108,18 @@ export const KanbanCard = ({
   isOpen,
   dragDisabled = false,
 }: KanbanCardProps) => {
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useDraggable({
-      id,
-      data: { index, parent },
-      disabled: dragDisabled,
-    });
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id,
+    data: { type: 'card', index, parent },
+    disabled: dragDisabled,
+  });
 
   // Combine DnD ref and forwarded ref
   const combinedRef = (node: HTMLDivElement | null) => {
@@ -125,9 +148,8 @@ export const KanbanCard = ({
       onKeyDown={onKeyDown}
       style={{
         zIndex: isDragging ? 1000 : 1,
-        transform: transform
-          ? `translateX(${transform.x}px) translateY(${transform.y}px)`
-          : 'none',
+        transform: CSS.Translate.toString(transform) ?? 'none',
+        transition,
       }}
     >
       {children ?? <p className="m-0 font-medium text-sm">{name}</p>}
@@ -136,12 +158,20 @@ export const KanbanCard = ({
 };
 
 export type KanbanCardsProps = {
+  /** Ids of the cards rendered as children, in order. */
+  items: UniqueIdentifier[];
   children: ReactNode;
   className?: string;
 };
 
-export const KanbanCards = ({ children, className }: KanbanCardsProps) => (
-  <div className={cn('flex flex-1 flex-col', className)}>{children}</div>
+export const KanbanCards = ({
+  items,
+  children,
+  className,
+}: KanbanCardsProps) => (
+  <SortableContext items={items} strategy={verticalListSortingStrategy}>
+    <div className={cn('flex flex-1 flex-col', className)}>{children}</div>
+  </SortableContext>
 );
 
 export type KanbanHeaderProps =
@@ -259,15 +289,55 @@ const restrictToFirstScrollableAncestorCustom: Modifier = (args) => {
   );
 };
 
+const typeOf = (
+  args: Parameters<CollisionDetection>[0],
+  id: UniqueIdentifier
+) =>
+  args.droppableContainers.find((c) => c.id === id)?.data.current?.type as
+    | 'card'
+    | 'column'
+    | undefined;
+
+/**
+ * Resolve a drag to a card wherever possible, so a drop always has a slot.
+ * The column under the pointer decides where the card is going; within it,
+ * the card under the pointer wins, else the nearest card (over the header
+ * that's the first, below the last card the last). Only an empty column is
+ * reported as the column itself.
+ */
+export const cardsFirstCollision: CollisionDetection = (args) => {
+  const underPointer = pointerWithin(args);
+  const hits = underPointer.length > 0 ? underPointer : rectIntersection(args);
+
+  const card = hits.find((hit) => typeOf(args, hit.id) === 'card');
+  if (card) return [card];
+
+  const column = hits.find((hit) => typeOf(args, hit.id) === 'column');
+  if (!column) return [];
+
+  const cardsInColumn = args.droppableContainers.filter(
+    (c) =>
+      c.data.current?.type === 'card' && c.data.current.parent === column.id
+  );
+  if (cardsInColumn.length === 0) return [column];
+  return closestCenter({ ...args, droppableContainers: cardsInColumn });
+};
+
 export type KanbanProviderProps = {
   children: ReactNode;
+  onDragStart?: (event: DragStartEvent) => void;
+  onDragOver?: (event: DragOverEvent) => void;
   onDragEnd: (event: DragEndEvent) => void;
+  onDragCancel?: () => void;
   className?: string;
 };
 
 export const KanbanProvider = ({
   children,
+  onDragStart,
+  onDragOver,
   onDragEnd,
+  onDragCancel,
   className,
 }: KanbanProviderProps) => {
   const sensors = useSensors(
@@ -278,8 +348,11 @@ export const KanbanProvider = ({
 
   return (
     <DndContext
-      collisionDetection={rectIntersection}
+      collisionDetection={cardsFirstCollision}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
       onDragEnd={onDragEnd}
+      onDragCancel={onDragCancel}
       sensors={sensors}
       modifiers={[restrictToFirstScrollableAncestorCustom]}
     >

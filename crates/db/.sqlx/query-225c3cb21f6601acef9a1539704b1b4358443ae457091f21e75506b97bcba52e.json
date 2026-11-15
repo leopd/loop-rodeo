@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tasks\n               SET status = $2, updated_at = CURRENT_TIMESTAMP,\n                   position = CASE WHEN status = $2 THEN position ELSE\n                       (SELECT COALESCE(MIN(t.position) - 1, 0) FROM tasks t\n                        WHERE t.project_id = tasks.project_id AND t.status = $2) END\n               WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "225c3cb21f6601acef9a1539704b1b4358443ae457091f21e75506b97bcba52e"
+}

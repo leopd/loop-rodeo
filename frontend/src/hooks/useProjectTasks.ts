@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useJsonPatchWsStream } from './useJsonPatchWsStream';
+import { compareBoardOrder } from '@/utils/kanbanBoard';
 import type { TaskStatus, TaskWithAttemptStatus } from 'shared/types';
 
 type TasksState = {
@@ -54,11 +55,7 @@ export const useProjectTasks = (projectId: string): UseProjectTasksResult => {
     );
 
     (Object.values(byStatus) as TaskWithAttemptStatus[][]).forEach((list) => {
-      list.sort(
-        (a, b) =>
-          new Date(b.created_at as string).getTime() -
-          new Date(a.created_at as string).getTime()
-      );
+      list.sort(compareBoardOrder);
     });
 
     return { tasks: sorted, tasksById: merged, tasksByStatus: byStatus };
