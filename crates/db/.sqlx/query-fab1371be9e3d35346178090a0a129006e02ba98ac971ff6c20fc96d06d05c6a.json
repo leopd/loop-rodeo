@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE projects\n                   SET sort_order = $2\n                   WHERE id = $1 AND sort_order != $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fab1371be9e3d35346178090a0a129006e02ba98ac971ff6c20fc96d06d05c6a"
+}

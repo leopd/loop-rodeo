@@ -12,7 +12,8 @@
   },
   "errors": {
     "fetchFailed": "プロジェクトの取得に失敗しました",
-    "deleteFailed": "プロジェクトの削除に失敗しました"
+    "deleteFailed": "プロジェクトの削除に失敗しました",
+    "reorderFailed": "プロジェクトの新しい並び順を保存できませんでした"
   },
   "empty": {
     "title": "プロジェクトがありません",

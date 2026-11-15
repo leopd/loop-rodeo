@@ -249,6 +249,9 @@ impl IntoResponse for ApiError {
                 ErrorInfo::not_found("ProjectError", "Project not found.")
             }
             ApiError::Project(ProjectError::CreateFailed(_)) => ErrorInfo::internal("ProjectError"),
+            ApiError::Project(ProjectError::InvalidOrder(msg)) => {
+                ErrorInfo::bad_request("ProjectError", msg.clone())
+            }
 
             ApiError::Repo(RepoError::Database(_)) => ErrorInfo::internal("RepoError"),
             ApiError::Repo(RepoError::NotFound) => {

@@ -10,16 +10,18 @@ use axum::{
     http::StatusCode,
     middleware::from_fn_with_state,
     response::{IntoResponse, Json as ResponseJson},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use db::models::{
-    project::{CreateProject, Project, ProjectError, SearchResult, UpdateProject},
+    project::{CreateProject, Project, ProjectError, ReorderProjects, SearchResult, UpdateProject},
     project_repo::{CreateProjectRepo, ProjectRepo},
     repo::Repo,
 };
 use deployment::Deployment;
 use futures_util::{SinkExt, StreamExt, TryStreamExt};
-use services::services::{file_search::SearchQuery, project::ProjectServiceError};
+use services::services::{
+    events::patches::project_patch, file_search::SearchQuery, project::ProjectServiceError,
+};
 use utils::response::ApiResponse;
 use uuid::Uuid;
 
@@ -29,6 +31,22 @@ pub async fn get_projects(
     State(deployment): State<DeploymentImpl>,
 ) -> Result<ResponseJson<ApiResponse<Vec<Project>>>, ApiError> {
     let projects = Project::find_all(&deployment.db().pool).await?;
+    Ok(ResponseJson(ApiResponse::success(projects)))
+}
+
+pub async fn reorder_projects(
+    State(deployment): State<DeploymentImpl>,
+    Json(payload): Json<ReorderProjects>,
+) -> Result<ResponseJson<ApiResponse<Vec<Project>>>, ApiError> {
+    let projects = Project::reorder(&deployment.db().pool, &payload.project_ids).await?;
+
+    // The update hook has already streamed each moved row on its own; follow
+    // up with the whole committed order so clients settle in one update.
+    deployment
+        .events()
+        .msg_store()
+        .push_patch(project_patch::replace_all(&projects));
+
     Ok(ResponseJson(ApiResponse::success(projects)))
 }
 
@@ -456,6 +474,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
             "/{project_id}/repositories/{repo_id}",
             get(get_project_repository).delete(delete_project_repository),
         )
+        .route("/order", put(reorder_projects))
         .route("/stream/ws", get(stream_projects_ws))
         .nest("/{id}", project_id_router);
 

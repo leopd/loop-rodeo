@@ -31,6 +31,7 @@ import {
   TagSearchParams,
   TaskWithAttemptStatus,
   UpdateProject,
+  ReorderProjects,
   UpdateTask,
   UpdateTag,
   UserSystemInfo,
@@ -265,6 +266,16 @@ export const projectsApi = {
       method: 'DELETE',
     });
     return handleApiResponse<void>(response);
+  },
+
+  /** Save the display order; `projectIds` lists every project, first to last. */
+  reorder: async (projectIds: string[]): Promise<Project[]> => {
+    const body: ReorderProjects = { project_ids: projectIds };
+    const response = await makeRequest('/api/projects/order', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    return handleApiResponse<Project[]>(response);
   },
 
   openEditor: async (
@@ -975,9 +986,7 @@ export const configApi = {
    */
   getModelDiscoveryStreamUrl: (): string => '/api/agents/models/discover/ws',
   /** Accept a finished run: backs up the models file and applies the result. */
-  applyDiscoveredModels: async (
-    runId: string
-  ): Promise<DiscoverySummary> => {
+  applyDiscoveredModels: async (runId: string): Promise<DiscoverySummary> => {
     const response = await makeRequest('/api/agents/models/apply', {
       method: 'POST',
       body: JSON.stringify({ run_id: runId }),

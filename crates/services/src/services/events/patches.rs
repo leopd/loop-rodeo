@@ -87,6 +87,26 @@ pub mod project_patch {
                 .expect("Project path should be valid"),
         })])
     }
+
+    /// Create patch replacing the whole project collection in one step
+    pub fn replace_all(projects: &[Project]) -> Patch {
+        let projects_map: serde_json::Map<String, serde_json::Value> = projects
+            .iter()
+            .map(|project| {
+                (
+                    project.id.to_string(),
+                    serde_json::to_value(project).expect("Project serialization should not fail"),
+                )
+            })
+            .collect();
+
+        Patch(vec![PatchOperation::Replace(ReplaceOperation {
+            path: "/projects"
+                .try_into()
+                .expect("Projects path should be valid"),
+            value: serde_json::Value::Object(projects_map),
+        })])
+    }
 }
 
 /// Helper functions for creating execution process-specific patches
@@ -212,5 +232,53 @@ pub mod scratch_patch {
                 "deleted": true
             }),
         })])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+
+    use super::*;
+
+    fn project(name: &str, sort_order: i64) -> Project {
+        Project {
+            id: Uuid::new_v4(),
+            name: name.to_string(),
+            default_agent_working_dir: None,
+            remote_project_id: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            sort_order,
+        }
+    }
+
+    #[test]
+    fn project_replace_all_swaps_the_whole_collection_in_one_operation() {
+        let a = project("a", 0);
+        let b = project("b", 1);
+
+        let patch = project_patch::replace_all(&[a.clone(), b.clone()]);
+
+        let json = serde_json::to_value(&patch).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([{
+                "op": "replace",
+                "path": "/projects",
+                "value": {
+                    a.id.to_string(): serde_json::to_value(&a).unwrap(),
+                    b.id.to_string(): serde_json::to_value(&b).unwrap(),
+                },
+            }])
+        );
+    }
+
+    #[test]
+    fn project_replace_all_of_nothing_clears_the_collection() {
+        let json = serde_json::to_value(project_patch::replace_all(&[])).unwrap();
+
+        assert_eq!(json[0]["path"], "/projects");
+        assert_eq!(json[0]["value"], serde_json::json!({}));
     }
 }

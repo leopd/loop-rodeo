@@ -12,7 +12,8 @@
   },
   "errors": {
     "fetchFailed": "Error al cargar proyectos",
-    "deleteFailed": "Error al eliminar el proyecto"
+    "deleteFailed": "Error al eliminar el proyecto",
+    "reorderFailed": "No se pudo guardar el nuevo orden de los proyectos"
   },
   "empty": {
     "title": "Aún no hay proyectos",

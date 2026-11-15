@@ -12,7 +12,8 @@
   },
   "errors": {
     "fetchFailed": "Failed to fetch projects",
-    "deleteFailed": "Failed to delete project"
+    "deleteFailed": "Failed to delete project",
+    "reorderFailed": "Couldn't save the new project order"
   },
   "empty": {
     "title": "No projects yet",

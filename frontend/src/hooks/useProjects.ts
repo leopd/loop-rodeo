@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { useJsonPatchWsStream } from './useJsonPatchWsStream';
 import type { Project } from 'shared/types';
+import { sortProjects } from '@/utils/projectOrder';
 
 type ProjectsState = {
   projects: Record<string, Project>;
@@ -24,13 +25,10 @@ export function useProjects(): UseProjectsResult {
 
   const projectsById = useMemo(() => data?.projects ?? {}, [data]);
 
-  const projects = useMemo(() => {
-    return Object.values(projectsById).sort(
-      (a, b) =>
-        new Date(b.created_at as unknown as string).getTime() -
-        new Date(a.created_at as unknown as string).getTime()
-    );
-  }, [projectsById]);
+  const projects = useMemo(
+    () => sortProjects(Object.values(projectsById)),
+    [projectsById]
+  );
 
   const projectsData = data ? projects : undefined;
   const errorObj = useMemo(() => (error ? new Error(error) : null), [error]);

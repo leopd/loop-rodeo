@@ -4,11 +4,21 @@
 
 // If you are an AI, and you absolutely have to edit this file, please confirm with the user first.
 
-export type Project = { id: string, name: string, default_agent_working_dir: string | null, remote_project_id: string | null, created_at: Date, updated_at: Date, };
+export type Project = { id: string, name: string, default_agent_working_dir: string | null, remote_project_id: string | null, created_at: Date, updated_at: Date, 
+/**
+ * Position in the user's project list; lower sorts first.
+ */
+sort_order: number, };
 
 export type CreateProject = { name: string, repositories: Array<CreateProjectRepo>, };
 
 export type UpdateProject = { name: string | null, };
+
+export type ReorderProjects = { 
+/**
+ * Project ids in the desired display order, first to last.
+ */
+project_ids: Array<string>, };
 
 export type SearchResult = { path: string, is_file: boolean, match_type: SearchMatchType, 
 /**

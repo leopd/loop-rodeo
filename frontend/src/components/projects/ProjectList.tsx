@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -8,9 +8,30 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Project } from 'shared/types';
 import { ProjectFormDialog } from '@/components/dialogs/projects/ProjectFormDialog';
 import { AlertCircle, Loader2, Plus } from 'lucide-react';
-import ProjectCard from '@/components/projects/ProjectCard.tsx';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+} from '@dnd-kit/sortable';
+import { SortableProjectCard } from '@/components/projects/SortableProjectCard';
 import { useKeyCreate, Scope } from '@/keyboard';
 import { useProjects } from '@/hooks/useProjects';
+import { useProjectReorder } from '@/hooks/useProjectReorder';
+
+/**
+ * How far (px) the pointer must move before a press on a card becomes a drag.
+ * Anything shorter is a click, which opens the project.
+ */
+export const DRAG_ACTIVATION_DISTANCE = 5;
 
 export function ProjectList() {
   const navigate = useNavigate();
@@ -18,6 +39,31 @@ export function ProjectList() {
   const { projects, isLoading, error: projectsError } = useProjects();
   const [error, setError] = useState('');
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
+
+  const handleReorderError = useCallback(
+    (err: unknown) => {
+      console.error('Failed to reorder projects:', err);
+      setError(t('errors.reorderFailed'));
+    },
+    [t]
+  );
+  const { orderedProjects, moveProject } = useProjectReorder(
+    projects,
+    handleReorderError
+  );
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: DRAG_ACTIVATION_DISTANCE },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
+
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over) moveProject(String(active.id), String(over.id));
+  };
 
   const handleCreateProject = async () => {
     try {
@@ -43,9 +89,9 @@ export function ProjectList() {
     }
 
     if (!focusedProjectId || !projects.some((p) => p.id === focusedProjectId)) {
-      setFocusedProjectId(projects[0].id);
+      setFocusedProjectId(orderedProjects[0].id);
     }
-  }, [projects, focusedProjectId]);
+  }, [projects, orderedProjects, focusedProjectId]);
 
   return (
     <div className="space-y-6 p-8 pb-16 md:pb-8 h-full overflow-auto">
@@ -91,17 +137,28 @@ export function ProjectList() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {projects.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              isFocused={focusedProjectId === project.id}
-              setError={setError}
-              onEdit={handleEditProject}
-            />
-          ))}
-        </div>
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+        >
+          <SortableContext
+            items={orderedProjects.map((p) => p.id)}
+            strategy={rectSortingStrategy}
+          >
+            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+              {orderedProjects.map((project) => (
+                <SortableProjectCard
+                  key={project.id}
+                  project={project}
+                  isFocused={focusedProjectId === project.id}
+                  setError={setError}
+                  onEdit={handleEditProject}
+                />
+              ))}
+            </div>
+          </SortableContext>
+        </DndContext>
       )}
     </div>
   );
