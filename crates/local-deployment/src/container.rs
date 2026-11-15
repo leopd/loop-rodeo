@@ -1274,16 +1274,22 @@ impl ContainerService for LocalContainerService {
             }
         }
 
-        {
+        // Note what happened, but finish the teardown either way. The DB row is
+        // already marked terminal above, so bailing out here would leave the
+        // MsgStore open on a process the rest of the system believes is dead:
+        // `stream_normalized_logs` would keep serving a stream that never sends
+        // `Finished`, and the attempt's conversation would spin on "Loading
+        // History" forever.
+        let kill_result = {
             let mut child_guard = child.write().await;
-            if let Err(e) = command::kill_process_group(&mut child_guard).await {
-                tracing::error!(
-                    "Failed to stop execution process {}: {}",
-                    execution_process.id,
-                    e
-                );
-                return Err(e);
-            }
+            command::kill_process_group(&mut child_guard).await
+        };
+        if let Err(e) = &kill_result {
+            tracing::error!(
+                "Failed to stop execution process {}: {} (continuing teardown)",
+                execution_process.id,
+                e
+            );
         }
         self.remove_child_from_store(&execution_process.id).await;
 
@@ -1308,13 +1314,15 @@ impl ContainerService for LocalContainerService {
             tracing::error!("Failed to update task status to InReview: {e}");
         }
 
+        // Record after-head commit OID (best-effort)
+        self.update_after_head_commits(execution_process.id).await;
+
+        kill_result?;
+
         tracing::debug!(
             "Execution process {} stopped successfully",
             execution_process.id
         );
-
-        // Record after-head commit OID (best-effort)
-        self.update_after_head_commits(execution_process.id).await;
 
         Ok(())
     }

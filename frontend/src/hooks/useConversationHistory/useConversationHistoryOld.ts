@@ -9,6 +9,7 @@ import {
 import { useExecutionProcessesContext } from '@/contexts/ExecutionProcessesContext';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { streamJsonPatchEntries } from '@/utils/streamJsonPatchEntries';
+import { streamEntriesUntilIdle } from '@/utils/streamEntriesUntilIdle';
 import type {
   AddEntryType,
   ExecutionProcessStateStore,
@@ -18,11 +19,18 @@ import type {
   UseConversationHistoryResult,
 } from './types';
 import {
+  HISTORIC_LOG_STALL_TIMEOUT_MS,
   makeLoadingPatch,
   MIN_INITIAL_ENTRIES,
   nextActionPatch,
+  PARTIAL_EMIT_THROTTLE_MS,
   REMAINING_BATCH_SIZE,
 } from './constants';
+
+const logStreamUrl = (executionProcess: ExecutionProcess) =>
+  executionProcess.executor_action.typ.type === 'ScriptRequest'
+    ? `/api/execution-processes/${executionProcess.id}/raw-logs/ws`
+    : `/api/execution-processes/${executionProcess.id}/normalized-logs/ws`;
 
 export const useConversationHistoryOld = ({
   attempt,
@@ -57,32 +65,25 @@ export const useConversationHistoryOld = ({
     );
   }, [executionProcessesRaw]);
 
-  const loadEntriesForHistoricExecutionProcess = (
-    executionProcess: ExecutionProcess
+  const loadEntriesForHistoricExecutionProcess = async (
+    executionProcess: ExecutionProcess,
+    onPartialEntries?: (entries: PatchType[]) => void
   ) => {
-    let url = '';
-    if (executionProcess.executor_action.typ.type === 'ScriptRequest') {
-      url = `/api/execution-processes/${executionProcess.id}/raw-logs/ws`;
-    } else {
-      url = `/api/execution-processes/${executionProcess.id}/normalized-logs/ws`;
+    const { entries, reason } = await streamEntriesUntilIdle<PatchType>({
+      url: logStreamUrl(executionProcess),
+      stallTimeoutMs: HISTORIC_LOG_STALL_TIMEOUT_MS,
+      onEntries: onPartialEntries,
+    });
+
+    if (reason !== 'finished') {
+      // Whatever arrived is still worth showing — this process is one of many,
+      // and the alternative is holding up the whole conversation.
+      console.warn(
+        `Log stream for execution process ${executionProcess.id} ended early (${reason}); showing the ${entries.length} entries received`
+      );
     }
 
-    return new Promise<PatchType[]>((resolve) => {
-      const controller = streamJsonPatchEntries<PatchType>(url, {
-        onFinished: (allEntries) => {
-          controller.close();
-          resolve(allEntries);
-        },
-        onError: (err) => {
-          console.warn(
-            `Error loading entries for historic execution process ${executionProcess.id}`,
-            err
-          );
-          controller.close();
-          resolve([]);
-        },
-      });
-    });
+    return entries;
   };
 
   const getLiveExecutionProcess = (
@@ -434,8 +435,10 @@ export const useConversationHistoryOld = ({
     [loadRunningAndEmit]
   );
 
-  const loadInitialEntries =
-    useCallback(async (): Promise<ExecutionProcessStateStore> => {
+  const loadInitialEntries = useCallback(
+    async (
+      isCancelled: () => boolean = () => false
+    ): Promise<ExecutionProcessStateStore> => {
       const localDisplayedExecutionProcesses: ExecutionProcessStateStore = {};
 
       if (!executionProcesses?.current) return localDisplayedExecutionProcesses;
@@ -446,8 +449,33 @@ export const useConversationHistoryOld = ({
         if (executionProcess.status === ExecutionProcessStatus.running)
           continue;
 
-        const entries =
-          await loadEntriesForHistoricExecutionProcess(executionProcess);
+        // Show this process's entries as they arrive rather than only once its
+        // stream terminates. The newest process is loaded first, and if it is
+        // the one that never terminates, waiting for it would hold back the
+        // entire conversation — including every older process behind it.
+        let lastEmittedAt = 0;
+        const publishPartialEntries = (entries: PatchType[]) => {
+          if (isCancelled()) return;
+          const now = Date.now();
+          if (now - lastEmittedAt < PARTIAL_EMIT_THROTTLE_MS) return;
+          lastEmittedAt = now;
+
+          const entriesWithKey = entries.map((e, idx) =>
+            patchWithKey(e, executionProcess.id, idx)
+          );
+          mergeIntoDisplayed((state) => {
+            state[executionProcess.id] = {
+              executionProcess,
+              entries: entriesWithKey,
+            };
+          });
+          emitEntries(displayedExecutionProcesses.current, 'initial', false);
+        };
+
+        const entries = await loadEntriesForHistoricExecutionProcess(
+          executionProcess,
+          publishPartialEntries
+        );
         const entriesWithKey = entries.map((e, idx) =>
           patchWithKey(e, executionProcess.id, idx)
         );
@@ -466,7 +494,9 @@ export const useConversationHistoryOld = ({
       }
 
       return localDisplayedExecutionProcesses;
-    }, [executionProcesses]);
+    },
+    [executionProcesses, emitEntries]
+  );
 
   const loadRemainingEntriesInBatches = useCallback(
     async (batchSize: number): Promise<boolean> => {
@@ -547,7 +577,7 @@ export const useConversationHistoryOld = ({
         return;
 
       // Initial entries
-      const allInitialEntries = await loadInitialEntries();
+      const allInitialEntries = await loadInitialEntries(() => cancelled);
       if (cancelled) return;
       mergeIntoDisplayed((state) => {
         Object.assign(state, allInitialEntries);

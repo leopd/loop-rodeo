@@ -58,6 +58,36 @@ use crate::services::{
 };
 pub type ContainerRef = String;
 
+/// How long a log stream for an already-finished execution may keep following
+/// its in-memory store before it is terminated regardless.
+const FINISHED_LOG_TAIL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Stop an in-memory log stream from outliving the execution it belongs to.
+///
+/// The store-backed branches of the log endpoints are open-ended by design:
+/// they follow a live `MsgStore` and only complete once something pushes
+/// `Finished` into it. That makes them a trap for a process the DB already
+/// calls finished but whose store was left open — a kill that failed to land,
+/// a finalization that never completed. Clients wait for a terminator that
+/// nobody is going to send, which is how an attempt's conversation ends up
+/// spinning on "Loading History" indefinitely.
+///
+/// For a finished execution, give the tail a short grace period — a stop can
+/// still be flushing the agent's last output while the row already reads
+/// `killed` — and then end the stream so the caller can append its `Finished`.
+fn bound_finished_log_stream(
+    stream: BoxStream<'static, Result<LogMsg, std::io::Error>>,
+    is_running: bool,
+) -> BoxStream<'static, Result<LogMsg, std::io::Error>> {
+    if is_running {
+        return stream;
+    }
+
+    stream
+        .take_until(tokio::time::sleep(FINISHED_LOG_TAIL_GRACE))
+        .boxed()
+}
+
 #[derive(Debug, Error)]
 pub enum ContainerError {
     #[error(transparent)]
@@ -757,22 +787,47 @@ pub trait ContainerService {
         }
     }
 
+    /// Whether the DB still considers this execution to be running.
+    ///
+    /// Used to decide whether a log stream is allowed to stay open. See
+    /// [`bound_finished_log_stream`].
+    async fn execution_is_running(&self, id: &Uuid) -> bool {
+        match ExecutionProcess::find_by_id(&self.db().pool, *id).await {
+            Ok(Some(process)) => process.status == ExecutionProcessStatus::Running,
+            Ok(None) => false,
+            Err(e) => {
+                tracing::warn!("Failed to read status of execution process {}: {}", id, e);
+                // Assume it's live: a transient DB error shouldn't cut short the
+                // logs of an agent that is still working.
+                true
+            }
+        }
+    }
+
     async fn stream_raw_logs(
         &self,
         id: &Uuid,
     ) -> Option<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>> {
         if let Some(store) = self.get_msg_store_by_id(id).await {
             // First try in-memory store
+            let is_running = self.execution_is_running(id).await;
             return Some(
-                store
-                    .history_plus_stream()
-                    .filter(|msg| {
-                        future::ready(matches!(
-                            msg,
-                            Ok(LogMsg::Stdout(..) | LogMsg::Stderr(..) | LogMsg::Finished)
-                        ))
-                    })
-                    .boxed(),
+                bound_finished_log_stream(
+                    store
+                        .history_plus_stream()
+                        .filter(|msg| {
+                            future::ready(matches!(
+                                msg,
+                                Ok(LogMsg::Stdout(..) | LogMsg::Stderr(..))
+                            ))
+                        })
+                        .boxed(),
+                    is_running,
+                )
+                .chain(futures::stream::once(async {
+                    Ok::<_, std::io::Error>(LogMsg::Finished)
+                }))
+                .boxed(),
             );
         } else {
             // Fallback: load from DB and create direct stream
@@ -814,14 +869,19 @@ pub trait ContainerService {
     ) -> Option<futures::stream::BoxStream<'static, Result<LogMsg, std::io::Error>>> {
         // First try in-memory store (existing behavior)
         if let Some(store) = self.get_msg_store_by_id(id).await {
+            let is_running = self.execution_is_running(id).await;
             Some(
-                store
-                    .history_plus_stream() // BoxStream<Result<LogMsg, io::Error>>
-                    .filter(|msg| future::ready(matches!(msg, Ok(LogMsg::JsonPatch(..)))))
-                    .chain(futures::stream::once(async {
-                        Ok::<_, std::io::Error>(LogMsg::Finished)
-                    }))
-                    .boxed(),
+                bound_finished_log_stream(
+                    store
+                        .history_plus_stream() // BoxStream<Result<LogMsg, io::Error>>
+                        .filter(|msg| future::ready(matches!(msg, Ok(LogMsg::JsonPatch(..)))))
+                        .boxed(),
+                    is_running,
+                )
+                .chain(futures::stream::once(async {
+                    Ok::<_, std::io::Error>(LogMsg::Finished)
+                }))
+                .boxed(),
             )
         } else {
             // Fallback: load from DB and normalize
