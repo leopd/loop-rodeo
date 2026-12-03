@@ -17,6 +17,7 @@ export function makeTask(
     updated_at: '2026-01-01T00:00:00Z',
     has_in_progress_attempt: false,
     last_attempt_failed: false,
+    has_scheduled_follow_up: false,
     executor: 'CLAUDE_CODE',
     ...overrides,
   };

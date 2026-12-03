@@ -938,6 +938,7 @@ export const Actions = {
           ...task,
           has_in_progress_attempt: false,
           last_attempt_failed: false,
+          has_scheduled_follow_up: false,
           executor: '',
         },
         repoId,

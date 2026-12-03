@@ -62,8 +62,14 @@ import { queueApi } from '@/lib/api';
 import { imagesApi, attemptsApi } from '@/lib/api';
 import { PrCommentsDialog } from '@/components/dialogs/tasks/PrCommentsDialog';
 import type { NormalizedComment } from '@/components/ui/wysiwyg/nodes/pr-comment-node';
-import type { Session } from 'shared/types';
+import type { ScheduledFollowUp, Session } from 'shared/types';
 import { buildAgentPrompt } from '@/utils/promptMessage';
+import {
+  SCHEDULED_FOLLOW_UP_KEY,
+  useScheduledFollowUp,
+} from '@/hooks/useScheduledFollowUp';
+import { ScheduleSendButton } from '@/components/tasks/ScheduleSendButton';
+import { ScheduledSendStatus } from '@/components/tasks/ScheduledSendStatus';
 
 interface TaskFollowUpSectionProps {
   task: TaskWithAttemptStatus;
@@ -296,6 +302,16 @@ export function TaskFollowUpSection({
 
   const isQueueLoading = queueMutation.isPending || cancelMutation.isPending;
 
+  // A message scheduled to be sent at a future time (stored server side)
+  const {
+    scheduled,
+    isScheduleLoading,
+    schedule,
+    cancel: cancelSchedule,
+    cancelInBackground: cancelScheduleInBackground,
+    refresh: refreshSchedule,
+  } = useScheduledFollowUp(sessionId);
+
   // Track previous process count to detect new processes
   const prevProcessCountRef = useRef(processes.length);
 
@@ -309,12 +325,14 @@ export function TaskFollowUpSection({
     // Refresh when execution stops
     if (!isAttemptRunning) {
       refreshQueueStatus();
+      refreshSchedule();
       return;
     }
 
     // Refresh when a new process starts (could be queued message consumption or follow-up)
     if (processes.length > prevCount) {
       refreshQueueStatus();
+      refreshSchedule();
       // Re-sync local message from current scratch state
       // If scratch was deleted, scratchData will be undefined, so localMessage becomes ''
       setLocalMessage(scratchData?.message ?? '');
@@ -324,12 +342,17 @@ export function TaskFollowUpSection({
     workspaceId,
     processes.length,
     refreshQueueStatus,
+    refreshSchedule,
     scratchData?.message,
   ]);
 
   // When queued, display the queued message content so user can edit it
   const displayMessage =
-    isQueued && queuedMessage ? queuedMessage.data.message : localMessage;
+    isQueued && queuedMessage
+      ? queuedMessage.data.message
+      : scheduled
+        ? scheduled.prompt
+        : localMessage;
 
   // Check if there's a pending approval - users shouldn't be able to type during approvals
   const { entries } = useEntries();
@@ -464,10 +487,48 @@ export function TaskFollowUpSection({
     saveToScratch,
   ]);
 
+  // Handler to schedule the current message to be sent at a future time
+  const handleScheduleMessage = useCallback(
+    async (scheduledFor: Date) => {
+      if (!latestProfileId) return;
+
+      // Save immediately so a pending debounced save can't race the schedule
+      cancelDebouncedSave();
+      await saveToScratch(localMessage, selectedVariant);
+
+      const { prompt } = buildAgentPrompt(
+        localMessage,
+        [
+          conflictResolutionInstructions,
+          clickedMarkdown,
+          reviewMarkdown,
+        ].filter(Boolean)
+      );
+      await schedule(
+        prompt,
+        { executor: latestProfileId.executor, variant: selectedVariant },
+        scheduledFor
+      );
+    },
+    [
+      localMessage,
+      conflictResolutionInstructions,
+      reviewMarkdown,
+      clickedMarkdown,
+      latestProfileId,
+      selectedVariant,
+      schedule,
+      cancelDebouncedSave,
+      saveToScratch,
+    ]
+  );
+
   // Keyboard shortcut handler - send follow-up or queue depending on state
   const handleSubmitShortcut = useCallback(
     (e?: KeyboardEvent) => {
       e?.preventDefault();
+      // Edit or cancel the scheduled send first; don't send around it
+      if (scheduled) return;
       if (isAttemptRunning) {
         // When running, CMD+Enter queues the message (if not already queued)
         if (!isQueued) {
@@ -477,7 +538,7 @@ export function TaskFollowUpSection({
         onSendFollowUp();
       }
     },
-    [isAttemptRunning, isQueued, handleQueueMessage, onSendFollowUp]
+    [isAttemptRunning, isQueued, scheduled, handleQueueMessage, onSendFollowUp]
   );
 
   // Ref to access setFollowUpMessage without adding it as a dependency
@@ -505,6 +566,18 @@ export function TaskFollowUpSection({
     return { isQueued: queued, queuedMessage: message };
   }, [queryClient, sessionId]);
 
+  // If a send is scheduled, cancel it and return its message so an edit can
+  // build on it (same as editing a queued message). Null if nothing scheduled.
+  const takeOverScheduledMessage = useCallback((): string | null => {
+    const current = queryClient.getQueryData<ScheduledFollowUp | null>([
+      SCHEDULED_FOLLOW_UP_KEY,
+      sessionId,
+    ]);
+    if (!current) return null;
+    cancelScheduleInBackground();
+    return current.prompt;
+  }, [queryClient, sessionId, cancelScheduleInBackground]);
+
   // Handle image paste - upload to container and insert markdown
   const handlePasteFiles = useCallback(
     async (files: File[]) => {
@@ -521,7 +594,14 @@ export function TaskFollowUpSection({
             isQueued: currentlyQueued,
             queuedMessage: currentQueuedMessage,
           } = getQueueState();
-          if (currentlyQueued && currentQueuedMessage) {
+          const scheduledBase = takeOverScheduledMessage();
+          if (scheduledBase !== null) {
+            const newMessage = scheduledBase
+              ? `${scheduledBase}\n\n${imageMarkdown}`
+              : imageMarkdown;
+            setLocalMessage(newMessage);
+            setFollowUpMessageRef.current(newMessage);
+          } else if (currentlyQueued && currentQueuedMessage) {
             cancelMutation.mutate();
             const base = currentQueuedMessage.data.message;
             const newMessage = base
@@ -543,7 +623,7 @@ export function TaskFollowUpSection({
         }
       }
     },
-    [workspaceId, getQueueState, cancelMutation]
+    [workspaceId, getQueueState, cancelMutation, takeOverScheduledMessage]
   );
 
   // Attachment button - file input ref and handlers
@@ -603,7 +683,14 @@ export function TaskFollowUpSection({
       // Same pattern as image paste
       const { isQueued: currentlyQueued, queuedMessage: currentQueuedMessage } =
         getQueueState();
-      if (currentlyQueued && currentQueuedMessage) {
+      const scheduledBase = takeOverScheduledMessage();
+      if (scheduledBase !== null) {
+        const newMessage = scheduledBase
+          ? `${scheduledBase}\n\n${markdown}`
+          : markdown;
+        setLocalMessage(newMessage);
+        setFollowUpMessageRef.current(newMessage);
+      } else if (currentlyQueued && currentQueuedMessage) {
         cancelMutation.mutate();
         const base = currentQueuedMessage.data.message;
         const newMessage = base ? `${base}\n\n${markdown}` : markdown;
@@ -617,7 +704,13 @@ export function TaskFollowUpSection({
         });
       }
     }
-  }, [workspaceId, getSelectedRepoId, getQueueState, cancelMutation]);
+  }, [
+    workspaceId,
+    getSelectedRepoId,
+    getQueueState,
+    cancelMutation,
+    takeOverScheduledMessage,
+  ]);
 
   // Stable onChange handler for WYSIWYGEditor
   const handleEditorChange = useCallback(
@@ -627,11 +720,22 @@ export function TaskFollowUpSection({
       if (currentlyQueued) {
         cancelMutation.mutate();
       }
+      // Likewise editing a scheduled message cancels the schedule
+      if (queryClient.getQueryData([SCHEDULED_FOLLOW_UP_KEY, sessionId])) {
+        cancelScheduleInBackground();
+      }
       setLocalMessage(value); // Immediate update for UI responsiveness
       setFollowUpMessageRef.current(value); // Debounced save to scratch
       if (followUpErrorRef.current) setFollowUpError(null);
     },
-    [setFollowUpError, getQueueState, cancelMutation]
+    [
+      setFollowUpError,
+      getQueueState,
+      cancelMutation,
+      queryClient,
+      sessionId,
+      cancelScheduleInBackground,
+    ]
   );
 
   // Memoize placeholder to avoid re-renders
@@ -870,6 +974,15 @@ export function TaskFollowUpSection({
             </DropdownMenu>
           )}
 
+          {scheduled && (
+            <ScheduledSendStatus
+              scheduledFor={scheduled.scheduled_for}
+              error={scheduled.last_error}
+              isLoading={isScheduleLoading}
+              onCancel={cancelSchedule}
+            />
+          )}
+
           {isAttemptRunning ? (
             <div className="flex items-center gap-2">
               {/* Queue/Cancel Queue button when running */}
@@ -927,7 +1040,7 @@ export function TaskFollowUpSection({
                 )}
               </Button>
             </div>
-          ) : (
+          ) : !scheduled ? (
             <div className="flex items-center gap-2">
               {comments.length > 0 && (
                 <Button
@@ -955,8 +1068,13 @@ export function TaskFollowUpSection({
                   </>
                 )}
               </Button>
+              <ScheduleSendButton
+                disabled={!canSendFollowUp || !isEditable}
+                isLoading={isScheduleLoading}
+                onSchedule={handleScheduleMessage}
+              />
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

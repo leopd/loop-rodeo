@@ -32,6 +32,7 @@ use executors::profile::ExecutorConfigs;
 use executors::{
     actions::{
         ExecutorAction, ExecutorActionType,
+        coding_agent_follow_up::CodingAgentFollowUpRequest,
         coding_agent_initial::CodingAgentInitialRequest,
         script::{ScriptContext, ScriptRequest, ScriptRequestLanguage},
     },
@@ -1220,6 +1221,81 @@ pub trait ContainerService {
         };
 
         Ok(execution_process)
+    }
+
+    /// Send a follow-up prompt to a session, continuing its latest agent
+    /// conversation or starting a fresh one if it has none.
+    ///
+    /// Shared by the follow-up route, queued messages and scheduled sends.
+    /// When `is_reset` is set the follow-up rewinds the agent's conversation to
+    /// the latest message (the caller is responsible for the matching git
+    /// reset).
+    async fn start_follow_up(
+        &self,
+        workspace: &Workspace,
+        session: &Session,
+        prompt: String,
+        executor_profile_id: &ExecutorProfileId,
+        is_reset: bool,
+    ) -> Result<ExecutionProcess, ContainerError> {
+        let pool = &self.db().pool;
+
+        // Validate executor matches session if session has prior executions
+        let expected_executor: Option<String> =
+            ExecutionProcess::latest_executor_profile_for_session(pool, session.id)
+                .await?
+                .map(|profile| profile.executor.to_string())
+                .or_else(|| session.executor.clone());
+
+        if let Some(expected) = expected_executor {
+            let actual = executor_profile_id.executor.to_string();
+            if expected != actual {
+                return Err(SessionError::ExecutorMismatch { expected, actual }.into());
+            }
+        }
+
+        if session.executor.is_none() {
+            Session::update_executor(pool, session.id, &executor_profile_id.executor.to_string())
+                .await?;
+        }
+
+        let latest_session_info =
+            CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
+
+        let repos = WorkspaceRepo::find_repos_for_workspace(pool, workspace.id).await?;
+        let cleanup_action = self.cleanup_actions_for_repos(&repos);
+
+        let working_dir = workspace
+            .agent_working_dir
+            .as_ref()
+            .filter(|dir| !dir.is_empty())
+            .cloned();
+
+        let action_type = if let Some(info) = latest_session_info {
+            ExecutorActionType::CodingAgentFollowUpRequest(CodingAgentFollowUpRequest {
+                prompt,
+                session_id: info.session_id,
+                reset_to_message_id: if is_reset { info.message_id } else { None },
+                executor_profile_id: executor_profile_id.clone(),
+                working_dir,
+            })
+        } else {
+            ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
+                prompt,
+                executor_profile_id: executor_profile_id.clone(),
+                working_dir,
+            })
+        };
+
+        let action = ExecutorAction::new(action_type, cleanup_action.map(Box::new));
+
+        self.start_execution(
+            workspace,
+            session,
+            &action,
+            &ExecutionProcessRunReason::CodingAgent,
+        )
+        .await
     }
 
     async fn start_execution(

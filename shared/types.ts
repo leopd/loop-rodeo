@@ -57,7 +57,11 @@ export type Task = { id: string, project_id: string, title: string, description:
  */
 position: number, created_at: string, updated_at: string, };
 
-export type TaskWithAttemptStatus = { has_in_progress_attempt: boolean, last_attempt_failed: boolean, executor: string, id: string, project_id: string, title: string, description: string | null, status: TaskStatus, parent_workspace_id: string | null, 
+export type TaskWithAttemptStatus = { has_in_progress_attempt: boolean, last_attempt_failed: boolean, 
+/**
+ * A follow-up message is scheduled to be sent to one of the task's sessions.
+ */
+has_scheduled_follow_up: boolean, executor: string, id: string, project_id: string, title: string, description: string | null, status: TaskStatus, parent_workspace_id: string | null, 
 /**
  * Order within the task's kanban column, lowest at the top. Only
  * comparable between tasks with the same project and status.
@@ -496,6 +500,12 @@ export type ShowcaseState = { seen_features: Array<string>, };
 export type SendMessageShortcut = "ModifierEnter" | "Enter";
 
 export type GitBranch = { name: string, is_current: boolean, is_remote: boolean, last_commit_date: Date, };
+
+export type ScheduledFollowUp = { session_id: string, prompt: string, executor_profile_id: ExecutorProfileId, scheduled_for: string, 
+/**
+ * Set when the scheduler tried to send the message and failed.
+ */
+last_error: string | null, created_at: string, };
 
 export type QueuedMessage = { 
 /**

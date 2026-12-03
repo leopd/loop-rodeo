@@ -8,6 +8,7 @@ pub mod migration_state;
 pub mod project;
 pub mod project_repo;
 pub mod repo;
+pub mod scheduled_follow_up;
 pub mod scratch;
 pub mod session;
 pub mod tag;

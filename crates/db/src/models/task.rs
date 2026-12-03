@@ -44,6 +44,8 @@ pub struct TaskWithAttemptStatus {
     pub task: Task,
     pub has_in_progress_attempt: bool,
     pub last_attempt_failed: bool,
+    /// A follow-up message is scheduled to be sent to one of the task's sessions.
+    pub has_scheduled_follow_up: bool,
     pub executor: String,
 }
 
@@ -231,6 +233,14 @@ impl Task {
   ) IN ('failed','killed') THEN 1 ELSE 0 END
                                  AS "last_attempt_failed!: i64",
 
+  CASE WHEN EXISTS (
+    SELECT 1
+      FROM workspaces w
+      JOIN sessions s ON s.workspace_id = w.id
+      JOIN scheduled_follow_ups sf ON sf.session_id = s.id
+     WHERE w.task_id = t.id
+  ) THEN 1 ELSE 0 END            AS "has_scheduled_follow_up!: i64",
+
   ( SELECT s.executor
       FROM workspaces w
       JOIN sessions s ON s.workspace_id = w.id
@@ -263,6 +273,7 @@ ORDER BY t.created_at DESC"#,
                 },
                 has_in_progress_attempt: rec.has_in_progress_attempt != 0,
                 last_attempt_failed: rec.last_attempt_failed != 0,
+                has_scheduled_follow_up: rec.has_scheduled_follow_up != 0,
                 executor: rec.executor,
             })
             .collect();

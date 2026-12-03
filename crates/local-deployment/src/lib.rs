@@ -21,6 +21,7 @@ use services::services::{
     queued_message::QueuedMessageService,
     remote_client::{RemoteClient, RemoteClientError},
     repo::RepoService,
+    scheduled_follow_up::ScheduledFollowUpService,
     worktree_manager::WorktreeManager,
 };
 use tokio::sync::RwLock;
@@ -204,6 +205,7 @@ impl Deployment for LocalDeployment {
             let rc = remote_client.clone().ok();
             PrMonitorService::spawn(db, analytics, container, rc).await;
         }
+        ScheduledFollowUpService::spawn(db.clone(), container.clone());
 
         let deployment = Self {
             config,

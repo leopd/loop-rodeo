@@ -81,6 +81,7 @@ import {
   TokenResponse,
   CurrentUserResponse,
   QueueStatus,
+  ScheduledFollowUp,
   PrCommentsResponse,
   MergeTaskAttemptRequest,
   PushTaskAttemptRequest,
@@ -1457,6 +1458,45 @@ export const queueApi = {
   getStatus: async (sessionId: string): Promise<QueueStatus> => {
     const response = await makeRequest(`/api/sessions/${sessionId}/queue`);
     return handleApiResponse<QueueStatus>(response);
+  },
+};
+
+// Schedule API for sending a follow-up message at a future time
+export const scheduleApi = {
+  /**
+   * Schedule a follow-up message, replacing any existing schedule for the session
+   */
+  schedule: async (
+    sessionId: string,
+    data: {
+      prompt: string;
+      executor_profile_id: ExecutorProfileId;
+      scheduled_for: string;
+    }
+  ): Promise<ScheduledFollowUp | null> => {
+    const response = await makeRequest(`/api/sessions/${sessionId}/schedule`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<ScheduledFollowUp | null>(response);
+  },
+
+  /**
+   * Cancel the scheduled follow-up message
+   */
+  cancel: async (sessionId: string): Promise<ScheduledFollowUp | null> => {
+    const response = await makeRequest(`/api/sessions/${sessionId}/schedule`, {
+      method: 'DELETE',
+    });
+    return handleApiResponse<ScheduledFollowUp | null>(response);
+  },
+
+  /**
+   * Get the scheduled follow-up message for a session, if any
+   */
+  get: async (sessionId: string): Promise<ScheduledFollowUp | null> => {
+    const response = await makeRequest(`/api/sessions/${sessionId}/schedule`);
+    return handleApiResponse<ScheduledFollowUp | null>(response);
   },
 };
 

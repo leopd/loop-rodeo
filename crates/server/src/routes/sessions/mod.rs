@@ -1,5 +1,6 @@
 pub mod queue;
 pub mod review;
+pub mod schedule;
 
 use axum::{
     Extension, Json, Router,
@@ -9,20 +10,13 @@ use axum::{
     routing::{get, post},
 };
 use db::models::{
-    coding_agent_turn::CodingAgentTurn,
-    execution_process::{ExecutionProcess, ExecutionProcessRunReason},
+    execution_process::ExecutionProcess,
     scratch::{Scratch, ScratchType},
     session::{CreateSession, Session, SessionError},
     workspace::{Workspace, WorkspaceError},
-    workspace_repo::WorkspaceRepo,
 };
 use deployment::Deployment;
-use executors::{
-    actions::{
-        ExecutorAction, ExecutorActionType, coding_agent_follow_up::CodingAgentFollowUpRequest,
-    },
-    profile::ExecutorProfileId,
-};
+use executors::profile::ExecutorProfileId;
 use serde::Deserialize;
 use services::services::container::ContainerService;
 use ts_rs::TS;
@@ -122,7 +116,8 @@ pub async fn follow_up(
 
     let executor_profile_id = payload.executor_profile_id;
 
-    // Validate executor matches session if session has prior executions
+    // Validate executor matches session before any destructive reset below;
+    // start_follow_up re-checks it.
     let expected_executor: Option<String> =
         ExecutionProcess::latest_executor_profile_for_session(pool, session.id)
             .await?
@@ -139,11 +134,6 @@ pub async fn follow_up(
         }
     }
 
-    if session.executor.is_none() {
-        Session::update_executor(pool, session.id, &executor_profile_id.executor.to_string())
-            .await?;
-    }
-
     if let Some(proc_id) = payload.retry_process_id {
         let force_when_dirty = payload.force_when_dirty.unwrap_or(false);
         let perform_git_reset = payload.perform_git_reset.unwrap_or(true);
@@ -153,47 +143,14 @@ pub async fn follow_up(
             .await?;
     }
 
-    let latest_session_info = CodingAgentTurn::find_latest_session_info(pool, session.id).await?;
-
-    let prompt = payload.prompt;
-
-    let repos = WorkspaceRepo::find_repos_for_workspace(pool, workspace.id).await?;
-    let cleanup_action = deployment.container().cleanup_actions_for_repos(&repos);
-
-    let working_dir = workspace
-        .agent_working_dir
-        .as_ref()
-        .filter(|dir| !dir.is_empty())
-        .cloned();
-
-    let action_type = if let Some(info) = latest_session_info {
-        let is_reset = payload.retry_process_id.is_some();
-        ExecutorActionType::CodingAgentFollowUpRequest(CodingAgentFollowUpRequest {
-            prompt: prompt.clone(),
-            session_id: info.session_id,
-            reset_to_message_id: if is_reset { info.message_id } else { None },
-            executor_profile_id: executor_profile_id.clone(),
-            working_dir: working_dir.clone(),
-        })
-    } else {
-        ExecutorActionType::CodingAgentInitialRequest(
-            executors::actions::coding_agent_initial::CodingAgentInitialRequest {
-                prompt,
-                executor_profile_id: executor_profile_id.clone(),
-                working_dir,
-            },
-        )
-    };
-
-    let action = ExecutorAction::new(action_type, cleanup_action.map(Box::new));
-
     let execution_process = deployment
         .container()
-        .start_execution(
+        .start_follow_up(
             &workspace,
             &session,
-            &action,
-            &ExecutionProcessRunReason::CodingAgent,
+            payload.prompt,
+            &executor_profile_id,
+            payload.retry_process_id.is_some(),
         )
         .await?;
 
@@ -246,7 +203,8 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
     let sessions_router = Router::new()
         .route("/", get(get_sessions).post(create_session))
         .nest("/{session_id}", session_id_router)
-        .nest("/{session_id}/queue", queue::router(deployment));
+        .nest("/{session_id}/queue", queue::router(deployment))
+        .nest("/{session_id}/schedule", schedule::router(deployment));
 
     Router::new().nest("/sessions", sessions_router)
 }

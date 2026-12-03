@@ -155,6 +155,22 @@ describe('TaskCard', () => {
     expect(cardEl().querySelector('.text-destructive')).not.toBeNull();
   });
 
+  it('shows a clock when a follow-up is scheduled', () => {
+    renderCard(makeTask({ has_scheduled_follow_up: true }));
+
+    expect(
+      cardEl().querySelector('[aria-label="scheduledFollowUp"]')
+    ).not.toBeNull();
+  });
+
+  it('shows no clock when nothing is scheduled', () => {
+    renderCard(makeTask());
+
+    expect(
+      cardEl().querySelector('[aria-label="scheduledFollowUp"]')
+    ).toBeNull();
+  });
+
   describe('parent link', () => {
     const child = () =>
       makeTask({ id: 'child', parent_workspace_id: 'parent-ws' });
