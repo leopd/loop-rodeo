@@ -88,11 +88,17 @@ export function useModelDiscoveryRun() {
           },
         ],
       }));
-      // The selector reads both of these; neither refetches on its own.
-      await queryClient.invalidateQueries({
-        queryKey: DISCOVERED_MODELS_QUERY_KEY,
-      });
-      await queryClient.invalidateQueries({ queryKey: ['profiles'] });
+      // Everything that renders a model list has to be refetched here, or the
+      // newly applied models stay invisible until the user reloads the page.
+      // `user-system` is the important one: the variant selector reads its
+      // executors, and it is cached for five minutes.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['user-system'] }),
+        queryClient.invalidateQueries({
+          queryKey: DISCOVERED_MODELS_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({ queryKey: ['profiles'] }),
+      ]);
     } catch (error) {
       setState((previous) => ({
         ...previous,

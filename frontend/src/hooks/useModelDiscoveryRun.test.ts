@@ -134,6 +134,34 @@ describe('useModelDiscoveryRun', () => {
     );
   });
 
+  it('refetches every query that feeds a model list after applying', async () => {
+    // Without this the applied models are on disk and live in the backend but
+    // the open page keeps showing the old list until the user reloads.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryDelay: 0 } },
+    });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useModelDiscoveryRun(), {
+      wrapper: ({ children }: { children: React.ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+    act(() => result.current.start());
+    act(() => MockSocket.latest().emit({ type: 'summary', ...SUMMARY }));
+    await waitFor(() =>
+      expect(result.current.phase).toBe('awaiting-confirmation')
+    );
+
+    await act(() => result.current.accept());
+
+    const keys = invalidate.mock.calls.map(([arg]) =>
+      JSON.stringify(arg?.queryKey)
+    );
+    // The variant selector reads executors off `user-system`.
+    expect(keys).toContain(JSON.stringify(['user-system']));
+    expect(keys).toContain(JSON.stringify(['discoveredModels']));
+    expect(keys).toContain(JSON.stringify(['profiles']));
+  });
+
   it('surfaces an apply failure instead of claiming success', async () => {
     // The server rejects a stale run id. Silently returning to idle would imply
     // the new models were written when they were not.
