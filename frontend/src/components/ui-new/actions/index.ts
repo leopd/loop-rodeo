@@ -13,6 +13,7 @@ import type { LogsPanelContent } from '../containers/LogsContentContainer';
 import type { LogEntry } from '../containers/VirtualizedProcessLogs';
 import type { LayoutMode } from '@/stores/useUiPreferencesStore';
 import {
+  CodeIcon,
   CopyIcon,
   PushPinIcon,
   ArchiveIcon,
@@ -1096,7 +1097,7 @@ export const Actions = {
   RepoCopyPath: {
     id: 'repo-copy-path',
     label: 'Copy Repo Path',
-    icon: CopyIcon,
+    icon: CodeIcon,
     requiresTarget: ActionTargetType.GIT,
     isVisible: (ctx) => ctx.hasWorkspace && ctx.hasGitRepos,
     execute: async (_ctx, _workspaceId, repoId) => {

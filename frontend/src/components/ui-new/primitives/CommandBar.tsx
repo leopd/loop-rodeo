@@ -1,6 +1,6 @@
 import {
   CaretLeftIcon,
-  CopyIcon,
+  CodeIcon,
   FolderIcon,
   ArrowFatLineUpIcon,
   ArrowUpIcon,
@@ -36,7 +36,7 @@ function ActionItemIcon({ icon }: { icon: ActionIcon }) {
       return <IdeIcon className="h-4 w-4" />;
     }
     if (icon === 'copy-icon') {
-      return <CopyIcon className="h-4 w-4" weight="regular" />;
+      return <CodeIcon className="h-4 w-4" weight="regular" />;
     }
   }
   // Regular phosphor icon
