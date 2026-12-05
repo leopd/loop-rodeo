@@ -22,10 +22,13 @@ pub struct Repo {
     pub path: PathBuf,
     pub name: String,
     pub display_name: String,
+    /// Deprecated and unused. Column is retained for database compatibility.
     pub setup_script: Option<String>,
+    /// Deprecated and unused. Column is retained for database compatibility.
     pub cleanup_script: Option<String>,
     pub archive_script: Option<String>,
     pub copy_files: Option<String>,
+    /// Deprecated and unused. Column is retained for database compatibility.
     pub parallel_setup_script: bool,
     pub dev_server_script: Option<String>,
     pub default_target_branch: Option<String>,
@@ -47,6 +50,7 @@ pub struct UpdateRepo {
     #[ts(optional, type = "string | null")]
     pub display_name: Option<Option<String>>,
 
+    /// Deprecated and unused. Column is retained for database compatibility.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -55,6 +59,7 @@ pub struct UpdateRepo {
     #[ts(optional, type = "string | null")]
     pub setup_script: Option<Option<String>>,
 
+    /// Deprecated and unused. Column is retained for database compatibility.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -79,6 +84,7 @@ pub struct UpdateRepo {
     #[ts(optional, type = "string | null")]
     pub copy_files: Option<Option<String>>,
 
+    /// Deprecated and unused. Column is retained for database compatibility.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

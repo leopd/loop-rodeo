@@ -19,7 +19,6 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2 } from 'lucide-react';
 import { useScriptPlaceholders } from '@/hooks/useScriptPlaceholders';
@@ -31,9 +30,6 @@ import type { Repo, UpdateRepo } from 'shared/types';
 
 interface RepoScriptsFormState {
   display_name: string;
-  setup_script: string;
-  parallel_setup_script: boolean;
-  cleanup_script: string;
   copy_files: string;
   dev_server_script: string;
 }
@@ -41,9 +37,6 @@ interface RepoScriptsFormState {
 function repoToFormState(repo: Repo): RepoScriptsFormState {
   return {
     display_name: repo.display_name,
-    setup_script: repo.setup_script ?? '',
-    parallel_setup_script: repo.parallel_setup_script,
-    cleanup_script: repo.cleanup_script ?? '',
     copy_files: repo.copy_files ?? '',
     dev_server_script: repo.dev_server_script ?? '',
   };
@@ -177,10 +170,7 @@ export function ReposSettings() {
     try {
       const updateData: UpdateRepo = {
         display_name: draft.display_name.trim() || null,
-        setup_script: draft.setup_script.trim() || null,
-        cleanup_script: draft.cleanup_script.trim() || null,
         copy_files: draft.copy_files.trim() || null,
-        parallel_setup_script: draft.parallel_setup_script,
         dev_server_script: draft.dev_server_script.trim() || null,
       };
 
@@ -354,68 +344,6 @@ export function ReposSettings() {
                 />
                 <p className="text-sm text-muted-foreground">
                   {t('settings.repos.scripts.devServer.helper')}
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="setup-script">
-                  {t('settings.repos.scripts.setup.label')}
-                </Label>
-                <AutoExpandingTextarea
-                  id="setup-script"
-                  value={draft.setup_script}
-                  onChange={(e) =>
-                    updateDraft({ setup_script: e.target.value })
-                  }
-                  placeholder={placeholders.setup}
-                  maxRows={12}
-                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-none focus:ring-2 focus:ring-ring font-mono"
-                />
-                <p className="text-sm text-muted-foreground">
-                  {t('settings.repos.scripts.setup.helper')}
-                </p>
-
-                <div className="flex items-center space-x-2 pt-2">
-                  <Checkbox
-                    id="parallel-setup-script"
-                    checked={draft.parallel_setup_script}
-                    onCheckedChange={(checked) =>
-                      updateDraft({
-                        parallel_setup_script: checked === true,
-                      })
-                    }
-                    disabled={!draft.setup_script.trim()}
-                  />
-                  <Label
-                    htmlFor="parallel-setup-script"
-                    className="text-sm font-normal cursor-pointer"
-                  >
-                    {t('settings.repos.scripts.setup.parallelLabel')}
-                  </Label>
-                </div>
-                <p className="text-sm text-muted-foreground pl-6">
-                  {t('settings.repos.scripts.setup.parallelHelper')}
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="cleanup-script">
-                  {t('settings.repos.scripts.cleanup.label')}
-                </Label>
-                <AutoExpandingTextarea
-                  id="cleanup-script"
-                  value={draft.cleanup_script}
-                  onChange={(e) =>
-                    updateDraft({
-                      cleanup_script: e.target.value,
-                    })
-                  }
-                  placeholder={placeholders.cleanup}
-                  maxRows={12}
-                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-none focus:ring-2 focus:ring-ring font-mono"
-                />
-                <p className="text-sm text-muted-foreground">
-                  {t('settings.repos.scripts.cleanup.helper')}
                 </p>
               </div>
 

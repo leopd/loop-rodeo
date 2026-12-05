@@ -28,13 +28,9 @@ export interface GitActionsDialogProps {
 
 interface GitActionsDialogContentProps {
   attempt: WorkspaceWithSession;
-  task: TaskWithAttemptStatus;
 }
 
-function GitActionsDialogContent({
-  attempt,
-  task,
-}: GitActionsDialogContentProps) {
+function GitActionsDialogContent({ attempt }: GitActionsDialogContentProps) {
   const { t } = useTranslation('tasks');
   const { data: branchStatus, error: branchStatusError } = useBranchStatus(
     attempt.id
@@ -84,7 +80,6 @@ function GitActionsDialogContent({
       )}
       <GitOperations
         selectedAttempt={attempt}
-        task={task}
         branchStatus={branchStatus ?? null}
         branchStatusError={branchStatusError}
         isAttemptRunning={isAttemptRunning}
@@ -128,7 +123,7 @@ const GitActionsDialogImpl = NiceModal.create<GitActionsDialogProps>(
                 attemptId={attempt.id}
                 sessionId={attempt.session?.id}
               >
-                <GitActionsDialogContent attempt={attempt} task={task} />
+                <GitActionsDialogContent attempt={attempt} />
               </ExecutionProcessesProvider>
             </GitOperationsProvider>
           )}

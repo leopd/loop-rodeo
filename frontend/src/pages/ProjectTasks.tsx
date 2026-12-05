@@ -106,12 +106,10 @@ function GitErrorBanner() {
 
 function DiffsPanelContainer({
   attempt,
-  selectedTask,
   branchStatus,
   branchStatusError,
 }: {
   attempt: Workspace | null;
-  selectedTask: TaskWithAttemptStatus | null;
   branchStatus: RepoBranchStatus[] | null;
   branchStatusError?: Error | null;
 }) {
@@ -122,9 +120,8 @@ function DiffsPanelContainer({
       key={attempt?.id}
       selectedAttempt={attempt}
       gitOps={
-        attempt && selectedTask
+        attempt
           ? {
-              task: selectedTask,
               branchStatus: branchStatus ?? null,
               branchStatusError,
               isAttemptRunning,
@@ -816,7 +813,6 @@ export function ProjectTasks() {
         {mode === 'diffs' && (
           <DiffsPanelContainer
             attempt={attempt}
-            selectedTask={selectedTask}
             branchStatus={branchStatus ?? null}
             branchStatusError={branchStatusError}
           />

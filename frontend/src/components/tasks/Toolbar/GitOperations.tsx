@@ -16,16 +16,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip.tsx';
 import { useCallback, useMemo, useState } from 'react';
-import type {
-  RepoBranchStatus,
-  Merge,
-  TaskWithAttemptStatus,
-  Workspace,
-} from 'shared/types';
+import type { RepoBranchStatus, Merge, Workspace } from 'shared/types';
 import { ChangeTargetBranchDialog } from '@/components/dialogs/tasks/ChangeTargetBranchDialog';
 import RepoSelector from '@/components/tasks/RepoSelector';
 import { RebaseDialog } from '@/components/dialogs/tasks/RebaseDialog';
-import { CreatePRDialog } from '@/components/dialogs/tasks/CreatePRDialog';
 import { useTranslation } from 'react-i18next';
 import { useAttemptRepo } from '@/hooks/useAttemptRepo';
 import { useGitOperations } from '@/hooks/useGitOperations';
@@ -33,7 +27,6 @@ import { useRepoBranches } from '@/hooks';
 
 interface GitOperationsProps {
   selectedAttempt: Workspace;
-  task: TaskWithAttemptStatus;
   branchStatus: RepoBranchStatus[] | null;
   branchStatusError?: Error | null;
   isAttemptRunning: boolean;
@@ -45,7 +38,6 @@ export type GitOperationsInputs = Omit<GitOperationsProps, 'selectedAttempt'>;
 
 function GitOperations({
   selectedAttempt,
-  task,
   branchStatus,
   branchStatusError,
   isAttemptRunning,
@@ -63,10 +55,8 @@ function GitOperations({
 
   // Local state for git operations
   const [merging, setMerging] = useState(false);
-  const [pushing, setPushing] = useState(false);
   const [rebasing, setRebasing] = useState(false);
   const [mergeSuccess, setMergeSuccess] = useState(false);
-  const [pushSuccess, setPushSuccess] = useState(false);
 
   // Target branch change handlers
   const handleChangeTargetBranchClick = async (newBranch: string) => {
@@ -165,33 +155,9 @@ function GitOperations({
     return t('git.states.rebase');
   }, [rebasing, t]);
 
-  const prButtonLabel = useMemo(() => {
-    if (mergeInfo.hasOpenPR) {
-      return pushSuccess
-        ? t('git.states.pushed')
-        : pushing
-          ? t('git.states.pushing')
-          : t('git.states.push');
-    }
-    return t('git.states.createPr');
-  }, [mergeInfo.hasOpenPR, pushSuccess, pushing, t]);
-
   const handleMergeClick = async () => {
     // Directly perform merge without checking branch status
     await performMerge();
-  };
-
-  const handlePushClick = async () => {
-    try {
-      setPushing(true);
-      const repoId = getSelectedRepoId();
-      if (!repoId) return;
-      await git.actions.push({ repo_id: repoId });
-      setPushSuccess(true);
-      setTimeout(() => setPushSuccess(false), 2000);
-    } finally {
-      setPushing(false);
-    }
   };
 
   const performMerge = async () => {
@@ -250,21 +216,6 @@ function GitOperations({
     } catch (error) {
       // User cancelled - do nothing
     }
-  };
-
-  const handlePRButtonClick = async () => {
-    // If PR already exists, push to it
-    if (mergeInfo.hasOpenPR) {
-      await handlePushClick();
-      return;
-    }
-
-    CreatePRDialog.show({
-      attempt: selectedAttempt,
-      task,
-      repoId: getSelectedRepoId(),
-      targetBranch: getSelectedRepoStatus()?.target_branch_name,
-    });
   };
 
   const isVertical = layout === 'vertical';
@@ -489,7 +440,6 @@ function GitOperations({
                 isAttemptRunning ||
                 selectedRepoStatus?.is_target_remote ||
                 ((selectedRepoStatus?.commits_ahead ?? 0) === 0 &&
-                  !pushSuccess &&
                   !mergeSuccess)
               }
               variant="outline"
@@ -499,29 +449,6 @@ function GitOperations({
             >
               <GitBranchIcon className="h-3.5 w-3.5" />
               <span className="truncate max-w-[10ch]">{mergeButtonLabel}</span>
-            </Button>
-
-            <Button
-              onClick={handlePRButtonClick}
-              disabled={
-                mergeInfo.hasMergedPR ||
-                pushing ||
-                isAttemptRunning ||
-                hasConflictsCalculated ||
-                (mergeInfo.hasOpenPR &&
-                  (selectedRepoStatus?.remote_commits_ahead ?? 0) === 0) ||
-                ((selectedRepoStatus?.commits_ahead ?? 0) === 0 &&
-                  (selectedRepoStatus?.remote_commits_ahead ?? 0) === 0 &&
-                  !pushSuccess &&
-                  !mergeSuccess)
-              }
-              variant="outline"
-              size="xs"
-              className="border-info text-info hover:bg-info gap-1 shrink-0"
-              aria-label={prButtonLabel}
-            >
-              <GitPullRequest className="h-3.5 w-3.5" />
-              <span className="truncate max-w-[10ch]">{prButtonLabel}</span>
             </Button>
 
             <Button
