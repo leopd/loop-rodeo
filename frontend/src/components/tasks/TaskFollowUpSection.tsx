@@ -70,6 +70,8 @@ import {
 } from '@/hooks/useScheduledFollowUp';
 import { ScheduleSendButton } from '@/components/tasks/ScheduleSendButton';
 import { ScheduledSendStatus } from '@/components/tasks/ScheduledSendStatus';
+import { FollowUpActionBar } from '@/components/tasks/follow-up/FollowUpActionBar';
+import { focusPrimaryOnTab } from '@/components/tasks/follow-up/focusPrimaryOnTab';
 
 interface TaskFollowUpSectionProps {
   task: TaskWithAttemptStatus;
@@ -152,6 +154,7 @@ export function TaskFollowUpSection({
 
   // Track whether the follow-up textarea is focused
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
+  const primaryActionRef = useRef<HTMLButtonElement>(null);
 
   // Local message state for immediate UI feedback (before debounced save)
   const [localMessage, setLocalMessage] = useState('');
@@ -873,6 +876,7 @@ export function TaskFollowUpSection({
                   setIsTextareaFocused(false);
                 }
               }}
+              onKeyDown={(e) => focusPrimaryOnTab(e, primaryActionRef.current)}
             >
               <WYSIWYGEditor
                 placeholder={editorPlaceholder}
@@ -894,7 +898,107 @@ export function TaskFollowUpSection({
 
       {/* Always-visible action bar */}
       <div className="p-4">
-        <div className="flex flex-row gap-2 items-center">
+        <FollowUpActionBar
+          primary={
+            isAttemptRunning ? (
+              <>
+                {isQueued ? (
+                  <Button
+                    onClick={cancelQueue}
+                    disabled={isQueueLoading}
+                    size="sm"
+                    variant="outline"
+                  >
+                    {isQueueLoading ? (
+                      <Loader2 className="animate-spin h-4 w-4 mr-2" />
+                    ) : (
+                      <>
+                        <X className="h-4 w-4 mr-2" />
+                        {t('followUp.cancelQueue', 'Cancel Queue')}
+                      </>
+                    )}
+                  </Button>
+                ) : (
+                  <Button
+                    ref={primaryActionRef}
+                    onClick={handleQueueMessage}
+                    disabled={
+                      isQueueLoading ||
+                      (!localMessage.trim() &&
+                        !conflictResolutionInstructions &&
+                        !reviewMarkdown &&
+                        !clickedMarkdown)
+                    }
+                    size="sm"
+                  >
+                    {isQueueLoading ? (
+                      <Loader2 className="animate-spin h-4 w-4 mr-2" />
+                    ) : (
+                      <>
+                        <Clock className="h-4 w-4 mr-2" />
+                        {t('followUp.queue', 'Queue')}
+                      </>
+                    )}
+                  </Button>
+                )}
+                <Button
+                  onClick={stopExecution}
+                  disabled={isStopping}
+                  size="sm"
+                  variant="destructive"
+                >
+                  {isStopping ? (
+                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
+                  ) : (
+                    <>
+                      <StopCircle className="h-4 w-4 mr-2" />
+                      {t('followUp.stop')}
+                    </>
+                  )}
+                </Button>
+              </>
+            ) : !scheduled ? (
+              <>
+                <Button
+                  ref={primaryActionRef}
+                  onClick={onSendFollowUp}
+                  disabled={!canSendFollowUp || !isEditable}
+                  size="sm"
+                  className="order-1"
+                >
+                  {isSendingFollowUp ? (
+                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4 mr-2" />
+                      {conflictResolutionInstructions
+                        ? t('followUp.resolveConflicts')
+                        : t('followUp.send')}
+                    </>
+                  )}
+                </Button>
+                <div className="order-2">
+                  <ScheduleSendButton
+                    disabled={!canSendFollowUp || !isEditable}
+                    isLoading={isScheduleLoading}
+                    onSchedule={handleScheduleMessage}
+                  />
+                </div>
+                {comments.length > 0 && (
+                  <Button
+                    onClick={clearComments}
+                    size="sm"
+                    variant="destructive"
+                    disabled={!isEditable}
+                    className="order-none"
+                  >
+                    {t('followUp.clearReviewComments')}
+                  </Button>
+                )}
+              </>
+            ) : null
+          }
+        >
           <div className="flex-1 flex gap-2">
             <VariantSelector
               currentProfile={currentProfile}
@@ -905,17 +1009,16 @@ export function TaskFollowUpSection({
             />
           </div>
 
-          {/* Hidden file input for attachment - always present */}
           <input
             ref={fileInputRef}
             type="file"
             accept="image/*"
             multiple
+            tabIndex={-1}
             className="hidden"
             onChange={handleFileInputChange}
           />
 
-          {/* Attach button - always visible */}
           <Button
             onClick={handleAttachClick}
             disabled={!isEditable}
@@ -927,7 +1030,6 @@ export function TaskFollowUpSection({
             <Paperclip className="h-4 w-4" />
           </Button>
 
-          {/* PR Comments button */}
           <Button
             onClick={handlePrCommentClick}
             disabled={!isEditable}
@@ -939,7 +1041,6 @@ export function TaskFollowUpSection({
             <MessageSquare className="h-4 w-4" />
           </Button>
 
-          {/* Scripts dropdown - only show if project has any scripts */}
           {hasAnyScript && (
             <DropdownMenu>
               <TooltipProvider>
@@ -982,100 +1083,7 @@ export function TaskFollowUpSection({
               onCancel={cancelSchedule}
             />
           )}
-
-          {isAttemptRunning ? (
-            <div className="flex items-center gap-2">
-              {/* Queue/Cancel Queue button when running */}
-              {isQueued ? (
-                <Button
-                  onClick={cancelQueue}
-                  disabled={isQueueLoading}
-                  size="sm"
-                  variant="outline"
-                >
-                  {isQueueLoading ? (
-                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                  ) : (
-                    <>
-                      <X className="h-4 w-4 mr-2" />
-                      {t('followUp.cancelQueue', 'Cancel Queue')}
-                    </>
-                  )}
-                </Button>
-              ) : (
-                <Button
-                  onClick={handleQueueMessage}
-                  disabled={
-                    isQueueLoading ||
-                    (!localMessage.trim() &&
-                      !conflictResolutionInstructions &&
-                      !reviewMarkdown &&
-                      !clickedMarkdown)
-                  }
-                  size="sm"
-                >
-                  {isQueueLoading ? (
-                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                  ) : (
-                    <>
-                      <Clock className="h-4 w-4 mr-2" />
-                      {t('followUp.queue', 'Queue')}
-                    </>
-                  )}
-                </Button>
-              )}
-              <Button
-                onClick={stopExecution}
-                disabled={isStopping}
-                size="sm"
-                variant="destructive"
-              >
-                {isStopping ? (
-                  <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                ) : (
-                  <>
-                    <StopCircle className="h-4 w-4 mr-2" />
-                    {t('followUp.stop')}
-                  </>
-                )}
-              </Button>
-            </div>
-          ) : !scheduled ? (
-            <div className="flex items-center gap-2">
-              {comments.length > 0 && (
-                <Button
-                  onClick={clearComments}
-                  size="sm"
-                  variant="destructive"
-                  disabled={!isEditable}
-                >
-                  {t('followUp.clearReviewComments')}
-                </Button>
-              )}
-              <Button
-                onClick={onSendFollowUp}
-                disabled={!canSendFollowUp || !isEditable}
-                size="sm"
-              >
-                {isSendingFollowUp ? (
-                  <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                ) : (
-                  <>
-                    <Send className="h-4 w-4 mr-2" />
-                    {conflictResolutionInstructions
-                      ? t('followUp.resolveConflicts')
-                      : t('followUp.send')}
-                  </>
-                )}
-              </Button>
-              <ScheduleSendButton
-                disabled={!canSendFollowUp || !isEditable}
-                isLoading={isScheduleLoading}
-                onSchedule={handleScheduleMessage}
-              />
-            </div>
-          ) : null}
-        </div>
+        </FollowUpActionBar>
       </div>
     </div>
   );
