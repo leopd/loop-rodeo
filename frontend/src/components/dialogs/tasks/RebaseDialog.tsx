@@ -14,12 +14,14 @@ import BranchSelector from '@/components/tasks/BranchSelector';
 import type { GitBranch } from 'shared/types';
 import NiceModal, { useModal } from '@ebay/nice-modal-react';
 import { defineModal } from '@/lib/modals';
+import { SelectedRepoField } from './SelectedRepoField';
 
 export interface RebaseDialogProps {
   branches: GitBranch[];
   isRebasing?: boolean;
   initialTargetBranch?: string;
   initialUpstreamBranch?: string;
+  repoName?: string;
 }
 
 export type RebaseDialogResult = {
@@ -34,6 +36,7 @@ const RebaseDialogImpl = NiceModal.create<RebaseDialogProps>(
     isRebasing = false,
     initialTargetBranch,
     initialUpstreamBranch,
+    repoName,
   }) => {
     const modal = useModal();
     const { t } = useTranslation(['tasks', 'common']);
@@ -86,11 +89,14 @@ const RebaseDialogImpl = NiceModal.create<RebaseDialogProps>(
           <DialogHeader>
             <DialogTitle>{t('rebase.dialog.title')}</DialogTitle>
             <DialogDescription>
-              {t('rebase.dialog.description')}
+              {repoName
+                ? t('rebase.dialog.descriptionWithRepo', { repo: repoName })
+                : t('rebase.dialog.description')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
+            <SelectedRepoField repoName={repoName} />
             <div className="space-y-2">
               <label htmlFor="target-branch" className="text-sm font-medium">
                 {t('rebase.dialog.targetLabel')}

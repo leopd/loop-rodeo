@@ -13,10 +13,12 @@ import BranchSelector from '@/components/tasks/BranchSelector';
 import type { GitBranch } from 'shared/types';
 import NiceModal, { useModal } from '@ebay/nice-modal-react';
 import { defineModal } from '@/lib/modals';
+import { SelectedRepoField } from './SelectedRepoField';
 
 export interface ChangeTargetBranchDialogProps {
   branches: GitBranch[];
   isChangingTargetBranch?: boolean;
+  repoName?: string;
 }
 
 export type ChangeTargetBranchDialogResult = {
@@ -26,7 +28,11 @@ export type ChangeTargetBranchDialogResult = {
 
 const ChangeTargetBranchDialogImpl =
   NiceModal.create<ChangeTargetBranchDialogProps>(
-    ({ branches, isChangingTargetBranch: isChangingTargetBranch = false }) => {
+    ({
+      branches,
+      isChangingTargetBranch: isChangingTargetBranch = false,
+      repoName,
+    }) => {
       const modal = useModal();
       const { t } = useTranslation(['tasks', 'common']);
       const [selectedBranch, setSelectedBranch] = useState<string>('');
@@ -60,11 +66,16 @@ const ChangeTargetBranchDialogImpl =
                 {t('branches.changeTarget.dialog.title')}
               </DialogTitle>
               <DialogDescription>
-                {t('branches.changeTarget.dialog.description')}
+                {repoName
+                  ? t('branches.changeTarget.dialog.descriptionWithRepo', {
+                      repo: repoName,
+                    })
+                  : t('branches.changeTarget.dialog.description')}
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-4">
+              <SelectedRepoField repoName={repoName} />
               <div className="space-y-2">
                 <label htmlFor="base-branch" className="text-sm font-medium">
                   {t('rebase.dialog.targetLabel')}

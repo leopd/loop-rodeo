@@ -156,6 +156,7 @@
       "dialog": {
         "action": "브랜치 변경",
         "description": "작업 시도의 새 대상 브랜치를 선택하세요.",
+        "descriptionWithRepo": "{{repo}}의 새 대상 브랜치를 선택하세요.",
         "inProgress": "변경 중...",
         "placeholder": "대상 브랜치 선택",
         "title": "대상 브랜치 변경"
@@ -441,6 +442,7 @@
     "dialog": {
       "advanced": "고급",
       "description": "이 작업 시도를 리베이스할 새 기본 브랜치를 선택하세요.",
+      "descriptionWithRepo": "{{repo}}을(를) 리베이스할 새 기본 브랜치를 선택하세요.",
       "targetLabel": "대상 브랜치",
       "targetPlaceholder": "대상 브랜치 선택",
       "title": "작업 시도 리베이스",

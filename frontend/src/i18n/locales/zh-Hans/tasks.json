@@ -36,6 +36,7 @@
     "dialog": {
       "title": "变基任务尝试",
       "description": "选择一个新的基础分支以将此任务尝试变基到其上。",
+      "descriptionWithRepo": "选择一个新的基础分支，将 {{repo}} 变基到该分支上。",
       "upstreamLabel": "上游分支",
       "upstreamPlaceholder": "选择上游分支",
       "targetLabel": "目标分支",
@@ -53,6 +54,7 @@
       "dialog": {
         "title": "更改目标分支",
         "description": "为任务尝试选择新的目标分支。",
+        "descriptionWithRepo": "为 {{repo}} 选择新的目标分支。",
         "placeholder": "选择目标分支",
         "action": "更改分支",
         "inProgress": "更改中..."

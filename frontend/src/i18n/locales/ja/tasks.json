@@ -156,6 +156,7 @@
       "dialog": {
         "action": "ブランチを変更",
         "description": "タスク試行の新しいターゲットブランチを選択してください。",
+        "descriptionWithRepo": "{{repo}} の新しいターゲットブランチを選択してください。",
         "inProgress": "変更中...",
         "placeholder": "ターゲットブランチを選択",
         "title": "ターゲットブランチを変更"
@@ -441,6 +442,7 @@
     "dialog": {
       "advanced": "詳細設定",
       "description": "このタスク試行をリベースする新しいベースブランチを選択してください。",
+      "descriptionWithRepo": "{{repo}} をリベースする新しいベースブランチを選択してください。",
       "targetLabel": "ターゲットブランチ",
       "targetPlaceholder": "ターゲットブランチを選択",
       "title": "タスク試行をリベース",

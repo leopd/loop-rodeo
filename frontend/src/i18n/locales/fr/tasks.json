@@ -36,6 +36,7 @@
     "dialog": {
       "title": "Rebaser la tentative de tâche",
       "description": "Choisissez une nouvelle branche de base pour rebaser cette tentative de tâche.",
+      "descriptionWithRepo": "Choisissez une nouvelle branche de base pour rebaser {{repo}}.",
       "upstreamLabel": "Branche amont",
       "upstreamPlaceholder": "Sélectionner une branche amont",
       "targetLabel": "Branche cible",
@@ -53,6 +54,7 @@
       "dialog": {
         "title": "Changer la branche cible",
         "description": "Choisissez une nouvelle branche cible pour la tentative de tâche.",
+        "descriptionWithRepo": "Choisissez une nouvelle branche cible pour {{repo}}.",
         "placeholder": "Sélectionner une branche cible",
         "action": "Changer de branche",
         "inProgress": "Changement en cours..."

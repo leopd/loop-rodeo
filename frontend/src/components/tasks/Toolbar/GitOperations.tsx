@@ -83,6 +83,7 @@ function GitOperations({
       const result = await ChangeTargetBranchDialog.show({
         branches,
         isChangingTargetBranch: isChangingTargetBranch,
+        repoName: selectedRepoName,
       });
 
       if (result.action === 'confirmed' && result.branchName) {
@@ -96,6 +97,11 @@ function GitOperations({
   const getSelectedRepoId = useCallback(() => {
     return selectedRepoId ?? repos[0]?.id;
   }, [selectedRepoId, repos]);
+
+  const selectedRepoName = useMemo(() => {
+    const repoId = getSelectedRepoId();
+    return repos.find((repo) => repo.id === repoId)?.display_name;
+  }, [getSelectedRepoId, repos]);
 
   const getSelectedRepoStatus = useCallback(() => {
     const repoId = getSelectedRepoId();
@@ -229,6 +235,7 @@ function GitOperations({
         isRebasing: rebasing,
         initialTargetBranch: defaultTargetBranch,
         initialUpstreamBranch: defaultTargetBranch,
+        repoName: selectedRepoName,
       });
       if (
         result.action === 'confirmed' &&

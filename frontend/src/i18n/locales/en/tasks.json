@@ -36,6 +36,7 @@
     "dialog": {
       "title": "Rebase Task Attempt",
       "description": "Choose a new base branch to rebase this task attempt onto.",
+      "descriptionWithRepo": "Choose a new base branch to rebase {{repo}} onto.",
       "upstreamLabel": "Upstream Branch",
       "upstreamPlaceholder": "Select an upstream branch",
       "targetLabel": "Target Branch",
@@ -53,6 +54,7 @@
       "dialog": {
         "title": "Change target branch",
         "description": "Choose a new target branch for the task attempt.",
+        "descriptionWithRepo": "Choose a new target branch for {{repo}}.",
         "placeholder": "Select a target branch",
         "action": "Change Branch",
         "inProgress": "Changing..."

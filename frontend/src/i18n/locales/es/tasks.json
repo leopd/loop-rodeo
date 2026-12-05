@@ -156,6 +156,7 @@
       "dialog": {
         "action": "Cambiar rama",
         "description": "Elige una nueva rama de destino para el intento de tarea.",
+        "descriptionWithRepo": "Elige una nueva rama de destino para {{repo}}.",
         "inProgress": "Cambiando...",
         "placeholder": "Selecciona una rama de destino",
         "title": "Cambiar rama de destino"
@@ -441,6 +442,7 @@
     "dialog": {
       "advanced": "Avanzado",
       "description": "Elige una nueva rama base para hacer rebase de este intento de tarea.",
+      "descriptionWithRepo": "Elige una nueva rama base para hacer rebase de {{repo}}.",
       "targetLabel": "Rama de destino",
       "targetPlaceholder": "Selecciona una rama de destino",
       "title": "Rebase del intento de tarea",
