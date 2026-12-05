@@ -57,6 +57,17 @@ describe('parseScheduleTime relative times', () => {
     expect(parse('in 3 hours')).toEqual(ahead(180 * minute));
   });
 
+  it.each([
+    ['in 90 min', 90],
+    ['in 90 mins', 90],
+    ['90 minutes', 90],
+    ['in 1 hr', 60],
+    ['in 2 hrs 15 min', 135],
+    ['1 hour 5 minutes', 65],
+  ])('parses %j as %i minutes', (input, minutes) => {
+    expect(parse(input)).toEqual(ahead(minutes * minute));
+  });
+
   it('rejects zero and anything beyond 24 hours', () => {
     expect(parse('0m')).toBeNull();
     expect(parse('24h')).toEqual(ahead(24 * 60 * minute));

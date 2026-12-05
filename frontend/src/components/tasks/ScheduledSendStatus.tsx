@@ -1,6 +1,7 @@
 import { AlarmClock, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { useNow } from '@/hooks/useNow';
 import { formatCountdown } from '@/utils/scheduleTime';
 
@@ -33,18 +34,22 @@ export function ScheduledSendStatus({
       : t('followUp.scheduledSending', 'Sending…');
 
   return (
-    <div className="flex items-center gap-2">
-      <span
-        className="flex items-center gap-1.5 text-sm text-muted-foreground tabular-nums"
-        title={error ?? undefined}
-        data-testid="scheduled-send-status"
-      >
-        <AlarmClock className="h-4 w-4" />
-        {label}
-      </span>
+    <div
+      className="flex items-center gap-2 rounded-md border bg-muted/50 pl-2.5 pr-1 py-1 h-9 text-sm"
+      data-testid="scheduled-send-status"
+      title={error ?? undefined}
+    >
+      <AlarmClock
+        className={cn(
+          'h-4 w-4 shrink-0',
+          error ? 'text-destructive' : 'text-muted-foreground'
+        )}
+      />
+      <span className="tabular-nums whitespace-nowrap">{label}</span>
       <Button
         size="sm"
-        variant="outline"
+        variant="ghost"
+        className="h-7 w-7 p-0"
         onClick={onCancel}
         disabled={isLoading}
         aria-label={t('followUp.cancelSchedule', 'Cancel scheduled send')}

@@ -31,6 +31,7 @@ export function ScheduleSendButton({
   const { t } = useTranslation('tasks');
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const now = useNow(1000, open);
 
   const target = parseScheduleTime(text, now);
@@ -41,12 +42,14 @@ export function ScheduleSendButton({
     // Re-parse at submit time so a relative time is measured from the click.
     const scheduledFor = parseScheduleTime(text, new Date());
     if (!scheduledFor) return;
+    setError(null);
     try {
       await onSchedule(scheduledFor);
       setOpen(false);
       setText('');
-    } catch (error) {
-      console.error('Failed to schedule follow-up:', error);
+    } catch (err) {
+      console.error('Failed to schedule follow-up:', err);
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -76,7 +79,10 @@ export function ScheduleSendButton({
             id="schedule-send-time"
             autoFocus
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError(null);
+            }}
             placeholder={t(
               'followUp.schedulePlaceholder',
               '3pm, 15:30, in 2h, 90m'
@@ -104,6 +110,11 @@ export function ScheduleSendButton({
                   )
                 : t('followUp.scheduleInvalid', "Can't understand that time")}
           </p>
+          {error && (
+            <p className="text-xs text-destructive" role="alert">
+              {error}
+            </p>
+          )}
           <Button type="submit" size="sm" disabled={!target || isLoading}>
             {t('followUp.scheduleConfirm', 'Schedule')}
           </Button>

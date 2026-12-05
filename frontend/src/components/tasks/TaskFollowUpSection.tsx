@@ -62,7 +62,7 @@ import { queueApi } from '@/lib/api';
 import { imagesApi, attemptsApi } from '@/lib/api';
 import { PrCommentsDialog } from '@/components/dialogs/tasks/PrCommentsDialog';
 import type { NormalizedComment } from '@/components/ui/wysiwyg/nodes/pr-comment-node';
-import type { ScheduledFollowUp, Session } from 'shared/types';
+import type { Session } from 'shared/types';
 import { buildAgentPrompt } from '@/utils/promptMessage';
 import {
   SCHEDULED_FOLLOW_UP_KEY,
@@ -351,11 +351,7 @@ export function TaskFollowUpSection({
 
   // When queued, display the queued message content so user can edit it
   const displayMessage =
-    isQueued && queuedMessage
-      ? queuedMessage.data.message
-      : scheduled
-        ? scheduled.prompt
-        : localMessage;
+    isQueued && queuedMessage ? queuedMessage.data.message : localMessage;
 
   // Check if there's a pending approval - users shouldn't be able to type during approvals
   const { entries } = useEntries();
@@ -569,16 +565,13 @@ export function TaskFollowUpSection({
     return { isQueued: queued, queuedMessage: message };
   }, [queryClient, sessionId]);
 
-  // If a send is scheduled, cancel it and return its message so an edit can
-  // build on it (same as editing a queued message). Null if nothing scheduled.
-  const takeOverScheduledMessage = useCallback((): string | null => {
-    const current = queryClient.getQueryData<ScheduledFollowUp | null>([
-      SCHEDULED_FOLLOW_UP_KEY,
-      sessionId,
-    ]);
-    if (!current) return null;
-    cancelScheduleInBackground();
-    return current.prompt;
+  // Editing the message cancels a scheduled send (same as editing a queued
+  // message). The editor shows the user's own text, not the scheduled prompt,
+  // which also carries generated context such as conflict instructions.
+  const cancelScheduleIfPending = useCallback(() => {
+    if (queryClient.getQueryData([SCHEDULED_FOLLOW_UP_KEY, sessionId])) {
+      cancelScheduleInBackground();
+    }
   }, [queryClient, sessionId, cancelScheduleInBackground]);
 
   // Handle image paste - upload to container and insert markdown
@@ -597,14 +590,8 @@ export function TaskFollowUpSection({
             isQueued: currentlyQueued,
             queuedMessage: currentQueuedMessage,
           } = getQueueState();
-          const scheduledBase = takeOverScheduledMessage();
-          if (scheduledBase !== null) {
-            const newMessage = scheduledBase
-              ? `${scheduledBase}\n\n${imageMarkdown}`
-              : imageMarkdown;
-            setLocalMessage(newMessage);
-            setFollowUpMessageRef.current(newMessage);
-          } else if (currentlyQueued && currentQueuedMessage) {
+          cancelScheduleIfPending();
+          if (currentlyQueued && currentQueuedMessage) {
             cancelMutation.mutate();
             const base = currentQueuedMessage.data.message;
             const newMessage = base
@@ -626,7 +613,7 @@ export function TaskFollowUpSection({
         }
       }
     },
-    [workspaceId, getQueueState, cancelMutation, takeOverScheduledMessage]
+    [workspaceId, getQueueState, cancelMutation, cancelScheduleIfPending]
   );
 
   // Attachment button - file input ref and handlers
@@ -686,14 +673,8 @@ export function TaskFollowUpSection({
       // Same pattern as image paste
       const { isQueued: currentlyQueued, queuedMessage: currentQueuedMessage } =
         getQueueState();
-      const scheduledBase = takeOverScheduledMessage();
-      if (scheduledBase !== null) {
-        const newMessage = scheduledBase
-          ? `${scheduledBase}\n\n${markdown}`
-          : markdown;
-        setLocalMessage(newMessage);
-        setFollowUpMessageRef.current(newMessage);
-      } else if (currentlyQueued && currentQueuedMessage) {
+      cancelScheduleIfPending();
+      if (currentlyQueued && currentQueuedMessage) {
         cancelMutation.mutate();
         const base = currentQueuedMessage.data.message;
         const newMessage = base ? `${base}\n\n${markdown}` : markdown;
@@ -712,7 +693,7 @@ export function TaskFollowUpSection({
     getSelectedRepoId,
     getQueueState,
     cancelMutation,
-    takeOverScheduledMessage,
+    cancelScheduleIfPending,
   ]);
 
   // Stable onChange handler for WYSIWYGEditor
@@ -724,21 +705,12 @@ export function TaskFollowUpSection({
         cancelMutation.mutate();
       }
       // Likewise editing a scheduled message cancels the schedule
-      if (queryClient.getQueryData([SCHEDULED_FOLLOW_UP_KEY, sessionId])) {
-        cancelScheduleInBackground();
-      }
+      cancelScheduleIfPending();
       setLocalMessage(value); // Immediate update for UI responsiveness
       setFollowUpMessageRef.current(value); // Debounced save to scratch
       if (followUpErrorRef.current) setFollowUpError(null);
     },
-    [
-      setFollowUpError,
-      getQueueState,
-      cancelMutation,
-      queryClient,
-      sessionId,
-      cancelScheduleInBackground,
-    ]
+    [setFollowUpError, getQueueState, cancelMutation, cancelScheduleIfPending]
   );
 
   // Memoize placeholder to avoid re-renders
@@ -844,7 +816,10 @@ export function TaskFollowUpSection({
                 isEditable={isEditable}
                 onResolve={onSendFollowUp}
                 enableResolve={
-                  canSendFollowUp && !isAttemptRunning && isEditable
+                  canSendFollowUp &&
+                  !isAttemptRunning &&
+                  isEditable &&
+                  !scheduled
                 }
                 enableAbort={canSendFollowUp && !isAttemptRunning}
                 conflictResolutionInstructions={conflictResolutionInstructions}

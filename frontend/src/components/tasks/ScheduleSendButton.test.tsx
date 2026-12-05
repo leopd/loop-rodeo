@@ -64,6 +64,30 @@ describe('ScheduleSendButton', () => {
     expect(offset).toBeLessThan(90 * 60_000 + 5_000);
   });
 
+  it.each(['in 2h', 'in 90 min', '3:30pm'])('submits %j', async (text) => {
+    const onSchedule = vi.fn().mockResolvedValue(undefined);
+    render(<ScheduleSendButton onSchedule={onSchedule} />);
+
+    fireEvent.change(openPopover(), { target: { value: text } });
+    fireEvent.click(confirmButton());
+
+    await vi.waitFor(() => expect(onSchedule).toHaveBeenCalledTimes(1));
+    expect(onSchedule.mock.calls[0][0]).toBeInstanceOf(Date);
+  });
+
+  it('shows why scheduling failed', async () => {
+    const onSchedule = vi.fn().mockRejectedValue(new Error('Server said no'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<ScheduleSendButton onSchedule={onSchedule} />);
+
+    fireEvent.change(openPopover(), { target: { value: '1h' } });
+    fireEvent.click(confirmButton());
+
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Server said no'
+    );
+  });
+
   it('stays open when scheduling fails', async () => {
     const onSchedule = vi.fn().mockRejectedValue(new Error('nope'));
     vi.spyOn(console, 'error').mockImplementation(() => {});

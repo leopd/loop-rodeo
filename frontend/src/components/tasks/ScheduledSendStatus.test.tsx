@@ -47,6 +47,22 @@ describe('ScheduledSendStatus', () => {
     expect(status()).toBe('Sending in 2h 00m 02s');
   });
 
+  it('draws one box around the clock, the countdown and the cancel button', () => {
+    render(
+      <ScheduledSendStatus scheduledFor={inFuture(60_000)} onCancel={vi.fn()} />
+    );
+    const box = screen.getByTestId('scheduled-send-status');
+
+    expect(box.className).toContain('border');
+    expect(box.querySelector('svg')).not.toBeNull();
+    expect(box.textContent).toBe('Sending in 1m 00s');
+    expect(
+      box.contains(
+        screen.getByRole('button', { name: 'Cancel scheduled send' })
+      )
+    ).toBe(true);
+  });
+
   it('says it is sending once the time has passed', () => {
     render(
       <ScheduledSendStatus scheduledFor={inFuture(-1000)} onCancel={vi.fn()} />
