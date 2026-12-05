@@ -69,6 +69,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { AttemptHeaderActions } from '@/components/panels/AttemptHeaderActions';
+import { CopyBranchNameButton } from '@/components/panels/CopyBranchNameButton';
 import { TaskPanelHeaderActions } from '@/components/panels/TaskPanelHeaderActions';
 import { useSelectedOrgId } from '@/stores/useOrganizationStore';
 
@@ -765,6 +766,9 @@ export function ProjectTasks() {
                   <BreadcrumbPage>
                     {attempt?.branch || 'Task Attempt'}
                   </BreadcrumbPage>
+                  {attempt?.branch && (
+                    <CopyBranchNameButton branch={attempt.branch} />
+                  )}
                 </BreadcrumbItem>
               </>
             )}

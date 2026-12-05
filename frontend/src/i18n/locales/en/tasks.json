@@ -368,6 +368,7 @@
     "openInEditor": "See changes in {{editor}}",
     "copied": "Copied!",
     "clickToCopy": "Copy worktree path",
+    "copyBranch": "Copy branch name",
     "stopDev": "Stop Dev",
     "pauseDev": "Pause Dev",
     "startDev": "Start Dev",
