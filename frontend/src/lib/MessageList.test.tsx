@@ -27,9 +27,15 @@ vi.mock('react-virtuoso', async () => {
     ref: React.Ref<unknown>
   ) {
     stub.props.current = props;
+    const root = React.useRef<HTMLDivElement | null>(null);
+    const { scrollerRef } = props;
     React.useEffect(() => {
       stub.mounts.current += 1;
     }, []);
+    React.useEffect(() => {
+      scrollerRef?.(root.current);
+      return () => scrollerRef?.(null);
+    }, [scrollerRef]);
     React.useImperativeHandle(
       ref,
       () => ({ scrollToIndex: stub.scrollToIndex }),
@@ -48,12 +54,17 @@ vi.mock('react-virtuoso', async () => {
 
     return React.createElement(
       'div',
-      { 'data-testid': 'virtuoso', className: props.className },
+      { 'data-testid': 'virtuoso', className: props.className, ref: root },
       Header ? React.createElement(Header, { context, key: 'h' }) : null,
       ...data.map((item: unknown, index: number) =>
         React.createElement(
           'div',
-          { 'data-testid': 'row', key: computeItemKey(index, item, context) },
+          {
+            'data-testid': 'row',
+            // The attribute the real list puts on each row it mounts.
+            'data-item-index': index,
+            key: computeItemKey(index, item, context),
+          },
           itemContent(index, item, context)
         )
       ),
@@ -149,6 +160,7 @@ describe('VirtuosoMessageList', () => {
       index: 2,
       align: 'end',
       behavior: undefined,
+      offset: undefined,
     });
   });
 
@@ -171,6 +183,7 @@ describe('VirtuosoMessageList', () => {
         index: 1,
         align: 'start',
         behavior: undefined,
+        offset: undefined,
       });
     });
 
@@ -352,6 +365,7 @@ describe('VirtuosoMessageList', () => {
           index: 1,
           align: 'start',
           behavior: undefined,
+          offset: undefined,
         });
         // A scroll issued against the old measurements is the bug, not the fix.
         expect(stub.scrollToIndex).not.toHaveBeenCalled();
@@ -383,6 +397,7 @@ describe('VirtuosoMessageList', () => {
           index: 2,
           align: 'start',
           behavior: undefined,
+          offset: undefined,
         });
       });
 
@@ -546,6 +561,467 @@ describe('VirtuosoMessageList', () => {
       expect(
         ref.current?.data.getCurrentlyRendered().map((row) => row.id)
       ).toStrictEqual(['x', 'y']);
+    });
+  });
+
+  describe('isAtBottom', () => {
+    const setup = () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b') }}
+          ItemContent={Item}
+        />
+      );
+      return ref;
+    };
+
+    it('assumes the end of the list until told otherwise', () => {
+      // A list opens at its end, and reports where it is only after settling.
+      expect(setup().current?.isAtBottom()).toBe(true);
+    });
+
+    it('follows what Virtuoso reports', () => {
+      const ref = setup();
+
+      virtuosoProps().atBottomStateChange(false);
+      expect(ref.current?.isAtBottom()).toBe(false);
+
+      virtuosoProps().atBottomStateChange(true);
+      expect(ref.current?.isAtBottom()).toBe(true);
+    });
+  });
+
+  describe('following the end', () => {
+    // A list that was sent to its end, and that the user hasn't touched since,
+    // counts as following it — whatever the list itself reports while rows
+    // are still arriving faster than it can scroll.
+    const END = { index: 'LAST', align: 'end' } as const;
+    const open = () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      const view = render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b') }}
+          initialLocation={END}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      const update = (data: DataWithScrollModifier<Row>) =>
+        view.rerender(
+          <VirtuosoMessageList<Row, Ctx>
+            ref={ref}
+            data={data}
+            initialLocation={END}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+      return { ref, update };
+    };
+    const follow: DataWithScrollModifier<Row>['scrollModifier'] = {
+      type: 'auto-scroll-to-bottom',
+      autoScroll: 'smooth',
+    };
+
+    it('holds while the list reports it has fallen behind', () => {
+      const { ref } = open();
+
+      virtuosoProps().atBottomStateChange(false);
+
+      expect(ref.current?.isAtBottom()).toBe(true);
+    });
+
+    it('keeps following output that arrives in that state', () => {
+      const { update } = open();
+      update({ data: rows('a', 'b', 'c'), scrollModifier: follow });
+
+      expect(virtuosoProps().followOutput(false)).toBe('smooth');
+    });
+
+    it.each(['wheel', 'touchmove', 'pointerdown', 'keydown'])(
+      'ends when the user reaches for the list (%s)',
+      (type) => {
+        const { ref, update } = open();
+        virtuosoProps().atBottomStateChange(false);
+
+        screen.getByTestId('virtuoso').dispatchEvent(new Event(type));
+
+        expect(ref.current?.isAtBottom()).toBe(false);
+        update({ data: rows('a', 'b', 'c'), scrollModifier: follow });
+        expect(virtuosoProps().followOutput(false)).toBe(false);
+      }
+    );
+
+    it('resumes when the user scrolls back down to the end', () => {
+      const { ref } = open();
+      screen.getByTestId('virtuoso').dispatchEvent(new Event('wheel'));
+      virtuosoProps().atBottomStateChange(false);
+      expect(ref.current?.isAtBottom()).toBe(false);
+
+      virtuosoProps().atBottomStateChange(true);
+
+      expect(ref.current?.isAtBottom()).toBe(true);
+    });
+
+    it('resumes when the list is sent to the end again', () => {
+      const { ref, update } = open();
+      screen.getByTestId('virtuoso').dispatchEvent(new Event('wheel'));
+      virtuosoProps().atBottomStateChange(false);
+
+      update({
+        data: rows('x', 'a', 'b'),
+        scrollModifier: {
+          type: 'item-location',
+          location: END,
+          purgeItemSizes: true,
+        },
+      });
+      // The fresh mount hasn't reported anything yet.
+      expect(ref.current?.isAtBottom()).toBe(true);
+    });
+
+    it('ends when the list is sent anywhere else', () => {
+      const { ref, update } = open();
+      virtuosoProps().atBottomStateChange(false);
+
+      update({
+        data: rows('a'),
+        scrollModifier: {
+          type: 'item-location',
+          location: { index: 0, align: 'start-no-overflow' },
+          purgeItemSizes: true,
+        },
+      });
+
+      expect(ref.current?.isAtBottom()).toBe(false);
+    });
+
+    it('does not apply to a list that was never sent to its end', () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b') }}
+          ItemContent={Item}
+        />
+      );
+
+      virtuosoProps().atBottomStateChange(false);
+
+      expect(ref.current?.isAtBottom()).toBe(false);
+    });
+  });
+
+  /**
+   * Give the stubbed list a layout: rows at fixed offsets within the content,
+   * seen through a scroller whose `scrollTop` moves them, as in a browser.
+   * (jsdom lays nothing out — every rect is zero.)
+   */
+  const layOut = (contentTops: Record<number, number>) => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: Element) {
+        const index = (this as HTMLElement).dataset?.itemIndex;
+        const scroller = this.closest('[data-testid="virtuoso"]');
+        const top =
+          index !== undefined && index in contentTops && scroller
+            ? contentTops[Number(index)] - scroller.scrollTop
+            : 0;
+        return { top } as DOMRect;
+      }
+    );
+  };
+
+  describe('data.getOffsetFromTop', () => {
+    const setup = () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={{ data: rows('a', 'b', 'c') }}
+          ItemContent={Item}
+        />
+      );
+      return ref;
+    };
+    const is = (id: string) => (row: Row) => row.id === id;
+
+    it('measures a mounted row against the top of the viewport', () => {
+      const ref = setup();
+      layOut({ 0: 0, 1: 200, 2: 500 });
+      screen.getByTestId('virtuoso').scrollTop = 240;
+
+      // Row b starts 40px above the top edge; row c 260px below it.
+      expect(ref.current?.data.getOffsetFromTop(is('b'))).toBe(-40);
+      expect(ref.current?.data.getOffsetFromTop(is('c'))).toBe(260);
+    });
+
+    it('is null for an item that is not in the list', () => {
+      const ref = setup();
+      layOut({ 0: 0, 1: 200, 2: 500 });
+
+      expect(ref.current?.data.getOffsetFromTop(is('nope'))).toBeNull();
+    });
+
+    it('is null for an item with no row mounted', () => {
+      // What virtualization does to anything well off screen.
+      const ref = setup();
+      layOut({ 0: 0, 1: 200, 2: 500 });
+      screen.getAllByTestId('row')[2].remove();
+
+      expect(ref.current?.data.getOffsetFromTop(is('c'))).toBeNull();
+    });
+
+    it('is null before there is a list', () => {
+      const ref = createRef<VirtuosoMessageListMethods<Row, Ctx>>();
+      render(
+        <VirtuosoMessageList<Row, Ctx>
+          ref={ref}
+          data={null}
+          ItemContent={Item}
+        />
+      );
+
+      expect(ref.current?.data.getOffsetFromTop(is('a'))).toBeNull();
+    });
+  });
+
+  describe('location offset', () => {
+    const first: DataWithScrollModifier<Row> = {
+      data: rows('a', 'b', 'c', 'd'),
+    };
+
+    it('lands a fresh mount with the offset applied', () => {
+      const { rerender } = render(
+        <VirtuosoMessageList<Row, Ctx>
+          data={first}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+
+      rerender(
+        <VirtuosoMessageList<Row, Ctx>
+          data={{
+            data: rows('a', 'd'),
+            scrollModifier: {
+              type: 'item-location',
+              location: { index: 1, align: 'start-no-overflow', offset: 40 },
+              purgeItemSizes: true,
+            },
+          }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+
+      expect(virtuosoProps().initialTopMostItemIndex).toMatchObject({
+        index: 1,
+        align: 'start',
+        offset: 40,
+      });
+    });
+
+    it('passes the offset along with an explicit scroll', () => {
+      const { rerender } = render(
+        <VirtuosoMessageList<Row, Ctx>
+          data={first}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+
+      rerender(
+        <VirtuosoMessageList<Row, Ctx>
+          data={{
+            data: rows('a', 'b', 'c', 'd', 'e'),
+            scrollModifier: {
+              type: 'item-location',
+              location: { index: 2, align: 'start', offset: -15 },
+            },
+          }}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+
+      expect(stub.scrollToIndex).toHaveBeenCalledWith(
+        expect.objectContaining({ index: 2, offset: -15 })
+      );
+    });
+  });
+
+  describe('hold-item', () => {
+    // Rows swapped in place below a row that must not move: a turn being
+    // expanded or collapsed under the prompt the user has just clicked.
+    const before: DataWithScrollModifier<Row> = { data: rows('a', 'b', 'c') };
+    const holding = (
+      index: number,
+      top: number
+    ): DataWithScrollModifier<Row> => ({
+      data: rows('a', 'b', 'x', 'y', 'c'),
+      scrollModifier: { type: 'hold-item', index, top },
+    });
+
+    const swap = (next: DataWithScrollModifier<Row>, onSwap?: () => void) => {
+      const { rerender } = render(
+        <VirtuosoMessageList<Row, Ctx>
+          data={before}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      const scroller = screen.getByTestId('virtuoso');
+      const mountsBefore = stub.mounts.current;
+      onSwap?.();
+      rerender(
+        <VirtuosoMessageList<Row, Ctx>
+          data={next}
+          ItemContent={Item}
+          computeItemKey={key}
+        />
+      );
+      return { scroller, remounted: stub.mounts.current > mountsBefore };
+    };
+
+    it('swaps the rows without remounting or scrolling', () => {
+      layOut({ 0: 0, 1: 600 });
+      const { scroller, remounted } = swap(holding(1, 100), () => {
+        screen.getByTestId('virtuoso').scrollTop = 500;
+      });
+
+      expect(remounted).toBe(false);
+      expect(virtuosoProps().data.map((r: Row) => r.id)).toStrictEqual([
+        'a',
+        'b',
+        'x',
+        'y',
+        'c',
+      ]);
+      // Row b is still 100px down the viewport, so there is nothing to fix.
+      expect(scroller.scrollTop).toBe(500);
+      expect(stub.scrollToIndex).not.toHaveBeenCalled();
+    });
+
+    it('puts the row back when the swap moved it', () => {
+      // Replacing the last rows makes the list momentarily shorter; the
+      // browser clamps the scroll offset to fit and leaves it there once the
+      // list has grown again. Here that left row b 30px lower than it was.
+      layOut({ 0: 0, 1: 600 });
+      const { scroller } = swap(holding(1, 100), () => {
+        screen.getByTestId('virtuoso').scrollTop = 470;
+      });
+
+      expect(scroller.scrollTop).toBe(500);
+    });
+
+    it('asks the list to find the row when it is no longer mounted', () => {
+      // Thrown so far that the row to hold has been virtualized away.
+      layOut({ 0: 0 });
+      swap(holding(7, 100));
+
+      expect(stub.scrollToIndex).toHaveBeenCalledWith({
+        index: 7,
+        align: 'start',
+        offset: -100,
+      });
+    });
+
+    describe('over the following frames', () => {
+      let frames: (FrameRequestCallback | null)[];
+      const nextFrame = () => {
+        const due = frames;
+        frames = [];
+        for (const cb of due) cb?.(0);
+      };
+
+      beforeEach(() => {
+        frames = [];
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+          frames.push(cb);
+          return frames.length;
+        });
+        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+          frames[id - 1] = null;
+        });
+      });
+
+      it('keeps checking while the list settles', () => {
+        // The list re-renders as it measures the new rows; the drift can show
+        // up a frame or two after the swap rather than at once.
+        layOut({ 0: 0, 1: 600 });
+        const { scroller } = swap(holding(1, 100), () => {
+          screen.getByTestId('virtuoso').scrollTop = 500;
+        });
+        expect(scroller.scrollTop).toBe(500);
+
+        scroller.scrollTop = 480; // clamped by a later re-render
+        nextFrame();
+
+        expect(scroller.scrollTop).toBe(500);
+      });
+
+      it('stops checking after a while', () => {
+        layOut({ 0: 0, 1: 600 });
+        const { scroller } = swap(holding(1, 100), () => {
+          screen.getByTestId('virtuoso').scrollTop = 500;
+        });
+        for (let i = 0; i < 30; i++) nextFrame();
+
+        scroller.scrollTop = 480;
+        nextFrame();
+
+        expect(scroller.scrollTop).toBe(480);
+      });
+
+      it('lets go the moment the user scrolls', () => {
+        // Putting the row back after that would be fighting the user.
+        layOut({ 0: 0, 1: 600 });
+        const { scroller } = swap(holding(1, 100), () => {
+          screen.getByTestId('virtuoso').scrollTop = 500;
+        });
+
+        scroller.dispatchEvent(new Event('wheel'));
+        scroller.scrollTop = 300;
+        nextFrame();
+
+        expect(scroller.scrollTop).toBe(300);
+      });
+
+      it('lets go when the rows change again', () => {
+        layOut({ 0: 0, 1: 600 });
+        const { rerender } = render(
+          <VirtuosoMessageList<Row, Ctx>
+            data={before}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+        const scroller = screen.getByTestId('virtuoso');
+        scroller.scrollTop = 500;
+        rerender(
+          <VirtuosoMessageList<Row, Ctx>
+            data={holding(1, 100)}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+
+        // Streaming output arrives; nothing is being held any more.
+        rerender(
+          <VirtuosoMessageList<Row, Ctx>
+            data={{ data: rows('a', 'b', 'x', 'y', 'c', 'd') }}
+            ItemContent={Item}
+            computeItemKey={key}
+          />
+        );
+        scroller.scrollTop = 300;
+        nextFrame();
+
+        expect(scroller.scrollTop).toBe(300);
+      });
     });
   });
 });

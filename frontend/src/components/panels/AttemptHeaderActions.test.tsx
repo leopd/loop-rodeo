@@ -27,8 +27,9 @@ import { AttemptHeaderActions } from './AttemptHeaderActions';
 
 const store = () => useTurnCollapseStore.getState();
 
-const turns = (...specs: [string, number][]) =>
-  specs.map(([key, hiddenCount]) => ({ key, hiddenCount }));
+/** The conversation list reporting what it is showing. */
+const describeConversation = (hasTurns: boolean, lastTurnKey = 'u2') =>
+  store().describe('attempt-1', { hasTurns, lastTurnKey });
 
 const task = { id: 't1' } as TaskWithAttemptStatus;
 
@@ -42,7 +43,7 @@ const expandAll = () =>
 
 beforeEach(() => {
   scroll.value = null;
-  act(() => store().reset());
+  act(() => store().reset('attempt-1'));
 });
 
 // Globals are off, so Testing Library's automatic cleanup never registers and
@@ -59,14 +60,14 @@ describe('AttemptHeaderActions collapse controls', () => {
 
   it('offers no controls for a conversation with nothing to hide', () => {
     // A lone prompt still waiting on its response isn't worth a button.
-    act(() => store().setTurns(turns(['u1', 0])));
+    act(() => describeConversation(false));
     renderHeader();
 
     expect(collapseAll()).toBeNull();
   });
 
   it('shows both controls once some turn has entries', () => {
-    act(() => store().setTurns(turns(['u1', 0], ['u2', 3])));
+    act(() => describeConversation(true));
     renderHeader();
 
     expect(collapseAll()).not.toBeNull();
@@ -77,56 +78,69 @@ describe('AttemptHeaderActions collapse controls', () => {
     renderHeader();
     expect(collapseAll()).toBeNull();
 
-    act(() => store().setTurns(turns(['u1', 2])));
+    act(() => describeConversation(true));
 
     expect(collapseAll()).not.toBeNull();
   });
 
+  it('ignores a conversation that is not the one on screen', () => {
+    // A list the user has navigated away from can still be reporting.
+    renderHeader();
+
+    act(() =>
+      store().describe('attempt-0', { hasTurns: true, lastTurnKey: 'x1' })
+    );
+
+    expect(collapseAll()).toBeNull();
+  });
+
   it('collapses every turn when collapse-all is clicked', () => {
-    act(() => store().setTurns(turns(['u1', 2], ['u2', 3])));
+    act(() => describeConversation(true));
     renderHeader();
 
     act(() => collapseAll()?.click());
 
-    expect(store().collapsed).toEqual({ u1: true, u2: true });
+    // Older turns by rule, the latest by name.
+    expect(store().collapseOlder).toBe(true);
+    expect(store().overrides).toEqual({ u2: true });
   });
 
   it('expands every turn when expand-all is clicked', () => {
-    act(() => store().setTurns(turns(['u1', 2], ['u2', 3])));
+    act(() => describeConversation(true));
     renderHeader();
 
     act(() => collapseAll()?.click());
     act(() => expandAll()?.click());
 
-    expect(store().collapsed).toEqual({ u1: false, u2: false });
+    expect(store().collapseOlder).toBe(false);
+    expect(store().overrides).toEqual({});
   });
 
-  it('stays available while everything is collapsed', () => {
-    // Otherwise collapse-all would be a one-way door: the control that undoes
-    // it has to survive its own effect.
-    act(() => store().setTurns(turns(['u1', 2])));
+  it('tells the list to re-filter on each click', () => {
+    act(() => describeConversation(true));
     renderHeader();
 
     act(() => collapseAll()?.click());
+    act(() => expandAll()?.click());
 
-    expect(expandAll()).not.toBeNull();
+    expect(store().revision).toBe(2);
   });
 
   it('clears the scroll anchor so collapse-all keeps the top of the viewport', () => {
-    act(() => store().setTurns(turns(['u1', 2], ['u2', 3])));
+    act(() => describeConversation(true));
     renderHeader();
-    act(() => store().toggleTurn('u1'));
+    act(() => store().setTurnCollapsed('u1', false));
 
     act(() => collapseAll()?.click());
 
     expect(store().anchorKey).toBeNull();
   });
 
-  it('disappears when the attempt resets', () => {
-    act(() => store().setTurns(turns(['u1', 2])));
+  it('disappears when the conversation goes away', () => {
+    act(() => describeConversation(true));
     renderHeader();
 
-    act(() => store().reset());
+    act(() => store().release('attempt-1'));
 
     expect(collapseAll()).toBeNull();
   });

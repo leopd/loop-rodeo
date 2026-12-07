@@ -96,6 +96,17 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
   receives instead. `src/lib/MessageList.test.tsx` is the worked example, and
   `src/components/tasks/VariantSelector.test.tsx` applies the same trick to a
   Virtuoso-backed dropdown.
+- Stubbing the layer below is not enough on its own: a suite where every layer
+  is tested against a stub of the next never runs two of them together, and
+  never runs two *instances* (two attempts, two conversations) against state
+  they share. For anything with a lifecycle — streams, global stores, effects
+  that outlive their component — add one test that wires the real pieces
+  together and stands in only for the network.
+  `src/components/logs/VirtualizedList.integration.test.tsx` is the worked
+  example: the real history hook, list, store and `react-virtuoso`, made to
+  render rows in jsdom with `VirtuosoMockContext` plus a scroller that reports
+  a height. It checks *what* is rendered, not *where* — scroll position still
+  has no test coverage and needs a real browser.
 - Because globals are off, Testing Library's automatic cleanup never registers:
   add `afterEach(cleanup)` in any file that renders more than once, or leaked DOM
   from an earlier test will break `getByRole` with "found multiple elements".

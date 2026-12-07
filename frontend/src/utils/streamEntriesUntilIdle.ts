@@ -2,7 +2,7 @@
 // the point where it stops saying anything at all.
 import { streamJsonPatchEntries } from '@/utils/streamJsonPatchEntries';
 
-export type StreamEndReason = 'finished' | 'error' | 'stalled';
+export type StreamEndReason = 'finished' | 'error' | 'stalled' | 'aborted';
 
 export interface StreamEntriesResult<E> {
   /** Everything that arrived before the stream ended, however it ended. */
@@ -16,13 +16,15 @@ export interface StreamEntriesUntilIdleOptions<E> {
   stallTimeoutMs: number;
   /** Called as entries arrive, so callers can render before the stream ends. */
   onEntries?: (entries: E[]) => void;
+  /** Stops reading and closes the socket when the caller no longer cares. */
+  signal?: AbortSignal;
   /** Seam for tests; defaults to the real WebSocket-backed stream. */
   stream?: typeof streamJsonPatchEntries;
 }
 
 /**
- * Read a log stream until it reports `finished`, errors, or goes quiet for
- * `stallTimeoutMs`.
+ * Read a log stream until it reports `finished`, errors, goes quiet for
+ * `stallTimeoutMs`, or is aborted.
  *
  * The plain `streamJsonPatchEntries` promise wrapper has no way out other than
  * `finished`: a socket that stays open and silent — which is what a server
@@ -37,9 +39,15 @@ export function streamEntriesUntilIdle<E>({
   url,
   stallTimeoutMs,
   onEntries,
+  signal,
   stream = streamJsonPatchEntries,
 }: StreamEntriesUntilIdleOptions<E>): Promise<StreamEntriesResult<E>> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ entries: [], reason: 'aborted' });
+      return;
+    }
+
     let settled = false;
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     // Tracked here rather than read back off the controller, so that the
@@ -50,9 +58,12 @@ export function streamEntriesUntilIdle<E>({
       if (settled) return;
       settled = true;
       if (stallTimer !== undefined) clearTimeout(stallTimer);
+      signal?.removeEventListener('abort', onAbort);
       controller.close();
       resolve({ entries, reason });
     };
+
+    const onAbort = () => settle('aborted', latestEntries);
 
     const armStallTimer = () => {
       if (stallTimer !== undefined) clearTimeout(stallTimer);
@@ -73,6 +84,8 @@ export function streamEntriesUntilIdle<E>({
       onFinished: (entries) => settle('finished', entries),
       onError: () => settle('error', latestEntries),
     });
+
+    signal?.addEventListener('abort', onAbort);
 
     // Also covers a socket that never connects or never says anything.
     armStallTimer();

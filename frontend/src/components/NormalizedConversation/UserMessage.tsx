@@ -7,7 +7,7 @@ import type { WorkspaceWithSession } from '@/types/attempt';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { useRetryUi } from '@/contexts/RetryUiContext';
 import { useAttemptExecution } from '@/hooks/useAttemptExecution';
-import { useTurnCollapse } from '@/stores/useTurnCollapseStore';
+import { useTurnCollapse } from '@/contexts/TurnCollapseContext';
 import { RetryEditorInline } from './RetryEditorInline';
 
 const UserMessage = ({

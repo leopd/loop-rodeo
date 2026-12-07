@@ -39,6 +39,11 @@ export function streamJsonPatchEntries<E = unknown>(
   opts: StreamOptions<E> = {}
 ): StreamController<E> {
   let connected = false;
+  // How the stream ended, so a socket that simply goes away can be told apart
+  // from one that finished or that the caller closed.
+  let finished = false;
+  let closedByCaller = false;
+  let failed = false;
   let snapshot: PatchContainer<E> = structuredClone(
     opts.initial ?? ({ entries: [] } as PatchContainer<E>)
   );
@@ -79,6 +84,7 @@ export function streamJsonPatchEntries<E = unknown>(
 
       // Handle Finished messages
       if (msg.finished !== undefined) {
+        finished = true;
         opts.onFinished?.(snapshot.entries);
         ws.close();
       }
@@ -96,11 +102,18 @@ export function streamJsonPatchEntries<E = unknown>(
 
   ws.addEventListener('error', (err) => {
     connected = false;
+    failed = true;
     opts.onError?.(err);
   });
 
   ws.addEventListener('close', () => {
     connected = false;
+    // A server that closes cleanly — a restart, a proxy timing the socket out —
+    // raises no `error` event. Without this the caller is left holding a
+    // stream that will never say anything again and never says so either.
+    if (finished || closedByCaller || failed) return;
+    failed = true;
+    opts.onError?.(new Error('log stream closed before it finished'));
   });
 
   return {
@@ -120,6 +133,7 @@ export function streamJsonPatchEntries<E = unknown>(
       return () => subscribers.delete(cb);
     },
     close(): void {
+      closedByCaller = true;
       ws.close();
       subscribers.clear();
       connected = false;

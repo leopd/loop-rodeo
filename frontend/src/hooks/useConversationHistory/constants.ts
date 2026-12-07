@@ -24,6 +24,17 @@ export const HISTORIC_LOG_STALL_TIMEOUT_MS = 30_000;
  */
 export const PARTIAL_EMIT_THROTTLE_MS = 300;
 
+/**
+ * How long to wait before trying a running process's log stream again.
+ *
+ * Quick at first: the usual reason it isn't there is that the agent is still
+ * starting, and the response should appear the moment it does. Slower once
+ * that window has clearly passed, since from then on it is retried for as long
+ * as the process runs.
+ */
+export const runningStreamRetryDelayMs = (attempt: number) =>
+  attempt < 20 ? 500 : 3_000;
+
 export const makeLoadingPatch = (
   executionProcessId: string
 ): PatchTypeWithKey => ({

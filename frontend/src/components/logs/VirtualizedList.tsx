@@ -19,11 +19,15 @@ import { TaskWithAttemptStatus } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import { ApprovalFormProvider } from '@/contexts/ApprovalFormContext';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
+import { TurnCollapseProvider } from '@/contexts/TurnCollapseContext';
 import { useTurnCollapseStore } from '@/stores/useTurnCollapseStore';
 import {
-  computeTurns,
-  filterEntries,
+  buildConversationView,
+  firstChangedRow,
+  hasCollapsibleTurns,
   turnKeyOf,
+  type ConversationView,
+  type TurnView,
 } from '@/lib/conversationTurns';
 
 interface VirtualizedListProps {
@@ -56,6 +60,19 @@ const AutoScrollToBottom: ScrollModifier = {
   type: 'auto-scroll-to-bottom',
   autoScroll: 'smooth',
 };
+
+// The same follow, without the animation: for rows that arrive while history
+// is still loading, where a smooth scroll would be chasing a moving target.
+const StayAtBottom: ScrollModifier = {
+  type: 'auto-scroll-to-bottom',
+  autoScroll: 'auto',
+};
+
+/** What the list is showing: its rows, and the turns as rendered in them. */
+interface Shown {
+  list: DataWithScrollModifier<PatchTypeWithKey>;
+  turns: Map<string, TurnView>;
+}
 
 const ItemContent: VirtuosoMessageListProps<
   PatchTypeWithKey,
@@ -91,157 +108,231 @@ const computeItemKey: VirtuosoMessageListProps<
 >['computeItemKey'] = ({ data }) => `l-${data.patchKey}`;
 
 const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
-  const [channelData, setChannelData] =
-    useState<DataWithScrollModifier<PatchTypeWithKey> | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [loading, setLoading] = useState(true);
+  // Mirrors `loading` for the stream callback, which can run several times
+  // between renders and must not act on the value an older render captured.
+  const loadingRef = useRef(true);
   const { setEntries, reset } = useEntries();
   const messageListRef = useRef<VirtuosoMessageListMethods<
     PatchTypeWithKey,
     MessageListContext
   > | null>(null);
 
-  // Turn collapse state. `channelData` holds the *filtered* list; the unfiltered
-  // entries are kept in a ref so a collapse toggle can re-filter without waiting
-  // for the next stream update.
-  const collapsed = useTurnCollapseStore((s) => s.collapsed);
+  const attemptId = attempt.id;
   const revision = useTurnCollapseStore((s) => s.revision);
-  const anchorKey = useTurnCollapseStore((s) => s.anchorKey);
-  const setTurns = useTurnCollapseStore((s) => s.setTurns);
-  const resetTurns = useTurnCollapseStore((s) => s.reset);
+  // The unfiltered entries, so a collapse toggle can re-filter without waiting
+  // for the next stream update.
   const rawEntriesRef = useRef<PatchTypeWithKey[]>([]);
-
   // The filtered list the message list is currently showing, so we can tell
-  // where an item used to sit when a new emission moves it.
+  // what a new emission changes about it.
   const shownRef = useRef<PatchTypeWithKey[]>([]);
-  const show = useCallback(
-    (data: PatchTypeWithKey[], scrollModifier?: ScrollModifier) => {
-      shownRef.current = data;
-      setChannelData({ data, scrollModifier });
+  // False once this list is gone. The history hook's loaders are asynchronous
+  // and can still call back afterwards; by then the collapse store belongs to
+  // another conversation.
+  const aliveRef = useRef(false);
+
+  // Rows and turns are published together, from one view of the entries, so
+  // the toggles the rows render can never disagree with the rows themselves.
+  const publish = useCallback(
+    (view: ConversationView, scrollModifier?: ScrollModifier) => {
+      shownRef.current = view.data;
+      setShown({
+        list: { data: view.data, scrollModifier },
+        turns: view.turns,
+      });
+      useTurnCollapseStore.getState().describe(attemptId, {
+        hasTurns: hasCollapsibleTurns(view),
+        lastTurnKey: view.lastTurnKey,
+      });
+    },
+    [attemptId]
+  );
+
+  // The row to hold on to when the list changes shape: the one at the top of
+  // the viewport, or — if that row isn't in `rows`, because it has just been
+  // collapsed away — the prompt that owns it, which is always shown.
+  const topRowIn = useCallback((rows: PatchTypeWithKey[]): number => {
+    const topKey =
+      messageListRef.current?.data.getCurrentlyRendered()[0]?.patchKey;
+    if (!topKey) return -1;
+    const index = rows.findIndex((d) => d.patchKey === topKey);
+    if (index >= 0) return index;
+    const owner = turnKeyOf(rawEntriesRef.current, topKey);
+    return owner ? rows.findIndex((d) => d.patchKey === owner) : -1;
+  }, []);
+
+  // Whether swapping in `rows` leaves everything down to the top of the
+  // viewport as it was. If so the list can simply be handed the new rows: its
+  // scroll offset still points at the same content, and the heights it has
+  // measured for the rows above are still theirs. That covers output arriving
+  // at the end and — because the prompt being clicked is necessarily on
+  // screen — every single-turn toggle, which therefore happens in place,
+  // without the list being rebuilt under the cursor.
+  //
+  // Also true when the list hasn't reported what is on screen yet (it does so
+  // asynchronously): with nothing to go by, the rows are swapped without
+  // moving rather than throwing the viewport somewhere for no reason the user
+  // can see.
+  const holdsViewport = useCallback(
+    (rows: PatchTypeWithKey[]) => {
+      const previous = shownRef.current;
+      return firstChangedRow(previous, rows) > topRowIn(previous);
+    },
+    [topRowIn]
+  );
+
+  // An in-place swap shouldn't move anything, but have the list make sure of
+  // it for the row the user is acting on (or failing that, the top one).
+  // Undefined if that row isn't on screen to be measured.
+  const holdInPlace = useCallback(
+    (
+      rows: PatchTypeWithKey[],
+      preferKey?: string | null
+    ): ScrollModifier | undefined => {
+      const list = messageListRef.current;
+      const key = preferKey ?? list?.data.getCurrentlyRendered()[0]?.patchKey;
+      if (!key) return undefined;
+      const index = rows.findIndex((d) => d.patchKey === key);
+      const top = list?.data.getOffsetFromTop((d) => d.patchKey === key);
+      if (index < 0 || top == null) return undefined;
+      return { type: 'hold-item', index, top };
     },
     []
   );
 
-  // History is loaded newest-first, so a backfill *prepends* older entries
-  // above whatever is on screen. Virtuoso keeps its scroll offset, which means
-  // the inserted rows push the conversation down and the viewport ends up
-  // somewhere near the top of the freshly arrived history — the position the
-  // user never asked for. Re-anchor on the row that was top-most so the same
-  // content stays put, whether that's the end of the conversation (the common
-  // case, right after opening) or wherever they scrolled to while it loaded.
-  const anchorToViewport = useCallback(
-    (data: PatchTypeWithKey[]): ScrollModifier | undefined => {
-      const topKey =
-        messageListRef.current?.data.getCurrentlyRendered()[0]?.patchKey;
-      if (!topKey) return undefined;
-      const index = data.findIndex((d) => d.patchKey === topKey);
+  // For a change that does reach above the viewport — rows added or removed
+  // up there — keep the same *content* on screen by pinning a row, at the
+  // height it is at now if it is on screen, rather than a scroll offset.
+  const anchorOnContent = useCallback(
+    (
+      rows: PatchTypeWithKey[],
+      preferKey?: string | null
+    ): ScrollModifier | undefined => {
+      let index = preferKey
+        ? rows.findIndex((d) => d.patchKey === preferKey)
+        : -1;
+      if (index < 0) index = topRowIn(rows);
       if (index < 0) return undefined;
-      const previous = shownRef.current.findIndex((d) => d.patchKey === topKey);
-      // Nothing was inserted above the viewport — leave it completely alone
-      // rather than re-issuing a scroll that could interrupt a smooth one.
-      if (index === previous) return undefined;
+      const key = rows[index].patchKey;
+      const top = messageListRef.current?.data.getOffsetFromTop(
+        (d) => d.patchKey === key
+      );
       return {
         type: 'item-location',
-        // 'start-no-overflow' for the same reason as the collapse path: never
-        // scroll past the end of the list.
-        location: { index, align: 'start-no-overflow' },
+        // 'start-no-overflow' instead of 'start': collapsing can shorten the
+        // list below the anchor to less than a viewport, and plain 'start'
+        // happily scrolls past the end into empty space.
+        location: {
+          index,
+          align: 'start-no-overflow',
+          ...(top != null && { offset: -top }),
+        },
+        // Rows were added or removed, so the heights the list measured no
+        // longer line up with them; offsets computed from those land items
+        // off-screen.
         purgeItemSizes: true,
       };
     },
-    []
+    [topRowIn]
+  );
+
+  // Where to sit after a stream update. Output arriving at the end is
+  // followed, if the user is down there to see it. A change that reaches the
+  // rows at or above the viewport — history backfilling in (it loads
+  // newest-first, so it *prepends*), or the previous turn folding up as a new
+  // prompt arrives — would otherwise leave the list at the same scroll offset
+  // over different content, so there the view is re-pinned: to the end if
+  // that's where the user was, else to the rows they were reading.
+  const scrollForUpdate = useCallback(
+    (
+      rows: PatchTypeWithKey[],
+      addType: AddEntryType
+    ): ScrollModifier | undefined => {
+      const follow =
+        addType === 'running' || addType === 'plan'
+          ? AutoScrollToBottom
+          : StayAtBottom;
+      if (holdsViewport(rows)) return follow;
+      if (messageListRef.current?.isAtBottom()) {
+        return JumpToBottomScrollModifier;
+      }
+      return anchorOnContent(rows) ?? follow;
+    },
+    [anchorOnContent, holdsViewport]
   );
 
   useEffect(() => {
+    aliveRef.current = true;
+    loadingRef.current = true;
     setLoading(true);
-    setChannelData(null);
+    setShown(null);
     rawEntriesRef.current = [];
     shownRef.current = [];
-    resetTurns();
+    useTurnCollapseStore.getState().reset(attemptId);
     reset();
-  }, [attempt.id, reset, resetTurns]);
+    return () => {
+      aliveRef.current = false;
+      useTurnCollapseStore.getState().release(attemptId);
+    };
+  }, [attemptId, reset]);
 
   const onEntriesUpdated = (
     newEntries: PatchTypeWithKey[],
     addType: AddEntryType,
     newLoading: boolean
   ) => {
+    if (!aliveRef.current) return;
     rawEntriesRef.current = newEntries;
-    // Register the turns first: a backfill can introduce turns that the store
-    // decides to start collapsed (collapse-all was pressed while they were
-    // still loading), and this emission must already filter them out. Reading
-    // the store directly — not through React state — also means a toggle that
-    // landed a moment ago is honoured even if we haven't re-rendered yet.
-    setTurns(computeTurns(newEntries));
-    const data = filterEntries(
+    // Read the policy straight from the store — not through React state — so
+    // a toggle that landed a moment ago is honoured even if we haven't
+    // re-rendered yet.
+    const view = buildConversationView(
       newEntries,
-      useTurnCollapseStore.getState().collapsed
+      useTurnCollapseStore.getState()
     );
 
-    // While the first payload is still arriving, land at the end. Afterwards
-    // follow output that's actually being produced; anything else (a historic
-    // backfill, a status refresh) must hold the viewport still rather than
-    // yank it to the bottom — but holding it still means keeping the same
-    // *content* on screen, not the same scroll offset.
-    let scrollModifier: ScrollModifier | undefined = InitialDataScrollModifier;
-
-    if (!loading) {
-      scrollModifier =
-        addType === 'running' || addType === 'plan'
-          ? AutoScrollToBottom
-          : anchorToViewport(data);
-    }
-
-    show(data, scrollModifier);
+    // While the first payload is still arriving, land at the end.
+    publish(
+      view,
+      loadingRef.current
+        ? InitialDataScrollModifier
+        : scrollForUpdate(view.data, addType)
+    );
     setEntries(newEntries);
 
-    if (loading) {
+    if (loadingRef.current) {
+      loadingRef.current = newLoading;
       setLoading(newLoading);
     }
   };
 
   useConversationHistory({ attempt, onEntriesUpdated });
 
-  // Re-filter when a turn is collapsed or expanded, keeping the viewport
-  // anchored so the prompt you clicked doesn't jump out from under the cursor.
+  // Re-filter when the user collapses or expands something, keeping the
+  // viewport on the same content so the prompt they clicked doesn't jump away.
   useEffect(() => {
     if (revision === 0) return;
     const entries = rawEntriesRef.current;
     if (entries.length === 0) return;
+    const policy = useTurnCollapseStore.getState();
+    if (policy.ownerId !== attemptId) return;
 
-    const data = filterEntries(entries, collapsed);
-    const topKey =
-      messageListRef.current?.data.getCurrentlyRendered()[0]?.patchKey;
-    const anchor = anchorKey ?? topKey;
-
-    let index = anchor ? data.findIndex((d) => d.patchKey === anchor) : -1;
-    if (index < 0 && topKey) {
-      // The item we were looking at just got collapsed away — fall back to the
-      // prompt that owns it, which is always still visible.
-      const owner = turnKeyOf(entries, topKey);
-      index = owner ? data.findIndex((d) => d.patchKey === owner) : -1;
-    }
-
-    show(
-      data,
-      // No anchor means we genuinely don't know where the user was looking —
-      // the list reports its visible range asynchronously, so two quick clicks
-      // can leave the range describing the previous, taller list. Re-filter
-      // without moving rather than falling back to "scroll to the end", which
-      // throws the viewport to the last prompt for no reason the user can see.
-      index >= 0
-        ? {
-            type: 'item-location',
-            // 'start-no-overflow' instead of 'start': collapsing can shorten
-            // the list below the anchor to less than a viewport, and plain
-            // 'start' happily scrolls past the end into empty space.
-            location: { index, align: 'start-no-overflow' },
-            // Collapsing removes a lot of items at once. Without purging, the
-            // list keeps the sizes it measured while expanded and computes
-            // offsets from them, so items land off-screen.
-            purgeItemSizes: true,
-          }
-        : undefined
+    const view = buildConversationView(entries, policy);
+    publish(
+      view,
+      holdsViewport(view.data)
+        ? holdInPlace(view.data, policy.anchorKey)
+        : anchorOnContent(view.data, policy.anchorKey)
     );
-  }, [revision, collapsed, anchorKey, show]);
+  }, [
+    revision,
+    attemptId,
+    publish,
+    holdsViewport,
+    holdInPlace,
+    anchorOnContent,
+  ]);
 
   const messageListContext = useMemo(
     () => ({ attempt, task }),
@@ -257,9 +348,15 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
       align: 'end',
       behavior: 'auto',
     });
-    setChannelData((prev) =>
+    setShown((prev) =>
       prev
-        ? { data: prev.data, scrollModifier: JumpToBottomScrollModifier }
+        ? {
+            ...prev,
+            list: {
+              data: prev.list.data,
+              scrollModifier: JumpToBottomScrollModifier,
+            },
+          }
         : prev
     );
   }, []);
@@ -272,17 +369,19 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
 
   return (
     <ApprovalFormProvider>
-      <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
-        ref={messageListRef}
-        className="flex-1"
-        data={channelData}
-        initialLocation={INITIAL_TOP_ITEM}
-        context={messageListContext}
-        computeItemKey={computeItemKey}
-        ItemContent={ItemContent}
-        Header={() => <div className="h-2"></div>}
-        Footer={() => <div className="h-2"></div>}
-      />
+      <TurnCollapseProvider turns={shown?.turns}>
+        <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
+          ref={messageListRef}
+          className="flex-1"
+          data={shown?.list ?? null}
+          initialLocation={INITIAL_TOP_ITEM}
+          context={messageListContext}
+          computeItemKey={computeItemKey}
+          ItemContent={ItemContent}
+          Header={() => <div className="h-2"></div>}
+          Footer={() => <div className="h-2"></div>}
+        />
+      </TurnCollapseProvider>
       {loading && (
         <div className="float-left top-0 left-0 w-full h-full bg-primary flex flex-col gap-2 justify-center items-center">
           <Loader2 className="h-8 w-8 animate-spin" />

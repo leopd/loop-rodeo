@@ -1,170 +1,114 @@
 import { create } from 'zustand';
 
+import type { TurnCollapsePolicy } from '@/lib/conversationTurns';
+
 /**
- * Collapse state for conversation "turns" — a user prompt plus every entry the
- * agent produced in response to it, up to the next user prompt.
+ * Which conversation "turns" are collapsed — a turn being a user prompt plus
+ * every entry the agent produced in response to it, up to the next prompt.
  *
- * The conversation renders as a flat virtualized list, so collapsing a turn
- * means filtering its non-user entries out of the list data. This store holds
- * which turns are collapsed; VirtualizedList does the filtering.
+ * The store holds only what the user asked for (a `TurnCollapsePolicy`): the
+ * turns themselves are derived from the entries by the conversation list, in
+ * the same pass that filters the collapsed responses out of it. It lives in a
+ * global store because the collapse-all buttons sit in the attempt header,
+ * outside the list's part of the tree.
+ *
+ * Global means shared between conversations, so the state names its owner. A
+ * list claims the store when it mounts, and reports from any other list are
+ * dropped: without that, a conversation the user has navigated away from —
+ * whose agent is still streaming — keeps describing *its* turns here, and the
+ * collapse controls of the conversation on screen stop working.
  */
 
-export type ConversationTurn = {
-  /** patchKey of the user message that opens the turn */
-  key: string;
-  /** how many entries would be hidden if the turn is collapsed */
-  hiddenCount: number;
-};
-
-type State = {
-  turns: ConversationTurn[];
-  collapsed: Record<string, boolean>;
-  /** Bumped on every collapse-state change so the list can re-filter. */
+type State = TurnCollapsePolicy & {
+  /** Attempt whose conversation this state belongs to. */
+  ownerId: string | null;
+  /** Bumped on every change the user makes, so the list can re-filter. */
   revision: number;
   /** Turn to keep anchored after a change (null = keep the top-most visible). */
   anchorKey: string | null;
-  /**
-   * What collapse-all last asked for. Long conversations load tail-first, so
-   * when the user collapses everything, most of the history hasn't arrived
-   * yet; turns that later backfill in *above* the known ones inherit this, or
-   * "collapse all" visibly undoes itself as the rest of the history loads.
-   * Turns that appear *below* are new activity and always start expanded.
-   */
-  collapseBackfilled: boolean;
+  /** Whether the owner's conversation has anything to collapse. */
+  hasTurns: boolean;
+  /** The prompt of the owner's latest turn. */
+  lastTurnKey: string | null;
 
-  setTurns: (turns: ConversationTurn[]) => void;
-  toggleTurn: (key: string) => void;
+  /** Start over with the defaults, on behalf of `ownerId`. */
+  reset: (ownerId?: string | null) => void;
+  /** Give the store up, if `ownerId` still holds it. */
+  release: (ownerId: string) => void;
+  /** The owner's list reporting what its conversation currently looks like. */
+  describe: (
+    ownerId: string,
+    summary: { hasTurns: boolean; lastTurnKey: string | null }
+  ) => void;
+  setTurnCollapsed: (key: string, collapsed: boolean) => void;
   setAllCollapsed: (collapsed: boolean) => void;
-  reset: () => void;
 };
 
-const sameTurns = (a: ConversationTurn[], b: ConversationTurn[]) =>
-  a.length === b.length &&
-  a.every((t, i) => t.key === b[i].key && t.hiddenCount === b[i].hiddenCount);
-
 /**
- * Fold a freshly computed turn list into what we already knew.
- *
- * Turns are recomputed from scratch on every stream update, and the history
- * hook legitimately emits a prompt before the entries behind it: a process that
- * has just been made visible starts with an empty entry list, and historic
- * entries arrive in batches afterwards. Taking those emissions at face value
- * makes a turn's hidden count drop to zero and its toggle vanish, only to come
- * back a moment later.
- *
- * So: a count that has been positive never falls back to zero, and a collapsed
- * turn is never forgotten — losing it would hide its entries with no way left
- * to bring them back. `reset()` is what clears this, when the attempt changes.
+ * A conversation opens with only its latest turn expanded: the part being
+ * worked on is in view, and the history above it is a list of prompts to
+ * expand at will instead of thousands of rows to scroll through. That happens
+ * once, on opening — see `openFrom`.
  */
-const reconcileTurns = (
-  previous: ConversationTurn[],
-  next: ConversationTurn[],
-  collapsed: Record<string, boolean>
-): ConversationTurn[] => {
-  if (previous.length === 0) return next;
-
-  const knownCount = new Map(previous.map((t) => [t.key, t.hiddenCount]));
-  const merged = next.map((turn) => {
-    const known = knownCount.get(turn.key);
-    return turn.hiddenCount === 0 && known
-      ? { key: turn.key, hiddenCount: known }
-      : turn;
-  });
-
-  const present = new Set(next.map((t) => t.key));
-  for (const turn of previous) {
-    if (!present.has(turn.key) && collapsed[turn.key]) merged.push(turn);
-  }
-
-  return merged;
+const DEFAULTS = {
+  collapseOlder: true,
+  openFrom: null,
+  overrides: {},
+  revision: 0,
+  anchorKey: null,
+  hasTurns: false,
+  lastTurnKey: null,
 };
 
 export const useTurnCollapseStore = create<State>((set, get) => ({
-  turns: [],
-  collapsed: {},
-  revision: 0,
-  anchorKey: null,
-  collapseBackfilled: false,
+  ...DEFAULTS,
+  ownerId: null,
 
-  setTurns: (turns) => {
-    const { turns: previous, collapsed, collapseBackfilled } = get();
-    const merged = reconcileTurns(previous, turns, collapsed);
+  reset: (ownerId = null) => set({ ...DEFAULTS, ownerId }),
 
-    // Collapse turns that backfilled in above the ones we already knew, when
-    // the user has asked for everything collapsed. The leading run of unknown
-    // keys is prepended history; everything from the first known key on is
-    // either known or new activity, and keeps its own state.
-    let nextCollapsed = collapsed;
-    if (collapseBackfilled && previous.length > 0) {
-      const known = new Set(previous.map((t) => t.key));
-      for (const turn of turns) {
-        if (known.has(turn.key)) break;
-        if (!(turn.key in nextCollapsed)) {
-          if (nextCollapsed === collapsed) nextCollapsed = { ...collapsed };
-          nextCollapsed[turn.key] = true;
-        }
-      }
-    }
-
-    if (sameTurns(previous, merged) && nextCollapsed === collapsed) return;
-    set({ turns: merged, collapsed: nextCollapsed });
+  release: (ownerId) => {
+    if (get().ownerId === ownerId) set({ ...DEFAULTS, ownerId: null });
   },
 
-  toggleTurn: (key) =>
+  describe: (ownerId, { hasTurns, lastTurnKey }) => {
+    const s = get();
+    if (s.ownerId !== ownerId) return;
+    // The first latest turn seen is where the opening view draws its line.
+    const openFrom = s.openFrom ?? lastTurnKey;
+    if (
+      s.hasTurns === hasTurns &&
+      s.lastTurnKey === lastTurnKey &&
+      s.openFrom === openFrom
+    ) {
+      return;
+    }
+    set({ hasTurns, lastTurnKey, openFrom });
+  },
+
+  setTurnCollapsed: (key, collapsed) =>
     set((s) => ({
-      collapsed: { ...s.collapsed, [key]: !s.collapsed[key] },
+      overrides: { ...s.overrides, [key]: collapsed },
       revision: s.revision + 1,
       anchorKey: key,
     })),
 
   setAllCollapsed: (collapsed) =>
     set((s) => ({
-      collapsed: Object.fromEntries(s.turns.map((t) => [t.key, collapsed])),
+      // Both directions are expressed through the default rather than by
+      // listing turns, so they also cover history that hasn't loaded yet.
+      // Collapsing draws the line at the latest turn and pins that one shut
+      // too; a prompt sent afterwards falls after the line, and opens.
+      collapseOlder: collapsed,
+      openFrom: collapsed ? s.lastTurnKey : s.openFrom,
+      overrides: collapsed && s.lastTurnKey ? { [s.lastTurnKey]: true } : {},
       revision: s.revision + 1,
       anchorKey: null,
-      collapseBackfilled: collapsed,
     })),
-
-  reset: () =>
-    set({
-      turns: [],
-      collapsed: {},
-      revision: 0,
-      anchorKey: null,
-      collapseBackfilled: false,
-    }),
 }));
-
-/** Per-turn state for the toggle rendered on a user message. */
-export function useTurnCollapse(key: string | undefined) {
-  const collapsed = useTurnCollapseStore((s) =>
-    key ? (s.collapsed[key] ?? false) : false
-  );
-  const turn = useTurnCollapseStore((s) =>
-    key ? s.turns.find((t) => t.key === key) : undefined
-  );
-  const toggleTurn = useTurnCollapseStore((s) => s.toggleTurn);
-
-  return {
-    collapsed,
-    hiddenCount: turn?.hiddenCount ?? 0,
-    /**
-     * False for a prompt with nothing after it. A collapsed turn always counts
-     * as collapsible whatever the store currently says about it — otherwise the
-     * control that reopens it could disappear while it is shut.
-     */
-    isCollapsible: collapsed || (turn?.hiddenCount ?? 0) > 0,
-    toggle: () => {
-      if (key) toggleTurn(key);
-    },
-  };
-}
 
 /** Expand-all / collapse-all controls for the attempt header. */
 export function useTurnCollapseControls() {
-  const hasTurns = useTurnCollapseStore((s) =>
-    s.turns.some((t) => t.hiddenCount > 0)
-  );
+  const hasTurns = useTurnCollapseStore((s) => s.hasTurns);
   const setAllCollapsed = useTurnCollapseStore((s) => s.setAllCollapsed);
 
   return { hasTurns, setAllCollapsed };

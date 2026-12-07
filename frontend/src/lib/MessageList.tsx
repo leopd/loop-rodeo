@@ -7,7 +7,8 @@
  * served over Tailscale or any other non-local host. This shim keeps the same
  * API surface (`data` + `ScrollModifier`, `ItemContent`, `computeItemKey`,
  * `scrollToItem`, `data.getCurrentlyRendered`) so the call sites read the same,
- * and maps it onto the free `Virtuoso` list.
+ * and maps it onto the free `Virtuoso` list. `isAtBottom`, `getOffsetFromTop`,
+ * `ItemLocation.offset` and the `hold-item` modifier are additions.
  *
  * Known differences from the commercial component:
  * - `purgeItemSizes` is honoured by remounting the list (see below), not by a
@@ -20,6 +21,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -48,6 +50,13 @@ export interface ItemLocation {
    */
   align?: 'start' | 'center' | 'end' | 'start-no-overflow';
   behavior?: 'auto' | 'smooth';
+  /**
+   * Pixels to scroll past where `align` would stop. With `start`, a negative
+   * value leaves that much room above the row — which is how a row is put
+   * back at the height it was at before the list changed around it (see
+   * `getOffsetFromTop`).
+   */
+  offset?: number;
 }
 
 export type ScrollModifier =
@@ -63,7 +72,23 @@ export type ScrollModifier =
        */
       purgeItemSizes?: boolean;
     }
-  | { type: 'auto-scroll-to-bottom'; autoScroll?: 'auto' | 'smooth' | false };
+  | { type: 'auto-scroll-to-bottom'; autoScroll?: 'auto' | 'smooth' | false }
+  | {
+      /**
+       * Swap the rows in place — no scroll, no remount — and then see to it
+       * that one row is still where it was. For changes confined to the rows
+       * below `index`: everything above keeps its place and its measured
+       * height, so nothing *should* move. But while rows at the very end of
+       * the list are being replaced the list is momentarily shorter, the
+       * browser clamps the scroll offset to fit, and the offset stays clamped
+       * after the list has grown back.
+       */
+      type: 'hold-item';
+      /** The row to hold, as an index into the new data. */
+      index: number;
+      /** Where it sits now: pixels from the top of the viewport to its top. */
+      top: number;
+    };
 
 export interface DataWithScrollModifier<T> {
   data: T[];
@@ -73,11 +98,26 @@ export interface DataWithScrollModifier<T> {
 export interface MessageListDataMethods<T> {
   /** The items currently mounted in the viewport, top to bottom. */
   getCurrentlyRendered: () => T[];
+  /**
+   * How far below the top of the viewport the row of a mounted item starts,
+   * in pixels — negative when it starts above it. Null if no row is mounted
+   * for a matching item, which is the case for anything well off screen.
+   */
+  getOffsetFromTop: (matches: (item: T) => boolean) => number | null;
 }
 
 export interface VirtuosoMessageListMethods<T = unknown, C = unknown> {
   scrollToItem: (location: ItemLocation) => void;
   data: MessageListDataMethods<T>;
+  /**
+   * Whether the user is following the end of the list rather than reading
+   * back: either the list reports the viewport resting there, or it was sent
+   * to the end and the user hasn't scrolled since. The second half matters
+   * while rows are pouring in — the viewport is then momentarily *not* at the
+   * end, and asking the list alone would answer "no" about someone who never
+   * left.
+   */
+  isAtBottom: () => boolean;
   /** Retained for API parity with the commercial component. */
   context?: C;
 }
@@ -98,6 +138,24 @@ export interface VirtuosoMessageListProps<T, C = unknown> {
 const EMPTY: unknown[] = [];
 
 /**
+ * How many animation frames a `hold-item` keeps checking its row. The list
+ * renders the new rows, measures them, and re-renders with what it learned;
+ * that takes a handful of frames to come to rest.
+ */
+const HOLD_ITEM_FRAMES = 12;
+
+/** What the user does to a list to move it, or to say they are busy in it. */
+const USER_SCROLL_EVENTS = [
+  'wheel',
+  'touchmove',
+  'pointerdown',
+  'keydown',
+] as const;
+
+const isEnd = (location: ItemLocation | undefined) =>
+  location?.index === 'LAST' && location.align === 'end';
+
+/**
  * Resolve `LAST` and clamp into the list. `react-virtuoso` silently ignores an
  * index it can't find, which reads to the user as the scroll simply not
  * happening — so an index past the end becomes the last row rather than
@@ -116,6 +174,7 @@ const toScrollLocation = (
   index: resolveIndex(location.index, count),
   align: location.align === 'start-no-overflow' ? 'start' : location.align,
   behavior: location.behavior,
+  offset: location.offset,
 });
 
 function MessageList<T, C>(
@@ -202,10 +261,18 @@ function MessageList<T, C>(
     []
   );
 
+  /**
+   * Set when the list is sent to its end, cleared by the first thing the user
+   * does to it. While set, the user counts as following the end even if the
+   * list hasn't caught up with rows that have just arrived.
+   */
+  const pinnedToEndRef = useRef(isEnd(initialLocation));
+
   const followOutput = useCallback(
     (isAtBottom: boolean): 'auto' | 'smooth' | false => {
       const modifier = modifierRef.current;
-      if (!isAtBottom || modifier?.type !== 'auto-scroll-to-bottom')
+      const following = isAtBottom || pinnedToEndRef.current;
+      if (!following || modifier?.type !== 'auto-scroll-to-bottom')
         return false;
       if (modifier.autoScroll === false) return false;
       return modifier.autoScroll === 'auto' ? 'auto' : 'smooth';
@@ -215,6 +282,31 @@ function MessageList<T, C>(
 
   const rangeChanged = useCallback((range: ListRange) => {
     renderedRef.current = { range, items: itemsRef.current };
+  }, []);
+
+  const scrollerElementRef = useRef<HTMLElement | null>(null);
+  const unpinFromEnd = useCallback(() => {
+    pinnedToEndRef.current = false;
+  }, []);
+  const scrollerRef = useCallback(
+    (element: HTMLElement | Window | null) => {
+      for (const type of USER_SCROLL_EVENTS) {
+        scrollerElementRef.current?.removeEventListener(type, unpinFromEnd);
+      }
+      scrollerElementRef.current =
+        element instanceof HTMLElement ? element : null;
+      for (const type of USER_SCROLL_EVENTS) {
+        scrollerElementRef.current?.addEventListener(type, unpinFromEnd, {
+          passive: true,
+        });
+      }
+    },
+    [unpinFromEnd]
+  );
+
+  const atBottomRef = useRef(true);
+  const atBottomStateChange = useCallback((atBottom: boolean) => {
+    atBottomRef.current = atBottom;
   }, []);
 
   /** Item keys of the list we last handed over, to spot a pure append. */
@@ -227,6 +319,57 @@ function MessageList<T, C>(
         : index
     );
   }, []);
+
+  // `hold-item`: put the row back if swapping the rows moved it. Checked before
+  // the browser paints, and again over the next few frames while the list
+  // measures the new rows and settles; abandoned the moment the user scrolls.
+  useLayoutEffect(() => {
+    const modifier = data?.scrollModifier;
+    if (modifier?.type !== 'hold-item') return;
+    const scroller = scrollerElementRef.current;
+    if (!scroller) return;
+    const { index, top } = modifier;
+
+    let frame = 0;
+    let remaining = HOLD_ITEM_FRAMES;
+    const release = () => {
+      remaining = 0;
+      cancelAnimationFrame(frame);
+    };
+    const hold = () => {
+      const row = scroller.querySelector(`[data-item-index="${index}"]`);
+      if (row) {
+        const drift =
+          row.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top -
+          top;
+        // A list that really did get shorter can't scroll the row back up to
+        // where it was; the browser ignores the excess and the row rests at
+        // the end, which is where it belongs.
+        if (Math.abs(drift) > 1) scroller.scrollTop += drift;
+      } else {
+        // Thrown far enough that the row isn't mounted. The rows above it are
+        // untouched, so their measured heights still locate it.
+        virtuosoRef.current?.scrollToIndex({
+          index,
+          align: 'start',
+          offset: -top,
+        });
+      }
+      if (--remaining > 0) frame = requestAnimationFrame(hold);
+    };
+    hold();
+
+    for (const type of USER_SCROLL_EVENTS) {
+      scroller.addEventListener(type, release, { passive: true });
+    }
+    return () => {
+      release();
+      for (const type of USER_SCROLL_EVENTS) {
+        scroller.removeEventListener(type, release);
+      }
+    };
+  }, [data]);
 
   // Apply `item-location` modifiers imperatively. The mount case is covered by
   // `initialTopMostItemIndex`, which lands without a visible scroll.
@@ -243,6 +386,7 @@ function MessageList<T, C>(
     const modifier = data.scrollModifier;
     if (modifier?.type !== 'item-location') return;
     const location = modifier.location;
+    pinnedToEndRef.current = isEnd(location);
 
     // Cached heights are indexed, so they survive a pure append — streaming
     // output, or a backfill onto the end — and nothing else. Once rows are
@@ -289,7 +433,20 @@ function MessageList<T, C>(
           const { range, items } = rendered;
           return items.slice(range.startIndex, range.endIndex + 1);
         },
+        getOffsetFromTop: (matches) => {
+          const scroller = scrollerElementRef.current;
+          if (!scroller) return null;
+          const index = itemsRef.current.findIndex(matches);
+          if (index < 0) return null;
+          const row = scroller.querySelector(`[data-item-index="${index}"]`);
+          if (!row) return null;
+          return (
+            row.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top
+          );
+        },
       },
+      isAtBottom: () => pinnedToEndRef.current || atBottomRef.current,
     }),
     []
   );
@@ -317,6 +474,8 @@ function MessageList<T, C>(
       components={components}
       followOutput={followOutput}
       rangeChanged={rangeChanged}
+      scrollerRef={scrollerRef}
+      atBottomStateChange={atBottomStateChange}
       atBottomThreshold={64}
     />
   );

@@ -158,4 +158,64 @@ describe('streamEntriesUntilIdle', () => {
     await promise;
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  describe('abort', () => {
+    it('stops reading and hands back what had arrived', async () => {
+      const { handle, stream } = fakeStream();
+      const abort = new AbortController();
+      const promise = streamEntriesUntilIdle<string>({
+        url: '/ws',
+        stallTimeoutMs: 30_000,
+        stream,
+        signal: abort.signal,
+      });
+      handle.push('a');
+
+      abort.abort();
+
+      await expect(promise).resolves.toEqual({
+        entries: ['a'],
+        reason: 'aborted',
+      });
+      expect(handle.closed).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('never opens the socket if it is aborted before it starts', async () => {
+      const { handle, stream } = fakeStream();
+      const abort = new AbortController();
+      abort.abort();
+
+      const result = await streamEntriesUntilIdle<string>({
+        url: '/ws',
+        stallTimeoutMs: 30_000,
+        stream,
+        signal: abort.signal,
+      });
+
+      expect(result).toEqual({ entries: [], reason: 'aborted' });
+      expect(handle.opts).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ignores an abort that comes after the stream has finished', async () => {
+      const { handle, stream } = fakeStream();
+      const abort = new AbortController();
+      const promise = streamEntriesUntilIdle<string>({
+        url: '/ws',
+        stallTimeoutMs: 30_000,
+        stream,
+        signal: abort.signal,
+      });
+      handle.push('a');
+      handle.finish();
+
+      abort.abort();
+
+      await expect(promise).resolves.toEqual({
+        entries: ['a'],
+        reason: 'finished',
+      });
+    });
+  });
 });

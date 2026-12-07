@@ -25,7 +25,10 @@ import {
   nextActionPatch,
   PARTIAL_EMIT_THROTTLE_MS,
   REMAINING_BATCH_SIZE,
+  runningStreamRetryDelayMs,
 } from './constants';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const logStreamUrl = (executionProcess: ExecutionProcess) =>
   executionProcess.executor_action.typ.type === 'ScriptRequest'
@@ -43,6 +46,18 @@ export const useConversationHistoryOld = ({
   const loadedInitialEntries = useRef(false);
   const streamingProcessIdsRef = useRef<Set<string>>(new Set());
   const onEntriesUpdatedRef = useRef<OnEntriesUpdated | null>(null);
+  // Which run of the hook the loaders belong to: bumped when the attempt
+  // changes or the hook unmounts. Every loader here is asynchronous and
+  // outlives the render that started it, so each one remembers the epoch it
+  // was started in and stops — without emitting — once that is over.
+  const epochRef = useRef(0);
+  const activeRef = useRef(false);
+  /** Closes the live log stream of each running process, by process id. */
+  const runningStreamStops = useRef<Map<string, () => void>>(new Map());
+  /** Aborts the historic log streams that are still downloading. */
+  const historyAbortRef = useRef<AbortController | null>(null);
+  /** The history load in flight, if any, and whether it should go round again. */
+  const historyLoadRef = useRef<{ epoch: number; rerun: boolean } | null>(null);
 
   const mergeIntoDisplayed = (
     mutator: (state: ExecutionProcessStateStore) => void
@@ -53,6 +68,12 @@ export const useConversationHistoryOld = ({
   useEffect(() => {
     onEntriesUpdatedRef.current = onEntriesUpdated;
   }, [onEntriesUpdated]);
+
+  /** A check that turns true once the current run of the hook is over. */
+  const staleCheck = () => {
+    const epoch = epochRef.current;
+    return () => epochRef.current !== epoch;
+  };
 
   // Keep executionProcesses up to date
   useEffect(() => {
@@ -73,9 +94,10 @@ export const useConversationHistoryOld = ({
       url: logStreamUrl(executionProcess),
       stallTimeoutMs: HISTORIC_LOG_STALL_TIMEOUT_MS,
       onEntries: onPartialEntries,
+      signal: historyAbortRef.current?.signal,
     });
 
-    if (reason !== 'finished') {
+    if (reason !== 'finished' && reason !== 'aborted') {
       // Whatever arrived is still worth showing — this process is one of many,
       // and the alternative is holding up the whole conversation.
       console.warn(
@@ -362,6 +384,9 @@ export const useConversationHistoryOld = ({
       addEntryType: AddEntryType,
       loading: boolean
     ) => {
+      // Nothing is listening once the hook is torn down, and what would be
+      // said is about a conversation that is no longer the one on screen.
+      if (!activeRef.current) return;
       const entries = flattenEntriesForEmit(executionProcessState);
       let modifiedAddEntryType = addEntryType;
 
@@ -384,55 +409,101 @@ export const useConversationHistoryOld = ({
 
   // This emits its own events as they are streamed
   const loadRunningAndEmit = useCallback(
-    (executionProcess: ExecutionProcess): Promise<void> => {
+    (
+      executionProcess: ExecutionProcess,
+      isStale: () => boolean
+    ): Promise<void> => {
       return new Promise((resolve, reject) => {
-        let url = '';
-        if (executionProcess.executor_action.typ.type === 'ScriptRequest') {
-          url = `/api/execution-processes/${executionProcess.id}/raw-logs/ws`;
-        } else {
-          url = `/api/execution-processes/${executionProcess.id}/normalized-logs/ws`;
-        }
-        const controller = streamJsonPatchEntries<PatchType>(url, {
-          onEntries(entries) {
-            const patchesWithKey = entries.map((entry, index) =>
-              patchWithKey(entry, executionProcess.id, index)
-            );
-            mergeIntoDisplayed((state) => {
-              state[executionProcess.id] = {
-                executionProcess,
-                entries: patchesWithKey,
-              };
-            });
-            emitEntries(displayedExecutionProcesses.current, 'running', false);
-          },
-          onFinished: () => {
-            emitEntries(displayedExecutionProcesses.current, 'running', false);
-            controller.close();
-            resolve();
-          },
-          onError: () => {
-            controller.close();
-            reject();
-          },
+        const stops = runningStreamStops.current;
+        const controller = streamJsonPatchEntries<PatchType>(
+          logStreamUrl(executionProcess),
+          {
+            onEntries(entries) {
+              if (isStale()) return;
+              const patchesWithKey = entries.map((entry, index) =>
+                patchWithKey(entry, executionProcess.id, index)
+              );
+              mergeIntoDisplayed((state) => {
+                state[executionProcess.id] = {
+                  executionProcess,
+                  entries: patchesWithKey,
+                };
+              });
+              emitEntries(
+                displayedExecutionProcesses.current,
+                'running',
+                false
+              );
+            },
+            onFinished: () => {
+              stops.delete(executionProcess.id);
+              if (!isStale()) {
+                emitEntries(
+                  displayedExecutionProcesses.current,
+                  'running',
+                  false
+                );
+              }
+              controller.close();
+              resolve();
+            },
+            onError: () => {
+              stops.delete(executionProcess.id);
+              controller.close();
+              reject();
+            },
+          }
+        );
+        // The stream of a running process stays open for as long as the agent
+        // works — far longer than the conversation may stay on screen.
+        stops.set(executionProcess.id, () => {
+          controller.close();
+          resolve();
         });
       });
     },
     [emitEntries]
   );
 
-  // Sometimes it can take a few seconds for the stream to start, wrap the loadRunningAndEmit method
-  const loadRunningAndEmitWithBackoff = useCallback(
-    async (executionProcess: ExecutionProcess) => {
-      for (let i = 0; i < 20; i++) {
+  // Follow a running process's log for as long as it runs.
+  //
+  // The stream may not exist yet: the process row is created before the agent
+  // is spawned (which the backend allows 30 seconds for), and only then is its
+  // log registered. And an open stream can drop. In both cases the answer is
+  // to keep trying while the process is still running — giving up leaves its
+  // prompt on screen with no response under it, and nothing that would ever
+  // load one.
+  const streamRunningProcess = useCallback(
+    async (executionProcess: ExecutionProcess, isStale: () => boolean) => {
+      for (let attempt = 0; !isStale(); attempt++) {
         try {
-          await loadRunningAndEmit(executionProcess);
-          break;
+          await loadRunningAndEmit(executionProcess, isStale);
+          return;
         } catch (_) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          if (isStale()) return;
+          const live = getLiveExecutionProcess(executionProcess.id);
+          if (!live) return; // removed while we weren't looking
+          if (live.status !== ExecutionProcessStatus.running) break;
+          await sleep(runningStreamRetryDelayMs(attempt));
         }
       }
+      if (isStale()) return;
+
+      // It finished while we had no stream; what it wrote is history now.
+      const entries =
+        await loadEntriesForHistoricExecutionProcess(executionProcess);
+      if (isStale() || !getLiveExecutionProcess(executionProcess.id)) return;
+      mergeIntoDisplayed((state) => {
+        state[executionProcess.id] = {
+          executionProcess,
+          entries: entries.map((e, idx) =>
+            patchWithKey(e, executionProcess.id, idx)
+          ),
+        };
+      });
+      emitEntries(displayedExecutionProcesses.current, 'running', false);
     },
-    [loadRunningAndEmit]
+    [loadRunningAndEmit, emitEntries]
   );
 
   const loadInitialEntries = useCallback(
@@ -446,6 +517,7 @@ export const useConversationHistoryOld = ({
       for (const executionProcess of [
         ...executionProcesses.current,
       ].reverse()) {
+        if (isCancelled()) break;
         if (executionProcess.status === ExecutionProcessStatus.running)
           continue;
 
@@ -476,6 +548,7 @@ export const useConversationHistoryOld = ({
           executionProcess,
           publishPartialEntries
         );
+        if (isCancelled()) break;
         const entriesWithKey = entries.map((e, idx) =>
           patchWithKey(e, executionProcess.id, idx)
         );
@@ -484,6 +557,16 @@ export const useConversationHistoryOld = ({
           executionProcess,
           entries: entriesWithKey,
         };
+        // The partial emits above are throttled, so what they left on display
+        // may stop short of the end. Put the whole process there now rather
+        // than once every process in this pass has loaded: anything that
+        // emits in the meantime would show it truncated.
+        mergeIntoDisplayed((state) => {
+          state[executionProcess.id] = {
+            executionProcess,
+            entries: entriesWithKey,
+          };
+        });
 
         if (
           flattenEntries(localDisplayedExecutionProcesses).length >
@@ -499,7 +582,10 @@ export const useConversationHistoryOld = ({
   );
 
   const loadRemainingEntriesInBatches = useCallback(
-    async (batchSize: number): Promise<boolean> => {
+    async (
+      batchSize: number,
+      isCancelled: () => boolean = () => false
+    ): Promise<boolean> => {
       if (!executionProcesses?.current) return false;
 
       let anyUpdated = false;
@@ -515,6 +601,7 @@ export const useConversationHistoryOld = ({
 
         const entries =
           await loadEntriesForHistoricExecutionProcess(executionProcess);
+        if (isCancelled()) return false;
         const entriesWithKey = entries.map((e, idx) =>
           patchWithKey(e, executionProcess.id, idx)
         );
@@ -565,50 +652,104 @@ export const useConversationHistoryOld = ({
     [executionProcessesRaw]
   );
 
-  // Initial load when attempt changes
+  // Start afresh when the attempt changes, and shut everything down when it
+  // goes away.
+  //
+  // Declared ahead of the loading effects on purpose. Effects run in order, so
+  // on mount this one must clear the state *before* they start filling it — the
+  // other way round it wipes out a running process they have just put on
+  // display. And its teardown is what keeps a conversation from talking after
+  // it has left the screen: a running process's stream stays open until the
+  // agent is done, long after the user has clicked over to another task, and
+  // every entry it delivers would otherwise still be emitted — into state the
+  // other conversation now relies on.
   useEffect(() => {
-    let cancelled = false;
+    const stops = runningStreamStops.current;
+    const streaming = streamingProcessIdsRef.current;
+    const abort = new AbortController();
+    historyAbortRef.current = abort;
+    activeRef.current = true;
+    displayedExecutionProcesses.current = {};
+    loadedInitialEntries.current = false;
+    emitEntries(displayedExecutionProcesses.current, 'initial', true);
+
+    return () => {
+      activeRef.current = false;
+      epochRef.current += 1;
+      abort.abort();
+      for (const stop of [...stops.values()]) stop();
+      stops.clear();
+      streaming.clear();
+    };
+  }, [attempt.id, emitEntries]);
+
+  // Load the history: the newest processes first, so there is something to
+  // show quickly, then everything older in batches.
+  useEffect(() => {
+    // Waiting for execution processes to load
+    if (executionProcesses.current.length === 0) return;
+
+    const epoch = epochRef.current;
+    const isStale = staleCheck();
+
+    // The process list changes while a long history is still loading — a
+    // follow-up is sent, a cleanup script starts. That must not restart the
+    // load, and above all must not abandon it: the loop below reads the list
+    // afresh on every pass, so it only needs telling to go round once more.
+    const inFlight = historyLoadRef.current;
+    if (inFlight && inFlight.epoch === epoch) {
+      inFlight.rerun = true;
+      return;
+    }
+    const load = { epoch, rerun: false };
+    historyLoadRef.current = load;
+
     (async () => {
-      // Waiting for execution processes to load
-      if (
-        executionProcesses?.current.length === 0 ||
-        loadedInitialEntries.current
-      )
-        return;
+      try {
+        do {
+          load.rerun = false;
 
-      // Initial entries
-      const allInitialEntries = await loadInitialEntries(() => cancelled);
-      if (cancelled) return;
-      mergeIntoDisplayed((state) => {
-        Object.assign(state, allInitialEntries);
-      });
-      emitEntries(displayedExecutionProcesses.current, 'initial', false);
-      loadedInitialEntries.current = true;
+          if (!loadedInitialEntries.current) {
+            const allInitialEntries = await loadInitialEntries(isStale);
+            if (isStale()) return;
+            mergeIntoDisplayed((state) => {
+              Object.assign(state, allInitialEntries);
+            });
+            emitEntries(displayedExecutionProcesses.current, 'initial', false);
+            loadedInitialEntries.current = true;
+          }
 
-      // Then load the remaining in batches
-      while (
-        !cancelled &&
-        (await loadRemainingEntriesInBatches(REMAINING_BATCH_SIZE))
-      ) {
-        if (cancelled) return;
+          // Then load the remaining in batches
+          while (
+            !isStale() &&
+            (await loadRemainingEntriesInBatches(REMAINING_BATCH_SIZE, isStale))
+          ) {
+            /* keep going until nothing is left to load */
+          }
+          if (isStale()) return;
+        } while (load.rerun);
+      } finally {
+        if (historyLoadRef.current === load) historyLoadRef.current = null;
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      await sleep(100);
+      if (isStale()) return;
       emitEntries(displayedExecutionProcesses.current, 'historic', false);
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [
     attempt.id,
     idListKey,
     loadInitialEntries,
     loadRemainingEntriesInBatches,
     emitEntries,
-  ]); // include idListKey so new processes trigger reload
+  ]); // include idListKey so new processes are picked up
 
   useEffect(() => {
     const activeProcesses = getActiveAgentProcesses();
     if (activeProcesses.length === 0) return;
+
+    const isStale = staleCheck();
+    const streaming = streamingProcessIdsRef.current;
 
     for (const activeProcess of activeProcesses) {
       if (!displayedExecutionProcesses.current[activeProcess.id]) {
@@ -626,11 +767,13 @@ export const useConversationHistoryOld = ({
 
       if (
         activeProcess.status === ExecutionProcessStatus.running &&
-        !streamingProcessIdsRef.current.has(activeProcess.id)
+        !streaming.has(activeProcess.id)
       ) {
-        streamingProcessIdsRef.current.add(activeProcess.id);
-        loadRunningAndEmitWithBackoff(activeProcess).finally(() => {
-          streamingProcessIdsRef.current.delete(activeProcess.id);
+        streaming.add(activeProcess.id);
+        streamRunningProcess(activeProcess, isStale).finally(() => {
+          // A torn-down run has already cleared the set, and by now it may
+          // list the streams of the run that replaced it.
+          if (!isStale()) streaming.delete(activeProcess.id);
         });
       }
     }
@@ -639,7 +782,7 @@ export const useConversationHistoryOld = ({
     idStatusKey,
     emitEntries,
     ensureProcessVisible,
-    loadRunningAndEmitWithBackoff,
+    streamRunningProcess,
   ]);
 
   // If an execution process is removed, remove it from the state
@@ -658,14 +801,6 @@ export const useConversationHistoryOld = ({
       });
     }
   }, [attempt.id, idListKey, executionProcessesRaw]);
-
-  // Reset state when attempt changes
-  useEffect(() => {
-    displayedExecutionProcesses.current = {};
-    loadedInitialEntries.current = false;
-    streamingProcessIdsRef.current.clear();
-    emitEntries(displayedExecutionProcesses.current, 'initial', true);
-  }, [attempt.id, emitEntries]);
 
   return {};
 };
