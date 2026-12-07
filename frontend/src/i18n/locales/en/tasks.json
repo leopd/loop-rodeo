@@ -73,7 +73,9 @@
     },
     "selector": {
       "placeholder": "Select repository",
-      "empty": "No repositories available"
+      "empty": "No repositories available",
+      "noChanges": "No changes",
+      "aheadBehind": "{{ahead}} ahead, {{behind}} behind"
     }
   },
   "preview": {

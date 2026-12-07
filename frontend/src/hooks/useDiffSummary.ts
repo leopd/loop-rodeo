@@ -21,5 +21,5 @@ export function useDiffSummary(attemptId: string | null) {
     );
   }, [attemptId, diffs]);
 
-  return { fileCount, added, deleted, error };
+  return { fileCount, added, deleted, error, diffs };
 }

@@ -175,7 +175,9 @@
     },
     "selector": {
       "placeholder": "저장소 선택",
-      "empty": "사용 가능한 저장소가 없습니다"
+      "empty": "사용 가능한 저장소가 없습니다",
+      "noChanges": "변경 사항 없음",
+      "aheadBehind": "{{ahead}}개 앞섬, {{behind}}개 뒤처짐"
     }
   },
   "repoBranchSelector": {

@@ -16,7 +16,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip.tsx';
 import { useCallback, useMemo, useState } from 'react';
-import type { RepoBranchStatus, Merge, Workspace } from 'shared/types';
+import type { Diff, RepoBranchStatus, Merge, Workspace } from 'shared/types';
 import { ChangeTargetBranchDialog } from '@/components/dialogs/tasks/ChangeTargetBranchDialog';
 import RepoSelector from '@/components/tasks/RepoSelector';
 import { RebaseDialog } from '@/components/dialogs/tasks/RebaseDialog';
@@ -24,6 +24,11 @@ import { useTranslation } from 'react-i18next';
 import { useAttemptRepo } from '@/hooks/useAttemptRepo';
 import { useGitOperations } from '@/hooks/useGitOperations';
 import { useRepoBranches } from '@/hooks';
+import { useDiffStream } from '@/hooks/useDiffStream';
+import {
+  pickDefaultRepoId,
+  summarizeRepoChanges,
+} from '@/utils/repoChangeSummary';
 
 interface GitOperationsProps {
   selectedAttempt: Workspace;
@@ -32,9 +37,17 @@ interface GitOperationsProps {
   isAttemptRunning: boolean;
   selectedBranch: string | null;
   layout?: 'horizontal' | 'vertical';
+  /**
+   * Stats-only diffs for the workspace, if the caller already streams them.
+   * When omitted, GitOperations opens its own stats stream.
+   */
+  repoDiffStats?: Diff[];
 }
 
-export type GitOperationsInputs = Omit<GitOperationsProps, 'selectedAttempt'>;
+export type GitOperationsInputs = Omit<
+  GitOperationsProps,
+  'selectedAttempt' | 'repoDiffStats'
+>;
 
 function GitOperations({
   selectedAttempt,
@@ -43,11 +56,36 @@ function GitOperations({
   isAttemptRunning,
   selectedBranch,
   layout = 'horizontal',
+  repoDiffStats,
 }: GitOperationsProps) {
   const { t } = useTranslation('tasks');
 
+  const { diffs: ownDiffStats } = useDiffStream(
+    selectedAttempt.id,
+    repoDiffStats === undefined,
+    { statsOnly: true }
+  );
+  const diffStats = repoDiffStats ?? ownDiffStats;
+
+  const repoSummaries = useMemo(() => {
+    const repoIds = [
+      ...new Set([
+        ...diffStats.flatMap((d) => (d.repoId ? [d.repoId] : [])),
+        ...(branchStatus ?? []).map((s) => s.repo_id),
+      ]),
+    ];
+    return summarizeRepoChanges(repoIds, diffStats, branchStatus);
+  }, [diffStats, branchStatus]);
+  // Default to the repo with the most edits until the user picks one
+  const pickDefault = useCallback(
+    (repos: { id: string }[], currentId: string | null) =>
+      pickDefaultRepoId(repos, repoSummaries, currentId),
+    [repoSummaries]
+  );
+
   const { repos, selectedRepoId, setSelectedRepoId } = useAttemptRepo(
-    selectedAttempt.id
+    selectedAttempt.id,
+    { pickDefaultRepoId: pickDefault }
   );
   const git = useGitOperations(selectedAttempt.id, selectedRepoId ?? undefined);
   const { data: branches = [] } = useRepoBranches(selectedRepoId);
@@ -392,6 +430,7 @@ function GitOperations({
                 repos={repos}
                 selectedRepoId={getSelectedRepoId() ?? null}
                 onRepoSelect={setSelectedRepoId}
+                summaries={repoSummaries}
                 disabled={isAttemptRunning}
                 placeholder={t('repos.selector.placeholder', 'Select repo')}
               />
@@ -408,6 +447,7 @@ function GitOperations({
                 repos={repos}
                 selectedRepoId={getSelectedRepoId() ?? null}
                 onRepoSelect={setSelectedRepoId}
+                summaries={repoSummaries}
                 disabled={isAttemptRunning}
                 placeholder={t('repos.selector.placeholder', 'Select repo')}
                 className="w-auto max-w-[200px] rounded-full bg-muted border-0 h-6 px-2 py-0.5 text-xs font-medium"

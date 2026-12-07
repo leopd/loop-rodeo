@@ -73,7 +73,9 @@
     },
     "selector": {
       "placeholder": "Sélectionner un dépôt",
-      "empty": "Aucun dépôt disponible"
+      "empty": "Aucun dépôt disponible",
+      "noChanges": "Aucune modification",
+      "aheadBehind": "{{ahead}} en avance, {{behind}} en retard"
     }
   },
   "preview": {

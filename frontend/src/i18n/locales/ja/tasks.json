@@ -175,7 +175,9 @@
     },
     "selector": {
       "placeholder": "リポジトリを選択",
-      "empty": "利用可能なリポジトリがありません"
+      "empty": "利用可能なリポジトリがありません",
+      "noChanges": "変更なし",
+      "aheadBehind": "{{ahead}} 件先行、{{behind}} 件遅れ"
     }
   },
   "repoBranchSelector": {

@@ -73,7 +73,9 @@
     },
     "selector": {
       "placeholder": "选择仓库",
-      "empty": "没有可用的仓库"
+      "empty": "没有可用的仓库",
+      "noChanges": "无更改",
+      "aheadBehind": "领先 {{ahead}}，落后 {{behind}}"
     }
   },
   "repoBranchSelector": {

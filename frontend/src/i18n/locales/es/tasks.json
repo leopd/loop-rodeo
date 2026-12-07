@@ -175,7 +175,9 @@
     },
     "selector": {
       "placeholder": "Seleccionar repositorio",
-      "empty": "No hay repositorios disponibles"
+      "empty": "No hay repositorios disponibles",
+      "noChanges": "Sin cambios",
+      "aheadBehind": "{{ahead}} por delante, {{behind}} por detrás"
     }
   },
   "repoBranchSelector": {

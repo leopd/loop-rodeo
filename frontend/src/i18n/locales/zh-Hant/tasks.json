@@ -73,7 +73,9 @@
     },
     "selector": {
       "placeholder": "選擇儲存庫",
-      "empty": "沒有可用的儲存庫"
+      "empty": "沒有可用的儲存庫",
+      "noChanges": "無變更",
+      "aheadBehind": "領先 {{ahead}}，落後 {{behind}}"
     }
   },
   "repoBranchSelector": {

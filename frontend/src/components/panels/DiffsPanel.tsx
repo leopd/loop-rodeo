@@ -56,9 +56,12 @@ export function DiffsPanel({ selectedAttempt, gitOps }: DiffsPanelProps) {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [processedIds, setProcessedIds] = useState<Set<string>>(new Set());
   const { diffs, error } = useDiffStream(selectedAttempt?.id ?? null, true);
-  const { fileCount, added, deleted } = useDiffSummary(
-    selectedAttempt?.id ?? null
-  );
+  const {
+    fileCount,
+    added,
+    deleted,
+    diffs: diffStats,
+  } = useDiffSummary(selectedAttempt?.id ?? null);
 
   // If no diffs arrive within 3 seconds, stop showing the spinner
   useEffect(() => {
@@ -128,6 +131,7 @@ export function DiffsPanel({ selectedAttempt, gitOps }: DiffsPanelProps) {
   return (
     <DiffsPanelContent
       diffs={diffs}
+      diffStats={diffStats}
       fileCount={fileCount}
       added={added}
       deleted={deleted}
@@ -145,6 +149,7 @@ export function DiffsPanel({ selectedAttempt, gitOps }: DiffsPanelProps) {
 
 interface DiffsPanelContentProps {
   diffs: Diff[];
+  diffStats: Diff[];
   fileCount: number;
   added: number;
   deleted: number;
@@ -160,6 +165,7 @@ interface DiffsPanelContentProps {
 
 function DiffsPanelContent({
   diffs,
+  diffStats,
   fileCount,
   added,
   deleted,
@@ -225,7 +231,11 @@ function DiffsPanelContent({
       )}
       {gitOps && selectedAttempt && (
         <div className="px-3">
-          <GitOperations selectedAttempt={selectedAttempt} {...gitOps} />
+          <GitOperations
+            selectedAttempt={selectedAttempt}
+            repoDiffStats={diffStats}
+            {...gitOps}
+          />
         </div>
       )}
       <div className="flex-1 overflow-y-auto px-3">
