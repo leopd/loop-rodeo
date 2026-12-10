@@ -4,8 +4,7 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 
 // Deliberately separate from vite.config.ts: the app config pulls in the
-// Sentry plugin and the React compiler babel pass, neither of which we want
-// slowing down (or phoning home from) a unit test run.
+// React compiler babel pass, which we don't want slowing down a unit test run.
 export default defineConfig({
   plugins: [react()],
   resolve: {

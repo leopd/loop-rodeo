@@ -85,8 +85,8 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 - Watch mode while developing: `cd frontend && pnpm run test:watch`.
 - A single file: `cd frontend && npx vitest run src/lib/MessageList.test.tsx`.
 - Runner config lives in `frontend/vitest.config.ts` — deliberately separate from
-  `vite.config.ts`, which pulls in the Sentry plugin and the React compiler babel
-  pass that tests don't need. Environment is `jsdom`; `@/` and `shared/` aliases work.
+  `vite.config.ts`, which pulls in the React compiler babel pass that tests don't
+  need. Environment is `jsdom`; `@/` and `shared/` aliases work.
 - Place tests next to the code as `<Thing>.test.ts(x)`; `frontend/vitest.config.ts`
   picks up `src/**/*.test.{ts,tsx}`. Import `describe`/`it`/`expect`/`vi` from
   `vitest` explicitly (globals are not enabled).
