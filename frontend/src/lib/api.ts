@@ -2,6 +2,7 @@
 
 import {
   ApprovalStatus,
+  BackgroundProcesses,
   ApiResponse,
   Config,
   CreateFollowUpAttempt,
@@ -511,6 +512,23 @@ export const attemptsApi = {
     const response = await makeRequest(`/api/task-attempts/${attemptId}/stop`, {
       method: 'POST',
     });
+    return handleApiResponse<void>(response);
+  },
+
+  getBackgroundProcesses: async (
+    attemptId: string
+  ): Promise<BackgroundProcesses> => {
+    const response = await makeRequest(
+      `/api/task-attempts/${attemptId}/background-processes`
+    );
+    return handleApiResponse<BackgroundProcesses>(response);
+  },
+
+  stopBackgroundProcesses: async (attemptId: string): Promise<void> => {
+    const response = await makeRequest(
+      `/api/task-attempts/${attemptId}/background-processes/stop`,
+      { method: 'POST' }
+    );
     return handleApiResponse<void>(response);
   },
 

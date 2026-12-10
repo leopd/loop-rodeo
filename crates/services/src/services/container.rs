@@ -47,6 +47,7 @@ use sqlx::Error as SqlxError;
 use thiserror::Error;
 use tokio::{sync::RwLock, task::JoinHandle};
 use utils::{
+    background_processes::BackgroundProcesses,
     log_msg::LogMsg,
     msg_store::MsgStore,
     text::{git_branch_id, short_uuid},
@@ -732,6 +733,16 @@ pub trait ContainerService {
             }
         }
     }
+
+    /// Processes started by the workspace's agents that are still running,
+    /// including ones left behind by an agent that has since exited.
+    async fn background_processes(&self, _workspace_id: Uuid) -> BackgroundProcesses {
+        BackgroundProcesses::default()
+    }
+
+    /// Ask all of them to exit, and force them after a grace period. Returns
+    /// immediately; progress shows up in [`Self::background_processes`].
+    async fn stop_background_processes(&self, _workspace_id: Uuid) {}
 
     async fn ensure_container_exists(
         &self,

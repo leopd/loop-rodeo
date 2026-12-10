@@ -55,6 +55,8 @@ import {
 import { ScheduleSendButton } from '@/components/tasks/ScheduleSendButton';
 import { ScheduledSendStatus } from '@/components/tasks/ScheduledSendStatus';
 import { FollowUpActionBar } from '@/components/tasks/follow-up/FollowUpActionBar';
+import { BackgroundProcessesNotice } from '@/components/tasks/follow-up/BackgroundProcessesNotice';
+import { useBackgroundProcesses } from '@/hooks/useBackgroundProcesses';
 import { focusPrimaryOnTab } from '@/components/tasks/follow-up/focusPrimaryOnTab';
 import { useFollowUpDraft } from '@/components/tasks/follow-up/useFollowUpDraft';
 
@@ -76,6 +78,7 @@ export function TaskFollowUpSection({
 
   const { isAttemptRunning, stopExecution, isStopping, processes } =
     useAttemptExecution(workspaceId, task.id);
+  const backgroundProcesses = useBackgroundProcesses(workspaceId);
 
   const { data: branchStatus, refetch: refetchBranchStatus } =
     useBranchStatus(workspaceId);
@@ -749,6 +752,13 @@ export function TaskFollowUpSection({
 
             {/* Clicked elements notice and actions */}
             <ClickedElementsBanner />
+
+            {/* Processes the agent left running */}
+            <BackgroundProcessesNotice
+              processes={backgroundProcesses.processes}
+              stopping={backgroundProcesses.stopping}
+              onStop={backgroundProcesses.stop}
+            />
 
             {/* Queued message indicator */}
             {isQueued && queuedMessage && (

@@ -210,6 +210,14 @@ export type PullRequestInfo = { number: bigint, url: string, status: MergeStatus
 
 export type ApprovalStatus = { "status": "pending" } | { "status": "approved" } | { "status": "denied", reason?: string, } | { "status": "answered", answers: Array<QuestionAnswer>, } | { "status": "timed_out" };
 
+export type BackgroundProcess = { pid: number, command: string, };
+
+export type BackgroundProcesses = { processes: Array<BackgroundProcess>, 
+/**
+ * A stop is in progress for this workspace.
+ */
+stopping: boolean, };
+
 export type QuestionOption = { label: string, description?: string, };
 
 export type QuestionSpec = { 

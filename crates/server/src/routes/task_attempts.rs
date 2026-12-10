@@ -50,7 +50,10 @@ use services::services::{
 };
 use sqlx::Error as SqlxError;
 use ts_rs::TS;
-use utils::{api::workspaces::CreateWorkspaceRequest, diff::Diff, response::ApiResponse};
+use utils::{
+    api::workspaces::CreateWorkspaceRequest, background_processes::BackgroundProcesses, diff::Diff,
+    response::ApiResponse,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -1548,6 +1551,29 @@ pub async fn get_task_attempt_children(
     }
 }
 
+pub async fn get_background_processes(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+) -> ResponseJson<ApiResponse<BackgroundProcesses>> {
+    ResponseJson(ApiResponse::success(
+        deployment
+            .container()
+            .background_processes(workspace.id)
+            .await,
+    ))
+}
+
+pub async fn stop_background_processes(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+) -> ResponseJson<ApiResponse<()>> {
+    deployment
+        .container()
+        .stop_background_processes(workspace.id)
+        .await;
+    ResponseJson(ApiResponse::success(()))
+}
+
 pub async fn stop_task_attempt_execution(
     Extension(workspace): Extension<Workspace>,
     State(deployment): State<DeploymentImpl>,
@@ -2081,6 +2107,11 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .route("/open-editor", post(open_task_attempt_in_editor))
                 .route("/children", get(get_task_attempt_children))
                 .route("/stop", post(stop_task_attempt_execution))
+                .route("/background-processes", get(get_background_processes))
+                .route(
+                    "/background-processes/stop",
+                    post(stop_background_processes),
+                )
                 .route("/change-target-branch", post(change_target_branch))
                 .route("/rename-branch", post(rename_branch))
                 .route("/repos", get(get_task_attempt_repos))

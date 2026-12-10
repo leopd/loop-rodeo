@@ -51,6 +51,7 @@ use services::services::{
 use tokio::{sync::RwLock, task::JoinHandle};
 use tokio_util::io::ReaderStream;
 use utils::{
+    background_processes::{BackgroundProcessTracker, BackgroundProcesses},
     log_msg::LogMsg,
     msg_store::MsgStore,
     text::{git_branch_id, short_uuid, truncate_to_char_boundary},
@@ -58,6 +59,27 @@ use utils::{
 use uuid::Uuid;
 
 use crate::{command, copy};
+
+/// A coding agent that has produced no output at all for this long is ended
+/// as if the user had pressed Stop. While a foreground tool runs, Claude Code
+/// sends a progress heartbeat every 30s, so this only catches an agent that
+/// is silently waiting — typically on a background task that never finishes.
+const AGENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Resolves once `store` has carried no messages for `timeout`.
+async fn wait_for_silence(store: Arc<MsgStore>, timeout: Duration) {
+    use tokio::sync::broadcast::error::RecvError;
+
+    let mut rx = store.get_receiver();
+    loop {
+        match tokio::time::timeout(timeout, rx.recv()).await {
+            Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => continue,
+            // Store gone: the execution is being torn down elsewhere.
+            Ok(Err(RecvError::Closed)) => std::future::pending::<()>().await,
+            Err(_) => return,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct LocalContainerService {
@@ -77,6 +99,7 @@ pub struct LocalContainerService {
     queued_message_service: QueuedMessageService,
     notification_service: NotificationService,
     remote_client: Option<RemoteClient>,
+    background_processes: Arc<BackgroundProcessTracker>,
 }
 
 impl LocalContainerService {
@@ -97,6 +120,8 @@ impl LocalContainerService {
         let db_stream_handles = Arc::new(RwLock::new(HashMap::new()));
         let exit_monitor_handles = Arc::new(RwLock::new(HashMap::new()));
         let notification_service = NotificationService::new(config.clone());
+        let background_processes = BackgroundProcessTracker::new();
+        background_processes.spawn_poller();
 
         let container = LocalContainerService {
             db,
@@ -113,6 +138,7 @@ impl LocalContainerService {
             queued_message_service,
             notification_service,
             remote_client,
+            background_processes,
         };
 
         container.spawn_workspace_cleanup();
@@ -404,6 +430,7 @@ impl LocalContainerService {
         &self,
         exec_id: &Uuid,
         exit_signal: Option<ExecutorExitSignal>,
+        idle_timeout: Option<Duration>,
     ) -> JoinHandle<()> {
         let exec_id = *exec_id;
         let child_store = self.child_store.clone();
@@ -414,13 +441,21 @@ impl LocalContainerService {
         let analytics = self.analytics.clone();
 
         let mut process_exit_rx = self.spawn_os_exit_watcher(exec_id);
+        let background_processes = self.background_processes.clone();
 
         tokio::spawn(async move {
             let mut exit_signal_future = exit_signal
                 .map(|rx| rx.boxed()) // wait for result
                 .unwrap_or_else(|| std::future::pending().boxed()); // no signal, stall forever
 
+            let idle_store = msg_stores.read().await.get(&exec_id).cloned();
+            let mut idle_future = match (idle_timeout, idle_store) {
+                (Some(timeout), Some(store)) => wait_for_silence(store, timeout).boxed(),
+                _ => std::future::pending().boxed(),
+            };
+
             let status_result: std::io::Result<std::process::ExitStatus>;
+            let mut timed_out = false;
 
             // Wait for process to exit, or exit signal from executor
             tokio::select! {
@@ -429,6 +464,7 @@ impl LocalContainerService {
                 // signals when processing has finished to gracefully kill the process.
                 exit_result = &mut exit_signal_future => {
                     // Executor signaled completion: kill group and use the provided result
+                    background_processes.scan().await;
                     if let Some(child_lock) = child_store.read().await.get(&exec_id).cloned() {
                         let mut child = child_lock.write().await ;
                         if let Err(err) = command::kill_process_group(&mut child).await {
@@ -447,7 +483,32 @@ impl LocalContainerService {
                 exit_status_result = &mut process_exit_rx => {
                     status_result = exit_status_result.unwrap_or_else(|e| Err(std::io::Error::other(e)));
                 }
+                // Nothing from the agent for too long: end it like a Stop.
+                _ = &mut idle_future => {
+                    timed_out = true;
+                    let minutes = idle_timeout.unwrap_or_default().as_secs() / 60;
+                    tracing::info!("Execution {exec_id} produced no output for {minutes} minutes; stopping it");
+                    if let Some(store) = msg_stores.read().await.get(&exec_id) {
+                        store.push_stderr(format!(
+                            "Stopped: the agent produced no output for {minutes} minutes. Any background processes it started are still running."
+                        ));
+                    }
+                    if let Some(cancel) = container.take_cancellation_token(&exec_id).await {
+                        cancel.cancel();
+                        // Give the agent a moment to wind down gracefully.
+                        let _ = tokio::time::timeout(Duration::from_secs(5), &mut process_exit_rx).await;
+                    }
+                    background_processes.scan().await;
+                    if let Some(child_lock) = child_store.read().await.get(&exec_id).cloned() {
+                        let mut child = child_lock.write().await;
+                        if let Err(err) = command::kill_process_group(&mut child).await {
+                            tracing::error!("Failed to kill process group after idle timeout: {} {}", exec_id, err);
+                        }
+                    }
+                    status_result = Err(std::io::Error::other("idle timeout"));
+                }
             }
+            background_processes.unregister_agent(&exec_id);
 
             let (exit_code, status) = match status_result {
                 Ok(exit_status) => {
@@ -460,6 +521,12 @@ impl LocalContainerService {
                     (Some(code), status)
                 }
                 Err(_) => (None, ExecutionProcessStatus::Failed),
+            };
+
+            let (exit_code, status) = if timed_out {
+                (None, ExecutionProcessStatus::Killed)
+            } else {
+                (exit_code, status)
             };
 
             if !ExecutionProcess::was_stopped(&db.pool, exec_id).await
@@ -1152,6 +1219,7 @@ impl ContainerService for LocalContainerService {
             ))
         })??;
 
+        let agent_pid = spawned.child.inner().id();
         self.track_child_msgs_in_store(execution_process.id, &mut spawned.child)
             .await;
 
@@ -1165,10 +1233,30 @@ impl ContainerService for LocalContainerService {
         }
 
         // Spawn unified exit monitor: watches OS exit and optional executor signal
-        let hn = self.spawn_exit_monitor(&execution_process.id, spawned.exit_signal);
+        let is_coding_agent = matches!(
+            execution_process.run_reason,
+            ExecutionProcessRunReason::CodingAgent
+        );
+        if is_coding_agent && let Some(pid) = agent_pid {
+            self.background_processes.register_agent(
+                execution_process.id,
+                workspace.id,
+                pid as i32,
+            );
+        }
+        let idle_timeout = is_coding_agent.then_some(AGENT_IDLE_TIMEOUT);
+        let hn = self.spawn_exit_monitor(&execution_process.id, spawned.exit_signal, idle_timeout);
         self.add_exit_monitor_handle(execution_process.id, hn).await;
 
         Ok(())
+    }
+
+    async fn background_processes(&self, workspace_id: Uuid) -> BackgroundProcesses {
+        self.background_processes.list(workspace_id)
+    }
+
+    async fn stop_background_processes(&self, workspace_id: Uuid) {
+        self.background_processes.stop_in_background(workspace_id);
     }
 
     async fn stop_execution(
@@ -1218,6 +1306,9 @@ impl ContainerService for LocalContainerService {
         // `stream_normalized_logs` would keep serving a stream that never sends
         // `Finished`, and the attempt's conversation would spin on "Loading
         // History" forever.
+        // Note anything the agent started since the last poll before its
+        // process tree is torn down.
+        self.background_processes.scan().await;
         let kill_result = {
             let mut child_guard = child.write().await;
             command::kill_process_group(&mut child_guard).await
@@ -1431,5 +1522,29 @@ fn success_exit_status() -> std::process::ExitStatus {
     {
         use std::os::windows::process::ExitStatusExt;
         ExitStatusExt::from_raw(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn silence_is_detected_once_output_stops() {
+        let store = Arc::new(MsgStore::new());
+        let timeout = Duration::from_millis(200);
+        let waiter = tokio::spawn(wait_for_silence(store.clone(), timeout));
+
+        // Steady output keeps it waiting, well past a single timeout.
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            store.push_stdout("still working\n");
+        }
+        assert!(!waiter.is_finished(), "fired while the agent was talking");
+
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("should fire once the agent goes quiet")
+            .unwrap();
     }
 }

@@ -19,10 +19,61 @@ use crate::{
     },
 };
 
+/// What to do when Claude reports the end of a turn.
+#[derive(Debug, PartialEq, Eq)]
+enum TurnEnd {
+    /// Not a real turn: nothing to do.
+    Ignore,
+    /// Keep stdin open: the agent has background work that can wake it for
+    /// another turn, and that turn may need answers to control requests.
+    KeepListening,
+    /// Close stdin, so Claude exits once it has nothing left to do.
+    CloseStdin,
+}
+
+/// Decide what a `result` message means for the session.
+///
+/// Claude Code emits one `result` per turn, and a turn does not have to be the
+/// last one: while a background task is pending, the CLI stays alive and runs
+/// a new turn when the task finishes. The run is only over when the process
+/// exits, which in stream-json mode happens once stdin is closed and nothing is
+/// pending. So the reader never stops at a `result`; it only decides whether
+/// to close stdin.
+fn on_result(result: &serde_json::Value, background_tasks: usize, cancelled: bool) -> TurnEnd {
+    // A resumed session with a background shell left over from the previous
+    // process can open with an empty "turn" reporting the stale task, before
+    // the prompt has been looked at. Closing stdin there would cut the real
+    // turn off.
+    let from_task_notification =
+        result.pointer("/origin/kind").and_then(|k| k.as_str()) == Some("task-notification");
+    let num_turns = result.get("num_turns").and_then(|n| n.as_u64());
+    if from_task_notification && num_turns == Some(0) {
+        return TurnEnd::Ignore;
+    }
+
+    if cancelled || background_tasks == 0 {
+        TurnEnd::CloseStdin
+    } else {
+        TurnEnd::KeepListening
+    }
+}
+
+/// The number of background tasks reported by a `background_tasks_changed`
+/// system message, if `message` is one.
+fn background_task_count(message: &serde_json::Value) -> Option<usize> {
+    if message.get("type")?.as_str()? != "system"
+        || message.get("subtype")?.as_str()? != "background_tasks_changed"
+    {
+        return None;
+    }
+    Some(message.get("tasks")?.as_array()?.len())
+}
+
 /// Handles bidirectional control protocol communication
 #[derive(Clone)]
 pub struct ProtocolPeer {
-    stdin: Arc<Mutex<ChildStdin>>,
+    /// `None` once closed, which tells Claude no more input is coming.
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
 }
 
 impl ProtocolPeer {
@@ -33,7 +84,7 @@ impl ProtocolPeer {
         cancel: CancellationToken,
     ) -> Self {
         let peer = Self {
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin: Arc::new(Mutex::new(Some(stdin))),
         };
 
         let reader_peer = peer.clone();
@@ -55,6 +106,7 @@ impl ProtocolPeer {
         let mut reader = BufReader::new(stdout);
         let mut buffer = String::new();
         let mut interrupt_sent = false;
+        let mut background_tasks = 0;
 
         loop {
             buffer.clear();
@@ -87,8 +139,19 @@ impl ProtocolPeer {
                                     self.handle_control_request(&client, request_id, request)
                                         .await;
                                 }
-                                Ok(CLIMessage::Result(_)) => {
-                                    break;
+                                Ok(CLIMessage::Result(result)) => {
+                                    match on_result(&result, background_tasks, cancel.is_cancelled()) {
+                                        TurnEnd::CloseStdin => self.close_stdin().await,
+                                        TurnEnd::KeepListening => tracing::debug!(
+                                            "Claude turn ended with {background_tasks} background task(s) pending; waiting for more"
+                                        ),
+                                        TurnEnd::Ignore => {}
+                                    }
+                                }
+                                Ok(CLIMessage::Other(message)) => {
+                                    if let Some(count) = background_task_count(&message) {
+                                        background_tasks = count;
+                                    }
                                 }
                                 _ => {}
                             }
@@ -186,9 +249,20 @@ impl ProtocolPeer {
         .await
     }
 
+    /// Tell Claude no more input is coming. Idempotent.
+    async fn close_stdin(&self) {
+        self.stdin.lock().await.take();
+    }
+
     async fn send_json<T: serde::Serialize>(&self, message: &T) -> Result<(), ExecutorError> {
         let json = serde_json::to_string(message)?;
-        let mut stdin = self.stdin.lock().await;
+        let mut guard = self.stdin.lock().await;
+        let stdin = guard.as_mut().ok_or_else(|| {
+            ExecutorError::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "Claude's stdin is already closed",
+            ))
+        })?;
         stdin.write_all(json.as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await?;
@@ -216,5 +290,64 @@ impl ProtocolPeer {
             SDKControlRequestType::SetPermissionMode { mode },
         ))
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_finished_turn_with_nothing_pending_closes_stdin() {
+        let result = json!({"type": "result", "subtype": "success", "num_turns": 3});
+        assert_eq!(on_result(&result, 0, false), TurnEnd::CloseStdin);
+    }
+
+    /// Regression: the reader used to stop at the first `result`, while
+    /// Claude stayed alive running further turns for its background tasks —
+    /// the task sat "In Progress" and that output never reached VK.
+    #[test]
+    fn a_finished_turn_with_background_work_keeps_listening() {
+        let result = json!({"type": "result", "subtype": "success", "num_turns": 3});
+        assert_eq!(on_result(&result, 1, false), TurnEnd::KeepListening);
+    }
+
+    #[test]
+    fn a_stop_closes_stdin_even_with_background_work() {
+        let result = json!({"type": "result", "subtype": "error_during_execution"});
+        assert_eq!(on_result(&result, 2, true), TurnEnd::CloseStdin);
+    }
+
+    /// Captured from Claude Code 2.1.219, resuming a session whose previous
+    /// process left a background shell behind.
+    #[test]
+    fn the_empty_turn_reporting_a_stale_task_is_ignored() {
+        let result = json!({
+            "type": "result", "subtype": "success", "num_turns": 0, "result": "",
+            "origin": {"kind": "task-notification"}
+        });
+        assert_eq!(on_result(&result, 0, false), TurnEnd::Ignore);
+
+        // A real turn started by a task notification is a real turn.
+        let woken = json!({
+            "type": "result", "subtype": "success", "num_turns": 2,
+            "origin": {"kind": "task-notification"}
+        });
+        assert_eq!(on_result(&woken, 0, false), TurnEnd::CloseStdin);
+    }
+
+    #[test]
+    fn counts_background_tasks() {
+        let changed = json!({
+            "type": "system", "subtype": "background_tasks_changed",
+            "tasks": [{"task_id": "a"}, {"task_id": "b"}]
+        });
+        assert_eq!(background_task_count(&changed), Some(2));
+        let cleared = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []});
+        assert_eq!(background_task_count(&cleared), Some(0));
+        let other = json!({"type": "system", "subtype": "task_started", "task_id": "a"});
+        assert_eq!(background_task_count(&other), None);
     }
 }
