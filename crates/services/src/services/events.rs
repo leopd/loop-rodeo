@@ -25,6 +25,31 @@ pub use patches::{
 };
 pub use types::{EventError, EventPatch, EventPatchInner, HookTables, RecordTypes};
 
+/// Wait until the write that fired an update hook has committed.
+///
+/// SQLite calls the update hook while the statement is still running, before
+/// its transaction commits. The hook reads the changed row back on another
+/// pooled connection, and in rollback-journal mode that read can get in while
+/// the writer is still syncing its journal — so it sees the row as it was
+/// *before* the change, and the event tells every client the old state is the
+/// new one. For an execution process that means "running" after it has
+/// finished: a conversation stuck showing Stop, with no Summary & Actions,
+/// until the page is reloaded.
+///
+/// Taking the write lock waits for any write in progress to finish. SQLite
+/// releases the read lock between attempts to get it, so this cannot deadlock
+/// with the writer; it waits up to the busy timeout.
+async fn wait_for_commit(pool: &SqlitePool) {
+    let result = async {
+        let tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = result {
+        tracing::debug!("Gave up waiting for a write to commit before reading it back: {e}");
+    }
+}
+
 #[derive(Clone)]
 pub struct EventService {
     msg_store: Arc<MsgStore>,
@@ -176,6 +201,9 @@ impl EventService {
                     if let Ok(table) = HookTables::from_str(hook.table) {
                         let rowid = hook.rowid;
                         runtime_handle.spawn(async move {
+                            if hook.operation != SqliteOperation::Delete {
+                                wait_for_commit(&db.pool).await;
+                            }
                             let record_type: RecordTypes = match (table, hook.operation.clone()) {
                                 (HookTables::Tasks, SqliteOperation::Delete)
                                 | (HookTables::Projects, SqliteOperation::Delete)
@@ -499,5 +527,99 @@ impl EventService {
 
     pub fn msg_store(&self) -> &Arc<MsgStore> {
         &self.msg_store
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::OnceLock;
+
+    use sqlx::{
+        Row,
+        sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+    };
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    /// The hook pattern EventService uses — spawn, then read the row back on
+    /// another connection — against a write whose commit is held up, as a
+    /// slow journal sync holds it up in the live server.
+    async fn read_back_from_hook(wait: bool) -> String {
+        let path = std::env::temp_dir().join(format!("vk-hook-{}.sqlite", Uuid::new_v4()));
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Delete);
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let pool_cell: Arc<OnceLock<SqlitePool>> = Arc::new(OnceLock::new());
+        let hook_pool = pool_cell.clone();
+        let pool = SqlitePoolOptions::new()
+            .after_connect(move |conn, _| {
+                let tx = tx.clone();
+                let pool_cell = hook_pool.clone();
+                Box::pin(async move {
+                    let mut handle = conn.lock_handle().await?;
+                    let rt = tokio::runtime::Handle::current();
+                    handle.set_update_hook(move |hook| {
+                        if hook.operation != SqliteOperation::Update {
+                            return;
+                        }
+                        let (rowid, tx) = (hook.rowid, tx.clone());
+                        let pool = pool_cell.get().unwrap().clone();
+                        rt.spawn(async move {
+                            if wait {
+                                wait_for_commit(&pool).await;
+                            }
+                            let status: String =
+                                sqlx::query("SELECT status FROM t WHERE rowid = ?")
+                                    .bind(rowid)
+                                    .fetch_one(&pool)
+                                    .await
+                                    .unwrap()
+                                    .get(0);
+                            let _ = tx.send(status);
+                        });
+                    });
+                    Ok(())
+                })
+            })
+            .connect_with(options)
+            .await
+            .unwrap();
+        pool_cell.set(pool.clone()).unwrap();
+        sqlx::query("CREATE TABLE t (id INTEGER PRIMARY KEY, status TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO t (id, status) VALUES (1, 'running')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut writer = pool.begin().await.unwrap();
+        sqlx::query("UPDATE t SET status = 'completed' WHERE id = 1")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        writer.commit().await.unwrap();
+
+        let seen = rx.recv().await.unwrap();
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
+        seen
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hook_reads_the_row_as_committed() {
+        assert_eq!(read_back_from_hook(true).await, "completed");
+    }
+
+    /// Without waiting, the same read sees the row before the change. If this
+    /// starts failing, SQLite no longer exposes the race and the wait can go.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn without_waiting_a_hook_reads_the_old_row() {
+        assert_eq!(read_back_from_hook(false).await, "running");
     }
 }

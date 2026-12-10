@@ -785,6 +785,17 @@ export const useConversationHistoryOld = ({
     streamRunningProcess,
   ]);
 
+  // Redraw when a process changes status. The spinner and the next-action
+  // card are derived from the statuses, but nothing else here re-emits when
+  // one changes: the live log's end is announced on a different socket from
+  // the status, and when it wins the race it emits while the process still
+  // reads as running — leaving a finished conversation with a spinner and no
+  // Summary & Actions until something else happens to redraw it.
+  useEffect(() => {
+    if (!loadedInitialEntries.current) return; // the history load will emit
+    emitEntries(displayedExecutionProcesses.current, 'running', false);
+  }, [attempt.id, idStatusKey, emitEntries]);
+
   // If an execution process is removed, remove it from the state
   useEffect(() => {
     if (!executionProcessesRaw) return;

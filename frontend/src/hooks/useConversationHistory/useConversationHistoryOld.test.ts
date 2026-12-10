@@ -331,6 +331,32 @@ describe('a running process', () => {
     expect(onEntriesUpdated.mock.calls.at(-1)?.[1]).toBe('running');
   });
 
+  // The log stream and the process status come over different sockets. When
+  // the log's end arrives first, the process still reads as running, and the
+  // status that follows must still take the spinner down and bring up the
+  // next-action card — the user was left with a "finished" task showing a
+  // spinner, a Stop button and no Summary & Actions.
+  it('shows the next action once it finishes, whichever socket says so first', async () => {
+    processes.current = [running('p1')];
+    const { onEntriesUpdated, rerender } = renderHistory();
+    await waitFor(() => expect(liveStreams).toHaveLength(1));
+
+    act(() => liveStreams[0].opts.onEntries?.([assistantEntry('all done')]));
+    act(() => liveStreams[0].opts.onFinished?.([assistantEntry('all done')]));
+    expect(lastEntries(onEntriesUpdated)).toContain('"type":"loading"');
+    expect(lastEntries(onEntriesUpdated)).not.toContain('next_action');
+
+    processes.current = [
+      makeProcess('p1', { status: ExecutionProcessStatus.completed }),
+    ];
+    rerender();
+    await settle();
+
+    expect(lastEntries(onEntriesUpdated)).toContain('all done');
+    expect(lastEntries(onEntriesUpdated)).toContain('next_action');
+    expect(lastEntries(onEntriesUpdated)).not.toContain('"type":"loading"');
+  });
+
   it('opens one stream per process, however often the list updates', async () => {
     processes.current = [running('p1')];
     const { rerender } = renderHistory();
