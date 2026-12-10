@@ -56,6 +56,7 @@ import { ScheduleSendButton } from '@/components/tasks/ScheduleSendButton';
 import { ScheduledSendStatus } from '@/components/tasks/ScheduledSendStatus';
 import { FollowUpActionBar } from '@/components/tasks/follow-up/FollowUpActionBar';
 import { focusPrimaryOnTab } from '@/components/tasks/follow-up/focusPrimaryOnTab';
+import { useFollowUpDraft } from '@/components/tasks/follow-up/useFollowUpDraft';
 
 interface TaskFollowUpSectionProps {
   task: TaskWithAttemptStatus;
@@ -136,8 +137,19 @@ export function TaskFollowUpSection({
   const [isTextareaFocused, setIsTextareaFocused] = useState(false);
   const primaryActionRef = useRef<HTMLButtonElement>(null);
 
-  // Local message state for immediate UI feedback (before debounced save)
-  const [localMessage, setLocalMessage] = useState('');
+  // Local message state for immediate UI feedback (before debounced save).
+  // Synced from scratch when it loads, but never over an unsaved edit.
+  const {
+    message: localMessage,
+    editMessage,
+    resetMessage,
+    markSaved,
+    syncFromRemote,
+  } = useFollowUpDraft({
+    remoteMessage: scratchData?.message,
+    isRemoteLoading: isScratchLoading,
+    isFocused: isTextareaFocused,
+  });
 
   // Variant selection - derive default from latest process
   const latestProfileId = useMemo(
@@ -216,13 +228,6 @@ export function TaskFollowUpSection({
       ),
       500
     );
-
-  // Sync local message from scratch when it loads (but not while user is typing)
-  useEffect(() => {
-    if (isScratchLoading) return;
-    if (isTextareaFocused) return; // Don't overwrite while user is typing
-    setLocalMessage(scratchData?.message ?? '');
-  }, [isScratchLoading, scratchData?.message, isTextareaFocused]);
 
   // During retry, follow-up box is greyed/disabled (not hidden)
   // Use RetryUi context so optimistic retry immediately disables this box
@@ -318,7 +323,7 @@ export function TaskFollowUpSection({
       refreshSchedule();
       // Re-sync local message from current scratch state
       // If scratch was deleted, scratchData will be undefined, so localMessage becomes ''
-      setLocalMessage(scratchData?.message ?? '');
+      syncFromRemote(scratchData?.message ?? '');
     }
   }, [
     isAttemptRunning,
@@ -327,6 +332,7 @@ export function TaskFollowUpSection({
     refreshQueueStatus,
     refreshSchedule,
     scratchData?.message,
+    syncFromRemote,
   ]);
 
   // When queued, display the queued message content so user can edit it
@@ -360,7 +366,7 @@ export function TaskFollowUpSection({
       clearClickedElements,
       onAfterSendCleanup: () => {
         cancelDebouncedSave(); // Cancel any pending debounced save to avoid race condition
-        setLocalMessage(''); // Clear local state immediately
+        resetMessage(''); // Clear local state immediately
         // Scratch deletion is handled by the backend when the queued message is consumed
       },
     });
@@ -391,9 +397,9 @@ export function TaskFollowUpSection({
     // Allow sending if conflict instructions, review comments, clicked elements, or message is present
     return Boolean(
       conflictResolutionInstructions ||
-        reviewMarkdown ||
-        clickedMarkdown ||
-        localMessage.trim()
+      reviewMarkdown ||
+      clickedMarkdown ||
+      localMessage.trim()
     );
   }, [
     canTypeFollowUp,
@@ -420,6 +426,7 @@ export function TaskFollowUpSection({
     // This prevents the race condition where the debounce fires after queueing
     cancelDebouncedSave();
     await saveToScratch(localMessage, selectedVariant);
+    markSaved();
 
     // Combine all the content that would be sent (same as follow-up send)
     const { prompt } = buildAgentPrompt(
@@ -444,6 +451,7 @@ export function TaskFollowUpSection({
     queueMessage,
     cancelDebouncedSave,
     saveToScratch,
+    markSaved,
   ]);
 
   // Handler to schedule the current message to be sent at a future time
@@ -454,6 +462,7 @@ export function TaskFollowUpSection({
       // Save immediately so a pending debounced save can't race the schedule
       cancelDebouncedSave();
       await saveToScratch(localMessage, selectedVariant);
+      markSaved();
 
       const { prompt } = buildAgentPrompt(
         localMessage,
@@ -479,6 +488,7 @@ export function TaskFollowUpSection({
       schedule,
       cancelDebouncedSave,
       saveToScratch,
+      markSaved,
     ]
   );
 
@@ -557,10 +567,10 @@ export function TaskFollowUpSection({
             const newMessage = base
               ? `${base}\n\n${imageMarkdown}`
               : imageMarkdown;
-            setLocalMessage(newMessage);
+            editMessage(newMessage);
             setFollowUpMessageRef.current(newMessage);
           } else {
-            setLocalMessage((prev) => {
+            editMessage((prev) => {
               const newMessage = prev
                 ? `${prev}\n\n${imageMarkdown}`
                 : imageMarkdown;
@@ -573,7 +583,13 @@ export function TaskFollowUpSection({
         }
       }
     },
-    [workspaceId, getQueueState, cancelMutation, cancelScheduleIfPending]
+    [
+      workspaceId,
+      getQueueState,
+      cancelMutation,
+      cancelScheduleIfPending,
+      editMessage,
+    ]
   );
 
   // Attachment button - file input ref and handlers
@@ -605,11 +621,17 @@ export function TaskFollowUpSection({
       }
       // Likewise editing a scheduled message cancels the schedule
       cancelScheduleIfPending();
-      setLocalMessage(value); // Immediate update for UI responsiveness
+      editMessage(value); // Immediate update for UI responsiveness
       setFollowUpMessageRef.current(value); // Debounced save to scratch
       if (followUpErrorRef.current) setFollowUpError(null);
     },
-    [setFollowUpError, getQueueState, cancelMutation, cancelScheduleIfPending]
+    [
+      setFollowUpError,
+      getQueueState,
+      cancelMutation,
+      cancelScheduleIfPending,
+      editMessage,
+    ]
   );
 
   // Memoize placeholder to avoid re-renders
