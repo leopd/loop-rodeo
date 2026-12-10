@@ -72,6 +72,28 @@ pub fn create_unified_diff(file_path: &str, old: &str, new: &str) -> String {
     concatenate_diff_hunks(file_path, &hunks)
 }
 
+/// A `git diff`-style patch between two file snapshots, for showing a diff as
+/// text. Unlike `create_unified_diff`, an empty side means the file did not
+/// exist (`/dev/null`) rather than a file holding one blank line.
+pub fn create_file_patch(old_path: &str, new_path: &str, old: &str, new: &str) -> String {
+    let old_header = if old.is_empty() {
+        "/dev/null".to_string()
+    } else {
+        format!("a/{old_path}")
+    };
+    let new_header = if new.is_empty() {
+        "/dev/null".to_string()
+    } else {
+        format!("b/{new_path}")
+    };
+    TextDiff::from_lines(old, new)
+        .unified_diff()
+        .context_radius(3)
+        .missing_newline_hint(true)
+        .header(&old_header, &new_header)
+        .to_string()
+}
+
 /// Compute addition/deletion counts between two text snapshots.
 pub fn compute_line_change_counts(old: &str, new: &str) -> (usize, usize) {
     let old = ensure_newline(old);
@@ -245,4 +267,30 @@ pub fn concatenate_diff_hunks(file_path: &str, hunks: &[String]) -> String {
 pub fn normalize_unified_diff(file_path: &str, unified_diff: &str) -> String {
     let hunks = extract_unified_diff_hunks(unified_diff);
     concatenate_diff_hunks(file_path, &hunks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_file_patch;
+
+    #[test]
+    fn added_file_has_no_phantom_removed_line() {
+        let patch = create_file_patch("c.txt", "c.txt", "", "new\n");
+        assert_eq!(patch, "--- /dev/null\n+++ b/c.txt\n@@ -0,0 +1 @@\n+new\n");
+    }
+
+    #[test]
+    fn deleted_file_diffs_against_dev_null() {
+        let patch = create_file_patch("c.txt", "c.txt", "old\n", "");
+        assert_eq!(patch, "--- a/c.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n");
+    }
+
+    #[test]
+    fn modified_file_uses_both_paths() {
+        let patch = create_file_patch("old.rs", "new.rs", "a\nb\n", "a\nc\n");
+        assert_eq!(
+            patch,
+            "--- a/old.rs\n+++ b/new.rs\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n"
+        );
+    }
 }

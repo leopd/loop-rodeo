@@ -19,12 +19,32 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json;
+use utils::diff::{Diff, DiffChangeKind, compute_line_change_counts, create_file_patch};
 use uuid::Uuid;
 
 use crate::routes::{
     containers::ContainerQuery,
-    task_attempts::{CreateTaskAttemptBody, WorkspaceRepoInput},
+    task_attempts::{
+        ChangeTargetBranchRequest, ChangeTargetBranchResponse, CreateTaskAttemptBody,
+        RenameBranchRequest, RenameBranchResponse, RepoDiff, WorkspaceDiffRequest,
+        WorkspaceRepoInput,
+    },
 };
+
+/// Tools that act on the workspace the agent is running in. They are only
+/// registered when the MCP server can resolve that workspace at startup.
+const WORKSPACE_TOOLS: &[&str] = &[
+    "get_context",
+    "get_branch_status",
+    "list_branches",
+    "set_target_branch",
+    "rename_branch",
+    "get_diff",
+];
+
+/// Default cap on the total size of patches returned by `get_diff`.
+const DEFAULT_DIFF_MAX_BYTES: usize = 100 * 1024;
+const DEFAULT_LIST_BRANCHES_LIMIT: usize = 50;
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CreateTaskRequest {
@@ -307,6 +327,245 @@ pub struct GetTaskResponse {
     pub task: TaskDetails,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetBranchStatusRequest {
+    #[schemars(
+        description = "Repository name or ID. Omit to get the status of every repo in this workspace."
+    )]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListBranchesRequest {
+    #[schemars(
+        description = "Repository name or ID. May be omitted when the workspace has a single repo."
+    )]
+    pub repo: Option<String>,
+    #[schemars(
+        description = "Only return branches whose name contains this text (case-insensitive)."
+    )]
+    pub query: Option<String>,
+    #[schemars(description = "Maximum number of branches to return, newest first (default: 50).")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetTargetBranchRequest {
+    #[schemars(
+        description = "The new target branch, exactly as `list_branches` names it (e.g. `main` or `origin/main`)."
+    )]
+    pub branch: String,
+    #[schemars(
+        description = "Repository name or ID. May be omitted when the workspace has a single repo."
+    )]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpRenameBranchRequest {
+    #[schemars(description = "The new name for this workspace's branch.")]
+    pub new_branch_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetDiffRequest {
+    #[schemars(description = "Repository name or ID. Omit to diff every repo in this workspace.")]
+    pub repo: Option<String>,
+    #[schemars(
+        description = "Only these files, as paths relative to the repo root. Use this to fetch patches that were omitted from an earlier call."
+    )]
+    pub paths: Option<Vec<String>>,
+    #[schemars(description = "Return only the file list and line counts, without patches.")]
+    pub stats_only: Option<bool>,
+    #[schemars(
+        description = "Cap on the total size of returned patches, in bytes (default: 102400)."
+    )]
+    pub max_bytes: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetTargetBranchResponse {
+    pub repo_name: String,
+    pub previous_target_branch: String,
+    pub target_branch: String,
+    pub commits_ahead: usize,
+    pub commits_behind: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct BranchInfo {
+    name: String,
+    is_remote: bool,
+    last_commit_date: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct McpBranch {
+    pub name: String,
+    pub is_remote: bool,
+    pub is_target: bool,
+    pub last_commit_date: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListBranchesResponse {
+    pub repo_name: String,
+    pub target_branch: String,
+    pub branches: Vec<McpBranch>,
+    pub total_matching: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct McpDiffFile {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    pub change: &'static str,
+    pub additions: usize,
+    pub deletions: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+    /// Why `patch` is missing, when it was asked for but not returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch_omitted: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct McpRepoDiff {
+    pub repo_name: String,
+    pub target_branch: String,
+    /// Merge-base with the target branch; `git diff <base_commit>` in the repo
+    /// reproduces this diff.
+    pub base_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub files: Vec<McpDiffFile>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GetDiffResponse {
+    pub repos: Vec<McpRepoDiff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+const PATCH_OMITTED_LARGE: &str = "file too large or binary for the diff view";
+const PATCH_OMITTED_BUDGET: &str = "max_bytes reached; request this file with `paths`";
+
+/// Picks a repo of the current workspace by name or ID. `None` is accepted
+/// only when there is exactly one repo.
+fn resolve_repo<'a>(ctx: &'a McpContext, repo: Option<&str>) -> Result<&'a McpRepoContext, String> {
+    let names = || {
+        ctx.workspace_repos
+            .iter()
+            .map(|r| r.repo_name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match repo {
+        None => match ctx.workspace_repos.as_slice() {
+            [only] => Ok(only),
+            [] => Err("This workspace has no repositories".to_string()),
+            _ => Err(format!(
+                "This workspace has several repositories; pass `repo` (one of: {})",
+                names()
+            )),
+        },
+        Some(wanted) => ctx
+            .workspace_repos
+            .iter()
+            .find(|r| r.repo_name == wanted || r.repo_id.to_string() == wanted)
+            .ok_or_else(|| {
+                format!(
+                    "No repository `{wanted}` in this workspace (available: {})",
+                    names()
+                )
+            }),
+    }
+}
+
+fn change_kind_label(kind: &DiffChangeKind) -> &'static str {
+    match kind {
+        DiffChangeKind::Added => "added",
+        DiffChangeKind::Deleted => "deleted",
+        DiffChangeKind::Modified => "modified",
+        DiffChangeKind::Renamed => "renamed",
+        DiffChangeKind::Copied => "copied",
+        DiffChangeKind::PermissionChange => "permission_change",
+    }
+}
+
+/// Turns one file of the UI's diff (whole old/new contents) into a unified
+/// patch, spending from `budget`. Patches that would overrun it are omitted, but
+/// later, smaller ones may still fit.
+fn render_diff_file(diff: Diff, stats_only: bool, budget: &mut usize) -> McpDiffFile {
+    let path = diff
+        .new_path
+        .clone()
+        .or_else(|| diff.old_path.clone())
+        .unwrap_or_default();
+    let old_path = diff.old_path.clone().filter(|old| *old != path);
+    let old = diff.old_content.as_deref().unwrap_or("");
+    let new = diff.new_content.as_deref().unwrap_or("");
+    let (additions, deletions) = match (diff.additions, diff.deletions) {
+        (Some(a), Some(d)) => (a, d),
+        _ => compute_line_change_counts(old, new),
+    };
+
+    let (patch, patch_omitted) = if stats_only {
+        (None, None)
+    } else if diff.content_omitted {
+        (None, Some(PATCH_OMITTED_LARGE))
+    } else {
+        let patch = create_file_patch(old_path.as_deref().unwrap_or(&path), &path, old, new);
+        if patch.len() > *budget {
+            (None, Some(PATCH_OMITTED_BUDGET))
+        } else {
+            *budget -= patch.len();
+            (Some(patch), None)
+        }
+    };
+
+    McpDiffFile {
+        path,
+        old_path,
+        change: change_kind_label(&diff.change),
+        additions,
+        deletions,
+        patch,
+        patch_omitted,
+    }
+}
+
+fn render_diff(repos: Vec<RepoDiff>, stats_only: bool, max_bytes: usize) -> GetDiffResponse {
+    let mut budget = max_bytes;
+    let repos: Vec<McpRepoDiff> = repos
+        .into_iter()
+        .map(|r| McpRepoDiff {
+            repo_name: r.repo_name,
+            target_branch: r.target_branch,
+            base_commit: r.base_commit,
+            error: r.error,
+            files: r
+                .files
+                .into_iter()
+                .map(|d| render_diff_file(d, stats_only, &mut budget))
+                .collect(),
+        })
+        .collect();
+    let over_budget = repos
+        .iter()
+        .flat_map(|r| &r.files)
+        .filter(|f| f.patch_omitted == Some(PATCH_OMITTED_BUDGET))
+        .count();
+    let note = (over_budget > 0).then(|| {
+        format!(
+            "{over_budget} patch(es) omitted to stay under max_bytes ({max_bytes}). Fetch them with `paths`, raise `max_bytes`, or run `git diff <base_commit>`."
+        )
+    });
+    GetDiffResponse { repos, note }
+}
+
 #[derive(Debug, Clone)]
 pub struct TaskServer {
     client: reqwest::Client,
@@ -363,20 +622,35 @@ impl TaskServer {
     }
 
     pub async fn init(mut self) -> Self {
-        let context = self.fetch_context_at_startup().await;
+        let context = self
+            .fetch_context(std::time::Duration::from_millis(500))
+            .await;
 
         if context.is_none() {
-            self.tool_router.map.remove("get_context");
-            tracing::debug!("VK context not available, get_context tool will not be registered");
+            for name in WORKSPACE_TOOLS {
+                self.tool_router.map.remove(*name);
+            }
+            tracing::debug!("VK context not available, workspace tools will not be registered");
         } else {
-            tracing::info!("VK context loaded, get_context tool available");
+            tracing::info!("VK context loaded, workspace tools available");
         }
 
         self.context = context;
         self
     }
 
-    async fn fetch_context_at_startup(&self) -> Option<McpContext> {
+    /// Re-fetches the workspace context. The target branches and workspace branch
+    /// can change after startup (from the UI or from this agent's own tool calls),
+    /// so workspace tools use this rather than the copy cached by `init`.
+    async fn current_context(&self) -> Result<McpContext, CallToolResult> {
+        self.fetch_context(std::time::Duration::from_secs(5))
+            .await
+            .ok_or_else(|| {
+                Self::err("Could not load the current workspace context from VK", None).unwrap()
+            })
+    }
+
+    async fn fetch_context(&self, timeout: std::time::Duration) -> Option<McpContext> {
         let current_dir = std::env::current_dir().ok()?;
         let canonical_path = current_dir.canonicalize().unwrap_or(current_dir);
         let normalized_path = utils::path::normalize_macos_private_alias(&canonical_path);
@@ -386,13 +660,10 @@ impl TaskServer {
             container_ref: normalized_path.to_string_lossy().to_string(),
         };
 
-        let response = tokio::time::timeout(
-            std::time::Duration::from_millis(500),
-            self.client.get(&url).query(&query).send(),
-        )
-        .await
-        .ok()?
-        .ok()?;
+        let response = tokio::time::timeout(timeout, self.client.get(&url).query(&query).send())
+            .await
+            .ok()?
+            .ok()?;
 
         if !response.status().is_success() {
             return None;
@@ -475,6 +746,9 @@ struct ApiResponseEnvelope<T> {
     success: bool,
     data: Option<T>,
     message: Option<String>,
+    /// Structured error some endpoints return instead of `message`.
+    #[serde(default)]
+    error_data: Option<serde_json::Value>,
 }
 
 impl TaskServer {
@@ -526,9 +800,12 @@ impl TaskServer {
         })?;
 
         if !api_response.success {
-            let msg = api_response.message.as_deref().unwrap_or("Unknown error");
+            let msg = api_response
+                .message
+                .or_else(|| api_response.error_data.map(|d| d.to_string()))
+                .unwrap_or_else(|| "Unknown error".to_string());
             tracing::error!(error = %msg, "VK API returned success=false");
-            return Err(Self::err("VK API returned error", Some(msg)).unwrap());
+            return Err(Self::err("VK API returned error", Some(&msg)).unwrap());
         }
 
         api_response
@@ -637,13 +914,13 @@ impl TaskServer {
 #[tool_router]
 impl TaskServer {
     #[tool(
-        description = "Return project, task, and workspace metadata for the current workspace session context."
+        description = "Return project, task, and workspace metadata for the current workspace session context, including the workspace branch and each repo's target branch."
     )]
     async fn get_context(&self) -> Result<CallToolResult, ErrorData> {
-        // Context was fetched at startup and cached
-        // This tool is only registered if context exists, so unwrap is safe
-        let context = self.context.as_ref().expect("VK context should exist");
-        TaskServer::success(context)
+        match self.current_context().await {
+            Ok(context) => TaskServer::success(&context),
+            Err(e) => Ok(e),
+        }
     }
 
     #[tool(
@@ -1115,6 +1392,203 @@ Prefer this over writing a question in your reply and ending your turn, which no
 
         TaskServer::success(&response)
     }
+
+    #[tool(
+        description = "Get VK's git status for this workspace, per repo: commits ahead of/behind the target branch, uncommitted and untracked file counts, rebase/conflict state, and merges or pull requests VK knows about. This is the status the user sees in the VK UI."
+    )]
+    async fn get_branch_status(
+        &self,
+        Parameters(GetBranchStatusRequest { repo }): Parameters<GetBranchStatusRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+        let only_repo = match repo.as_deref() {
+            Some(r) => match resolve_repo(&ctx, Some(r)) {
+                Ok(r) => Some(r.repo_id),
+                Err(msg) => return Self::err(msg, None),
+            },
+            None => None,
+        };
+
+        let url = self.url(&format!(
+            "/api/task-attempts/{}/branch-status",
+            ctx.workspace_id
+        ));
+        let statuses: Vec<serde_json::Value> = match self.send_json(self.client.get(&url)).await {
+            Ok(s) => s,
+            Err(e) => return Ok(e),
+        };
+        let statuses: Vec<serde_json::Value> = statuses
+            .into_iter()
+            .filter(|s| match only_repo {
+                Some(id) => s.get("repo_id").and_then(|v| v.as_str()) == Some(&id.to_string()),
+                None => true,
+            })
+            .collect();
+
+        TaskServer::success(&statuses)
+    }
+
+    #[tool(
+        description = "List the branches of a repo in this workspace that can be used as its target branch, newest first. The current target is marked `is_target`."
+    )]
+    async fn list_branches(
+        &self,
+        Parameters(ListBranchesRequest { repo, query, limit }): Parameters<ListBranchesRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+        let repo = match resolve_repo(&ctx, repo.as_deref()) {
+            Ok(r) => r,
+            Err(msg) => return Self::err(msg, None),
+        };
+
+        let url = self.url(&format!("/api/repos/{}/branches", repo.repo_id));
+        let mut branches: Vec<BranchInfo> = match self.send_json(self.client.get(&url)).await {
+            Ok(b) => b,
+            Err(e) => return Ok(e),
+        };
+        if let Some(q) = query.as_deref().map(str::to_lowercase) {
+            branches.retain(|b| b.name.to_lowercase().contains(&q));
+        }
+        // RFC 3339 timestamps in UTC sort chronologically as strings
+        branches.sort_by(|a, b| b.last_commit_date.cmp(&a.last_commit_date));
+        let total_matching = branches.len();
+        let branches = branches
+            .into_iter()
+            .take(limit.unwrap_or(DEFAULT_LIST_BRANCHES_LIMIT))
+            .map(|b| McpBranch {
+                is_target: b.name == repo.target_branch,
+                name: b.name,
+                is_remote: b.is_remote,
+                last_commit_date: b.last_commit_date,
+            })
+            .collect();
+
+        TaskServer::success(&ListBranchesResponse {
+            repo_name: repo.repo_name.clone(),
+            target_branch: repo.target_branch.clone(),
+            branches,
+            total_matching,
+        })
+    }
+
+    #[tool(
+        description = "Change the target branch VK uses for this workspace: the branch the user's diff view compares against, and that merges and PRs go into. Does not touch the worktree or rebase anything. The VK UI follows the change within a few seconds."
+    )]
+    async fn set_target_branch(
+        &self,
+        Parameters(SetTargetBranchRequest { branch, repo }): Parameters<SetTargetBranchRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+        let repo = match resolve_repo(&ctx, repo.as_deref()) {
+            Ok(r) => r,
+            Err(msg) => return Self::err(msg, None),
+        };
+
+        let url = self.url(&format!(
+            "/api/task-attempts/{}/change-target-branch",
+            ctx.workspace_id
+        ));
+        let payload = ChangeTargetBranchRequest {
+            repo_id: repo.repo_id,
+            new_target_branch: branch,
+        };
+        let response: ChangeTargetBranchResponse =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(r) => r,
+                Err(e) => return Ok(e),
+            };
+
+        let (commits_ahead, commits_behind) = response.status;
+        TaskServer::success(&SetTargetBranchResponse {
+            repo_name: repo.repo_name.clone(),
+            previous_target_branch: repo.target_branch.clone(),
+            target_branch: response.new_target_branch,
+            commits_ahead,
+            commits_behind,
+        })
+    }
+
+    #[tool(
+        description = "Rename this workspace's git branch, in every repo of the workspace, and record the new name in VK. Use this instead of `git branch -m`, which VK would not know about. Refused while a pull request is open for the branch."
+    )]
+    async fn rename_branch(
+        &self,
+        Parameters(McpRenameBranchRequest { new_branch_name }): Parameters<McpRenameBranchRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+
+        let url = self.url(&format!(
+            "/api/task-attempts/{}/rename-branch",
+            ctx.workspace_id
+        ));
+        let payload = RenameBranchRequest { new_branch_name };
+        let response: RenameBranchResponse =
+            match self.send_json(self.client.post(&url).json(&payload)).await {
+                Ok(r) => r,
+                Err(e) => return Ok(e),
+            };
+
+        TaskServer::success(&serde_json::json!({
+            "previous_branch": ctx.workspace_branch,
+            "branch": response.branch,
+        }))
+    }
+
+    #[tool(
+        description = "Show the code diff exactly as the user sees it in VK's diff view: per repo, the worktree (including uncommitted and untracked changes) against the merge-base with the target branch. Returns each changed file with its line counts and a unified patch. Patches are capped by `max_bytes`; omitted ones can be fetched with `paths`."
+    )]
+    async fn get_diff(
+        &self,
+        Parameters(GetDiffRequest {
+            repo,
+            paths,
+            stats_only,
+            max_bytes,
+        }): Parameters<GetDiffRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+        let repo_id = match repo.as_deref() {
+            Some(r) => match resolve_repo(&ctx, Some(r)) {
+                Ok(r) => Some(r.repo_id),
+                Err(msg) => return Self::err(msg, None),
+            },
+            None => None,
+        };
+        let stats_only = stats_only.unwrap_or(false);
+
+        let url = self.url(&format!("/api/task-attempts/{}/diff", ctx.workspace_id));
+        let payload = WorkspaceDiffRequest {
+            repo_id,
+            paths,
+            stats_only,
+        };
+        let repos: Vec<RepoDiff> = match self.send_json(self.client.post(&url).json(&payload)).await
+        {
+            Ok(r) => r,
+            Err(e) => return Ok(e),
+        };
+
+        TaskServer::success(&render_diff(
+            repos,
+            stats_only,
+            max_bytes.unwrap_or(DEFAULT_DIFF_MAX_BYTES),
+        ))
+    }
 }
 
 #[tool_handler]
@@ -1122,7 +1596,7 @@ impl ServerHandler for TaskServer {
     fn get_info(&self) -> ServerInfo {
         let mut instruction = "A task and project management server. If you need to create or update tickets or tasks then use these tools. Most of them absolutely require that you pass the `project_id` of the project that you are currently working on. You can get project ids by using `list projects`. Call `list_tasks` to fetch the `task_ids` of all the tasks in a project. TOOLS: 'list_projects', 'list_tasks', 'create_task', 'start_workspace_session', 'get_task', 'update_task', 'delete_task', 'list_repos', 'get_repo', 'update_setup_script', 'update_cleanup_script', 'update_dev_server_script'. Make sure to pass `project_id`, `task_id`, or `repo_id` where required. You can use list tools to get the available ids.".to_string();
         if self.context.is_some() {
-            let context_instruction = "Use 'get_context' to fetch project/task/workspace metadata for the active Vibe Kanban workspace session when available.";
+            let context_instruction = "You are running inside a Vibe Kanban workspace. Use 'get_context' to fetch project/task/workspace metadata for it. Git tools for this workspace (no IDs needed): 'get_branch_status', 'get_diff' (the diff exactly as the user sees it), 'list_branches', 'set_target_branch', 'rename_branch'.";
             instruction = format!("{} {}", context_instruction, instruction);
         }
 
@@ -1135,5 +1609,155 @@ impl ServerHandler for TaskServer {
             },
             instructions: Some(instruction),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_ctx(name: &str) -> McpRepoContext {
+        McpRepoContext {
+            repo_id: Uuid::new_v4(),
+            repo_name: name.to_string(),
+            target_branch: "main".to_string(),
+        }
+    }
+
+    fn ctx(repos: Vec<McpRepoContext>) -> McpContext {
+        McpContext {
+            project_id: Uuid::new_v4(),
+            task_id: Uuid::new_v4(),
+            task_title: "t".to_string(),
+            workspace_id: Uuid::new_v4(),
+            workspace_branch: "vk/t".to_string(),
+            workspace_repos: repos,
+        }
+    }
+
+    fn modified(path: &str, old: &str, new: &str) -> Diff {
+        Diff {
+            change: DiffChangeKind::Modified,
+            old_path: Some(path.to_string()),
+            new_path: Some(path.to_string()),
+            old_content: Some(old.to_string()),
+            new_content: Some(new.to_string()),
+            content_omitted: false,
+            additions: None,
+            deletions: None,
+            repo_id: None,
+        }
+    }
+
+    fn repo_diff(files: Vec<Diff>) -> RepoDiff {
+        RepoDiff {
+            repo_id: Uuid::new_v4(),
+            repo_name: "app".to_string(),
+            target_branch: "main".to_string(),
+            base_commit: Some("abc".to_string()),
+            error: None,
+            files,
+        }
+    }
+
+    #[test]
+    fn resolve_repo_defaults_to_the_only_repo() {
+        let c = ctx(vec![repo_ctx("app")]);
+        assert_eq!(resolve_repo(&c, None).unwrap().repo_name, "app");
+    }
+
+    #[test]
+    fn resolve_repo_requires_a_choice_when_ambiguous() {
+        let c = ctx(vec![repo_ctx("app"), repo_ctx("lib")]);
+        let err = resolve_repo(&c, None).unwrap_err();
+        assert!(err.contains("app, lib"), "{err}");
+    }
+
+    #[test]
+    fn resolve_repo_matches_name_or_id() {
+        let c = ctx(vec![repo_ctx("app"), repo_ctx("lib")]);
+        let lib_id = c.workspace_repos[1].repo_id.to_string();
+        assert_eq!(resolve_repo(&c, Some("lib")).unwrap().repo_name, "lib");
+        assert_eq!(resolve_repo(&c, Some(&lib_id)).unwrap().repo_name, "lib");
+        assert!(resolve_repo(&c, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn render_diff_produces_patches_and_counts() {
+        let out = render_diff(
+            vec![repo_diff(vec![modified(
+                "a.txt",
+                "one\ntwo\n",
+                "one\nthree\n",
+            )])],
+            false,
+            DEFAULT_DIFF_MAX_BYTES,
+        );
+        let f = &out.repos[0].files[0];
+        assert_eq!((f.additions, f.deletions), (1, 1));
+        let patch = f.patch.as_deref().unwrap();
+        assert!(
+            patch.contains("-two\n") && patch.contains("+three\n"),
+            "{patch}"
+        );
+        assert!(f.patch_omitted.is_none());
+        assert!(out.note.is_none());
+    }
+
+    #[test]
+    fn render_diff_skips_patches_over_budget_but_keeps_later_small_ones() {
+        let big = "x\n".repeat(500);
+        let out = render_diff(
+            vec![repo_diff(vec![
+                modified("big.txt", "", &big),
+                modified("small.txt", "a\n", "b\n"),
+            ])],
+            false,
+            200,
+        );
+        let files = &out.repos[0].files;
+        assert_eq!(files[0].patch_omitted, Some(PATCH_OMITTED_BUDGET));
+        assert_eq!(files[0].additions, 500);
+        assert!(files[1].patch.is_some());
+        assert!(out.note.unwrap().starts_with("1 patch"));
+    }
+
+    #[test]
+    fn render_diff_reports_content_the_ui_omitted() {
+        let mut d = modified("huge.bin", "", "");
+        d.content_omitted = true;
+        d.old_content = None;
+        d.new_content = None;
+        d.additions = Some(7);
+        d.deletions = Some(0);
+        let out = render_diff(vec![repo_diff(vec![d])], false, DEFAULT_DIFF_MAX_BYTES);
+        let f = &out.repos[0].files[0];
+        assert_eq!(f.patch_omitted, Some(PATCH_OMITTED_LARGE));
+        assert_eq!(f.additions, 7);
+    }
+
+    #[test]
+    fn render_diff_stats_only_has_no_patches() {
+        let out = render_diff(
+            vec![repo_diff(vec![modified("a.txt", "a\n", "b\n")])],
+            true,
+            DEFAULT_DIFF_MAX_BYTES,
+        );
+        let f = &out.repos[0].files[0];
+        assert!(f.patch.is_none() && f.patch_omitted.is_none());
+    }
+
+    #[test]
+    fn render_diff_reports_renames() {
+        let mut d = modified("new.rs", "a\n", "a\n");
+        d.change = DiffChangeKind::Renamed;
+        d.old_path = Some("old.rs".to_string());
+        let out = render_diff(vec![repo_diff(vec![d])], false, DEFAULT_DIFF_MAX_BYTES);
+        let f = &out.repos[0].files[0];
+        assert_eq!(
+            (f.path.as_str(), f.old_path.as_deref()),
+            ("new.rs", Some("old.rs"))
+        );
+        assert_eq!(f.change, "renamed");
     }
 }

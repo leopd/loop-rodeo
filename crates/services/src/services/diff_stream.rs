@@ -39,6 +39,40 @@ pub struct DiffStats {
     pub lines_removed: usize,
 }
 
+/// Computes the diff the UI shows for one repo of a workspace: the worktree
+/// (including uncommitted changes) against the merge-base of the workspace branch
+/// and the target branch. Returns that merge-base along with the diffs.
+pub async fn compute_repo_diff(
+    git: &GitService,
+    repo_path: &Path,
+    worktree_path: &Path,
+    workspace_branch: &str,
+    target_branch: &str,
+    path_filter: Option<Vec<String>>,
+) -> Result<(Commit, Vec<Diff>), GitServiceError> {
+    let git = git.clone();
+    let repo_path = repo_path.to_path_buf();
+    let worktree_path = worktree_path.to_path_buf();
+    let workspace_branch = workspace_branch.to_string();
+    let target_branch = target_branch.to_string();
+    tokio::task::spawn_blocking(move || {
+        let base_commit = git.get_base_commit(&repo_path, &workspace_branch, &target_branch)?;
+        let filter: Option<Vec<&str>> = path_filter
+            .as_ref()
+            .map(|paths| paths.iter().map(String::as_str).collect());
+        let diffs = git.get_diffs(
+            DiffTarget::Worktree {
+                worktree_path: &worktree_path,
+                base_commit: &base_commit,
+            },
+            filter.as_deref(),
+        )?;
+        Ok((base_commit, diffs))
+    })
+    .await
+    .map_err(|e| GitServiceError::IoError(io::Error::other(e)))?
+}
+
 /// Computes diff stats for a workspace by comparing against target branches.
 pub async fn compute_diff_stats(
     pool: &SqlitePool,
@@ -56,38 +90,17 @@ pub async fn compute_diff_stats(
 
     for repo_with_branch in workspace_repos {
         let worktree_path = PathBuf::from(container_ref).join(&repo_with_branch.repo.name);
-        let repo_path = repo_with_branch.repo.path.clone();
 
-        let base_commit_result = tokio::task::spawn_blocking({
-            let git = git.clone();
-            let repo_path = repo_path.clone();
-            let workspace_branch = workspace.branch.clone();
-            let target_branch = repo_with_branch.target_branch.clone();
-            move || git.get_base_commit(&repo_path, &workspace_branch, &target_branch)
-        })
-        .await;
-
-        let base_commit = match base_commit_result {
-            Ok(Ok(commit)) => commit,
-            _ => continue,
-        };
-
-        let diffs_result = tokio::task::spawn_blocking({
-            let git = git.clone();
-            let worktree = worktree_path.clone();
-            move || {
-                git.get_diffs(
-                    DiffTarget::Worktree {
-                        worktree_path: &worktree,
-                        base_commit: &base_commit,
-                    },
-                    None,
-                )
-            }
-        })
-        .await;
-
-        if let Ok(Ok(diffs)) = diffs_result {
+        if let Ok((_, diffs)) = compute_repo_diff(
+            git,
+            &repo_with_branch.repo.path,
+            &worktree_path,
+            &workspace.branch,
+            &repo_with_branch.target_branch,
+            None,
+        )
+        .await
+        {
             for diff in diffs {
                 stats.files_changed += 1;
                 stats.lines_added += diff.additions.unwrap_or(0);

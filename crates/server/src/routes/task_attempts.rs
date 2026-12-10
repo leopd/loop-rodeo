@@ -8,6 +8,7 @@ pub mod workspace_summary;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicUsize},
 };
 
 use axum::{
@@ -49,7 +50,7 @@ use services::services::{
 };
 use sqlx::Error as SqlxError;
 use ts_rs::TS;
-use utils::{api::workspaces::CreateWorkspaceRequest, response::ApiResponse};
+use utils::{api::workspaces::CreateWorkspaceRequest, diff::Diff, response::ApiResponse};
 use uuid::Uuid;
 
 use crate::{
@@ -935,25 +936,25 @@ pub async fn get_task_attempt_branch_status(
     Ok(ResponseJson(ApiResponse::success(results)))
 }
 
-#[derive(serde::Deserialize, Debug, TS)]
+#[derive(serde::Deserialize, serde::Serialize, Debug, TS)]
 pub struct ChangeTargetBranchRequest {
     pub repo_id: Uuid,
     pub new_target_branch: String,
 }
 
-#[derive(serde::Serialize, Debug, TS)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, TS)]
 pub struct ChangeTargetBranchResponse {
     pub repo_id: Uuid,
     pub new_target_branch: String,
     pub status: (usize, usize),
 }
 
-#[derive(serde::Deserialize, Debug, TS)]
+#[derive(serde::Deserialize, serde::Serialize, Debug, TS)]
 pub struct RenameBranchRequest {
     pub new_branch_name: String,
 }
 
-#[derive(serde::Serialize, Debug, TS)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, TS)]
 pub struct RenameBranchResponse {
     pub branch: String,
 }
@@ -1021,6 +1022,96 @@ pub async fn change_target_branch(
             status,
         },
     )))
+}
+
+/// Request for a one-shot snapshot of the diff the UI streams over `/diff/ws`.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct WorkspaceDiffRequest {
+    /// Only this repo; all repos in the workspace when omitted.
+    pub repo_id: Option<Uuid>,
+    /// Only these paths (relative to the repo root); all changed files when omitted.
+    pub paths: Option<Vec<String>>,
+    /// Drop file contents and return only change kinds and line counts.
+    #[serde(default)]
+    pub stats_only: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct RepoDiff {
+    pub repo_id: Uuid,
+    pub repo_name: String,
+    pub target_branch: String,
+    /// Merge-base of the workspace branch and the target branch; the diff is
+    /// the worktree against this commit.
+    pub base_commit: Option<String>,
+    /// Set when the diff for this repo could not be computed.
+    pub error: Option<String>,
+    pub files: Vec<Diff>,
+}
+
+pub async fn get_task_attempt_diff(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+    Json(payload): Json<WorkspaceDiffRequest>,
+) -> Result<ResponseJson<ApiResponse<Vec<RepoDiff>>>, ApiError> {
+    let pool = &deployment.db().pool;
+    let repos =
+        WorkspaceRepo::find_repos_with_target_branch_for_workspace(pool, workspace.id).await?;
+    let container_ref = deployment
+        .container()
+        .ensure_container_exists(&workspace)
+        .await?;
+    let workspace_dir = PathBuf::from(&container_ref);
+
+    let mut result = Vec::new();
+    for RepoWithTargetBranch {
+        repo,
+        target_branch,
+    } in repos
+    {
+        if payload.repo_id.is_some_and(|id| id != repo.id) {
+            continue;
+        }
+        let computed = diff_stream::compute_repo_diff(
+            deployment.git(),
+            &repo.path,
+            &workspace_dir.join(&repo.name),
+            &workspace.branch,
+            &target_branch,
+            payload.paths.clone(),
+        )
+        .await;
+        let (base_commit, error, files) = match computed {
+            Ok((base, mut diffs)) => {
+                // Same size cap as the stream, counted from zero for this request.
+                let sent_bytes = Arc::new(AtomicUsize::new(0));
+                for diff in &mut diffs {
+                    diff_stream::apply_stream_omit_policy(diff, &sent_bytes, payload.stats_only);
+                    diff.repo_id = Some(repo.id);
+                }
+                (Some(base.to_string()), None, diffs)
+            }
+            Err(e) => (None, Some(e.to_string()), Vec::new()),
+        };
+        result.push(RepoDiff {
+            repo_id: repo.id,
+            repo_name: repo.name,
+            target_branch,
+            base_commit,
+            error,
+            files,
+        });
+    }
+
+    if let Some(repo_id) = payload.repo_id
+        && result.is_empty()
+    {
+        return Ok(ResponseJson(ApiResponse::error(&format!(
+            "Repository {repo_id} is not part of this workspace"
+        ))));
+    }
+
+    Ok(ResponseJson(ApiResponse::success(result)))
 }
 
 #[axum::debug_handler]
@@ -1976,6 +2067,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .route("/run-cleanup-script", post(run_cleanup_script))
                 .route("/run-archive-script", post(run_archive_script))
                 .route("/branch-status", get(get_task_attempt_branch_status))
+                .route("/diff", post(get_task_attempt_diff))
                 .route("/diff/ws", get(stream_task_attempt_diff_ws))
                 .route("/merge", post(merge_task_attempt))
                 .route("/push", post(push_task_attempt_branch))
