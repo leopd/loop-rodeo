@@ -35,6 +35,7 @@ import { KeyboardCommandsPlugin } from './wysiwyg/plugins/keyboard-commands-plug
 import { ImageKeyboardPlugin } from './wysiwyg/plugins/image-keyboard-plugin';
 import { ReadOnlyLinkPlugin } from './wysiwyg/plugins/read-only-link-plugin';
 import { ClickableCodePlugin } from './wysiwyg/plugins/clickable-code-plugin';
+import { CodeBlockCopyPlugin } from './wysiwyg/plugins/code-block-copy-plugin';
 import { ToolbarPlugin } from './wysiwyg/plugins/toolbar-plugin';
 import { StaticToolbarPlugin } from './wysiwyg/plugins/static-toolbar-plugin';
 import { CodeBlockShortcutPlugin } from './wysiwyg/plugins/code-block-shortcut-plugin';
@@ -163,6 +164,11 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         editorInstanceRef.current?.focus();
       },
     }));
+
+    // Anchor for the per-code-block copy button (read-only mode)
+    const [contentAnchor, setContentAnchor] = useState<HTMLDivElement | null>(
+      null
+    );
 
     // Copy button state
     const [copied, setCopied] = useState(false);
@@ -299,7 +305,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                   transformers={extendedTransformers}
                 />
                 {!disabled && <ToolbarPlugin />}
-                <div className="relative">
+                <div className="relative" ref={setContentAnchor}>
                   <RichTextPlugin
                     contentEditable={
                       <ContentEditable
@@ -356,6 +362,10 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                 )}
                 {/* Link sanitization for read-only mode */}
                 {disabled && <ReadOnlyLinkPlugin />}
+                {/* Per-code-block copy button in read-only mode */}
+                {disabled && contentAnchor && (
+                  <CodeBlockCopyPlugin anchorElem={contentAnchor} />
+                )}
                 {/* Clickable code for file paths in read-only mode */}
                 {disabled && findMatchingDiffPath && onCodeClick && (
                   <ClickableCodePlugin
@@ -379,8 +389,8 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
               {/* Copy button */}
               <Button
                 type="button"
-                aria-label={copied ? 'Copied!' : 'Copy as Markdown'}
-                title={copied ? 'Copied!' : 'Copy as Markdown'}
+                aria-label={copied ? 'Copied!' : 'Copy message as Markdown'}
+                title={copied ? 'Copied!' : 'Copy message as Markdown'}
                 variant="icon"
                 size="icon"
                 onClick={handleCopy}
