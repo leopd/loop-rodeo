@@ -13,6 +13,8 @@ type Args = {
   variant: string | null;
   clearComments: () => void;
   clearClickedElements?: () => void;
+  /** Awaited before the request, e.g. to land pending draft saves first. */
+  onBeforeSend?: () => Promise<void>;
   onAfterSendCleanup: () => void;
 };
 
@@ -26,6 +28,7 @@ export function useFollowUpSend({
   variant,
   clearComments,
   clearClickedElements,
+  onBeforeSend,
   onAfterSendCleanup,
 }: Args) {
   const [isSendingFollowUp, setIsSendingFollowUp] = useState(false);
@@ -44,6 +47,7 @@ export function useFollowUpSend({
     try {
       setIsSendingFollowUp(true);
       setFollowUpError(null);
+      await onBeforeSend?.();
       const body: CreateFollowUpAttempt = {
         prompt: prompt,
         executor_profile_id: { executor, variant },
@@ -76,6 +80,7 @@ export function useFollowUpSend({
     variant,
     clearComments,
     clearClickedElements,
+    onBeforeSend,
     onAfterSendCleanup,
   ]);
 

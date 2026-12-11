@@ -42,7 +42,6 @@ import { getLatestProfileFromProcesses } from '@/utils/executor';
 import { buildResolveConflictsInstructions } from '@/lib/conflicts';
 import { useTranslation } from 'react-i18next';
 import { useScratch } from '@/hooks/useScratch';
-import { useDebouncedCallback } from '@/hooks/useDebouncedCallback';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueApi } from '@/lib/api';
 import { imagesApi } from '@/lib/api';
@@ -59,6 +58,7 @@ import { BackgroundProcessesNotice } from '@/components/tasks/follow-up/Backgrou
 import { useBackgroundProcesses } from '@/hooks/useBackgroundProcesses';
 import { focusPrimaryOnTab } from '@/components/tasks/follow-up/focusPrimaryOnTab';
 import { useFollowUpDraft } from '@/components/tasks/follow-up/useFollowUpDraft';
+import { useDraftSaver } from '@/components/tasks/follow-up/useDraftSaver';
 
 interface TaskFollowUpSectionProps {
   task: TaskWithAttemptStatus;
@@ -222,15 +222,15 @@ export function TaskFollowUpSection({
     [setVariantFromHook, saveToScratch, localMessage]
   );
 
-  // Debounced save for message changes (uses current variant from ref)
-  const { debounced: setFollowUpMessage, cancel: cancelDebouncedSave } =
-    useDebouncedCallback(
-      useCallback(
-        (value: string) => saveToScratch(value, variantRef.current),
-        [saveToScratch]
-      ),
-      500
-    );
+  // Debounced, ordered saves for message changes (uses current variant from
+  // ref). Flush before anything that must come after the draft on the server.
+  const { schedule: setFollowUpMessage, flush: flushDraft } = useDraftSaver(
+    useCallback(
+      (value: string) => saveToScratch(value, variantRef.current),
+      [saveToScratch]
+    ),
+    500
+  );
 
   // During retry, follow-up box is greyed/disabled (not hidden)
   // Use RetryUi context so optimistic retry immediately disables this box
@@ -367,10 +367,11 @@ export function TaskFollowUpSection({
       variant: selectedVariant,
       clearComments,
       clearClickedElements,
+      // The backend deletes the draft once the follow-up starts; a debounced
+      // save landing after that would bring the sent message back
+      onBeforeSend: () => flushDraft(localMessage),
       onAfterSendCleanup: () => {
-        cancelDebouncedSave(); // Cancel any pending debounced save to avoid race condition
         resetMessage(''); // Clear local state immediately
-        // Scratch deletion is handled by the backend when the queued message is consumed
       },
     });
 
@@ -425,10 +426,9 @@ export function TaskFollowUpSection({
       return;
     }
 
-    // Cancel any pending debounced save and save immediately before queueing
-    // This prevents the race condition where the debounce fires after queueing
-    cancelDebouncedSave();
-    await saveToScratch(localMessage, selectedVariant);
+    // Save immediately before queueing so a pending debounced save can't
+    // fire after the queue consumes (and deletes) the draft
+    await flushDraft(localMessage);
     markSaved();
 
     // Combine all the content that would be sent (same as follow-up send)
@@ -452,8 +452,7 @@ export function TaskFollowUpSection({
     latestProfileId,
     selectedVariant,
     queueMessage,
-    cancelDebouncedSave,
-    saveToScratch,
+    flushDraft,
     markSaved,
   ]);
 
@@ -463,8 +462,7 @@ export function TaskFollowUpSection({
       if (!latestProfileId) return;
 
       // Save immediately so a pending debounced save can't race the schedule
-      cancelDebouncedSave();
-      await saveToScratch(localMessage, selectedVariant);
+      await flushDraft(localMessage);
       markSaved();
 
       const { prompt } = buildAgentPrompt(
@@ -489,8 +487,7 @@ export function TaskFollowUpSection({
       latestProfileId,
       selectedVariant,
       schedule,
-      cancelDebouncedSave,
-      saveToScratch,
+      flushDraft,
       markSaved,
     ]
   );
