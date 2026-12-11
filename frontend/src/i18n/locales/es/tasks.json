@@ -243,6 +243,7 @@
     "backgroundProcesses_other": "{{count}} procesos en segundo plano en ejecución",
     "backgroundProcessesStop": "Detener",
     "backgroundProcessesStopping": "Deteniendo…",
+    "backgroundProcessesRunningFor": "En ejecución desde hace {{duration}}",
     "runSetupScript": "Ejecutar script de configuración",
     "runCleanupScript": "Ejecutar script de limpieza",
     "runArchiveScript": "Ejecutar script de archivo",

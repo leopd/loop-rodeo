@@ -230,6 +230,7 @@
     "backgroundProcesses_other": "{{count}} background processes running",
     "backgroundProcessesStop": "Stop",
     "backgroundProcessesStopping": "Stopping…",
+    "backgroundProcessesRunningFor": "Running for {{duration}}",
     "scheduleSend": "Send later",
     "schedulePlaceholder": "3pm, 15:30, in 2h, 90m",
     "scheduleHint": "Within the next 24 hours, in your local time",

@@ -243,6 +243,7 @@
     "backgroundProcesses_other": "{{count}} 件のバックグラウンドプロセスが実行中",
     "backgroundProcessesStop": "停止",
     "backgroundProcessesStopping": "停止中…",
+    "backgroundProcessesRunningFor": "{{duration}} 実行中",
     "runSetupScript": "セットアップスクリプトを実行",
     "runCleanupScript": "クリーンアップスクリプトを実行",
     "runArchiveScript": "アーカイブスクリプトを実行",

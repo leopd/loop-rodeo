@@ -242,6 +242,7 @@
     "backgroundProcesses_other": "{{count}} 个后台进程正在运行",
     "backgroundProcessesStop": "停止",
     "backgroundProcessesStopping": "正在停止…",
+    "backgroundProcessesRunningFor": "已运行 {{duration}}",
     "runSetupScript": "运行设置脚本",
     "runCleanupScript": "运行清理脚本",
     "runArchiveScript": "运行归档脚本",

@@ -22,7 +22,7 @@ use crate::{
         ActionType, CommandExitStatus, CommandRunResult, FileChange, NormalizedEntry,
         NormalizedEntryError, NormalizedEntryType, TodoItem, TokenUsageInfo, ToolResult,
         ToolStatus,
-        stderr_processor::normalize_stderr_logs,
+        stderr_processor::{stderr_log_processor, stdout_lines_with_inline_stderr},
         utils::{
             EntryIndexProvider,
             patch::{
@@ -44,14 +44,16 @@ fn system_message(content: String) -> NormalizedEntry {
 
 pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
     let entry_index = EntryIndexProvider::start_from(&msg_store);
-    normalize_stderr_logs(msg_store.clone(), entry_index.clone());
 
     let worktree_path = worktree_path.to_path_buf();
     tokio::spawn(async move {
         let mut stored_session_id = false;
         let mut state = LogState::new(entry_index.clone(), msg_store.clone());
 
-        let mut stdout_lines = msg_store.stdout_lines_stream();
+        let mut stdout_lines = stdout_lines_with_inline_stderr(
+            msg_store.clone(),
+            stderr_log_processor(entry_index.clone()),
+        );
         while let Some(Ok(line)) = stdout_lines.next().await {
             let Some(event) = parse_event(&line) else {
                 let trimmed = line.trim();

@@ -54,7 +54,7 @@ use crate::{
     logs::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
         TodoItem, ToolStatus,
-        stderr_processor::normalize_stderr_logs,
+        stderr_processor::stderr_log_processor,
         utils::{
             EntryIndexProvider,
             patch::{self, ConversationPatch},
@@ -677,16 +677,13 @@ impl StandardCodingAgentExecutor for ClaudeCode {
     fn normalize_logs(&self, msg_store: Arc<MsgStore>, current_dir: &Path) {
         let entry_index_provider = EntryIndexProvider::start_from(&msg_store);
 
-        // Process stdout logs (Claude's JSON output)
+        // Stdout (Claude's JSON output) and stderr, in the order they arrived
         ClaudeLogProcessor::process_logs(
-            msg_store.clone(),
+            msg_store,
             current_dir,
-            entry_index_provider.clone(),
+            entry_index_provider,
             HistoryStrategy::Default,
         );
-
-        // Process stderr logs using the standard stderr processor
-        normalize_stderr_logs(msg_store, entry_index_provider);
     }
 
     // MCP configuration methods
@@ -952,16 +949,25 @@ impl ClaudeLogProcessor {
             let worktree_path = current_dir_clone.to_string_lossy().to_string();
             let mut session_id_extracted = false;
             let mut processor = Self::new_with_strategy(strategy);
+            // Stderr goes through this same loop, not a task of its own, so
+            // that its entries keep their place among the stdout ones when a
+            // finished log is replayed all at once.
+            let mut stderr_processor = stderr_log_processor(entry_index_provider.clone());
             // Track pending assistant UUID - only committed when we see a Result message
             let mut pending_assistant_uuid: Option<String> = None;
 
             while let Some(Ok(msg)) = stream.next().await {
                 let chunk = match msg {
                     LogMsg::Stdout(x) => x,
+                    LogMsg::Stderr(x) => {
+                        for patch in stderr_processor.process(x) {
+                            msg_store.push_patch(patch);
+                        }
+                        continue;
+                    }
                     LogMsg::JsonPatch(_)
                     | LogMsg::SessionId(_)
                     | LogMsg::MessageId(_)
-                    | LogMsg::Stderr(_)
                     | LogMsg::Ready => continue,
                     LogMsg::Finished => break,
                 };
@@ -3587,6 +3593,26 @@ mod tests {
         assert_eq!(absolute_result, "src/main.rs");
     }
 
+    impl ClaudeCode {
+        fn default_for_tests() -> Self {
+            ClaudeCode {
+                claude_code_router: Some(false),
+                plan: None,
+                approvals: None,
+                model: None,
+                append_prompt: AppendPrompt::default(),
+                dangerously_skip_permissions: None,
+                cmd: crate::command::CmdOverrides {
+                    base_command_override: None,
+                    additional_params: None,
+                    env: None,
+                },
+                approvals_service: None,
+                disable_api_key: None,
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_streaming_patch_generation() {
         use std::sync::Arc;
@@ -3633,6 +3659,70 @@ mod tests {
         assert!(
             patch_count > 0,
             "Expected JsonPatch messages to be generated from streaming processing"
+        );
+    }
+
+    /// Rebuilding a finished conversation from its stored log: everything is
+    /// in the store before normalization starts. Stderr written after the
+    /// agent's output must come after it in the conversation — VK's own
+    /// "Stopped: no output for 30 minutes" notice is written there, and used
+    /// to land at the top of the response, above everything the agent did.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stderr_keeps_its_place_when_a_finished_log_is_replayed() {
+        use std::sync::Arc;
+
+        use workspace_utils::{log_msg::LogMsg, msg_store::MsgStore};
+
+        let msg_store = Arc::new(MsgStore::new());
+        for i in 0..2000 {
+            msg_store.push_stdout(format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"step {i}\"}}]}}}}\n"
+            ));
+        }
+        msg_store.push_stderr("Stopped: the agent produced no output for 30 minutes.");
+        msg_store.push_finished();
+
+        ClaudeCode::default_for_tests()
+            .normalize_logs(msg_store.clone(), &std::path::PathBuf::from("/tmp/wt"));
+        tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
+
+        // Entry index of every added entry, by kind.
+        let mut assistant = Vec::new();
+        let mut errors = Vec::new();
+        for msg in msg_store.get_history() {
+            let LogMsg::JsonPatch(patch) = msg else {
+                continue;
+            };
+            for op in patch.iter() {
+                let json_patch::PatchOperation::Add(add) = op else {
+                    continue;
+                };
+                let Some(index) = add
+                    .path
+                    .strip_prefix("/entries/")
+                    .and_then(|n| n.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                match add
+                    .value
+                    .pointer("/content/entry_type/type")
+                    .and_then(|t| t.as_str())
+                {
+                    Some("assistant_message") => assistant.push(index),
+                    Some("error_message") => errors.push(index),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(assistant.len(), 2000, "all assistant messages normalized");
+        assert_eq!(errors.len(), 1, "the stderr line normalized once");
+        let last_assistant = *assistant.iter().max().unwrap();
+        assert!(
+            errors[0] > last_assistant,
+            "stderr entry {} placed before the agent's last message {}",
+            errors[0],
+            last_assistant
         );
     }
 

@@ -26,6 +26,7 @@ use crate::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
         TodoItem, ToolStatus,
         plain_text_processor::PlainTextLogProcessor,
+        stderr_processor::stdout_lines_with_inline_stderr,
         utils::{ConversationPatch, EntryIndexProvider},
     },
 };
@@ -162,8 +163,16 @@ impl CursorAgent {
     }
 
     fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
-        let mut builder =
-            CommandBuilder::new(Self::base_command()).params(["-p", "--output-format=stream-json"]);
+        // Without `--stream-partial-output`, the last message of a turn is held
+        // back while the CLI waits on a background job — for as long as the job
+        // runs. This spelling is accepted by the original Cursor CLI and by the
+        // Grok agent-host that `cursor-agent` now points to. See
+        // docs/design/agent-run-lifecycle.md.
+        let mut builder = CommandBuilder::new(Self::base_command()).params([
+            "-p",
+            "--output-format=stream-json",
+            "--stream-partial-output",
+        ]);
 
         if self.force.unwrap_or(false) {
             builder = builder.extend_params(["--force"]);
@@ -301,55 +310,32 @@ impl StandardCodingAgentExecutor for CursorAgent {
     fn normalize_logs(&self, msg_store: Arc<MsgStore>, worktree_path: &Path) {
         let entry_index_provider = EntryIndexProvider::start_from(&msg_store);
 
-        // Custom stderr processor for Cursor that detects login errors
-        let msg_store_stderr = msg_store.clone();
-        let entry_index_provider_stderr = entry_index_provider.clone();
-        tokio::spawn(async move {
-            let mut stderr = msg_store_stderr.stderr_chunked_stream();
-            let mut processor = PlainTextLogProcessor::builder()
-                .normalized_entry_producer(Box::new(|content: String| {
-                    let content = strip_ansi_escapes::strip_str(&content);
-
-                    NormalizedEntry {
-                        timestamp: None,
-                        entry_type: NormalizedEntryType::ErrorMessage {
-                            error_type: NormalizedEntryError::Other,
-                        },
-                        content,
-                        metadata: None,
-                    }
-                }))
-                .time_gap(Duration::from_secs(2))
-                .index_provider(entry_index_provider_stderr.clone())
-                .build();
-
-            while let Some(Ok(chunk)) = stderr.next().await {
-                let content = strip_ansi_escapes::strip_str(&chunk);
-                if content.contains(CURSOR_AUTH_REQUIRED_MSG) {
-                    let error_message = NormalizedEntry {
-                        timestamp: None,
-                        entry_type: NormalizedEntryType::ErrorMessage {
-                            error_type: NormalizedEntryError::SetupRequired,
-                        },
-                        content: content.to_string(),
-                        metadata: None,
-                    };
-                    let id = entry_index_provider_stderr.next();
-                    msg_store_stderr
-                        .push_patch(ConversationPatch::add_normalized_entry(id, error_message));
+        // Cursor's stderr: plain errors, except the login prompt, which becomes a
+        // "setup required" entry. Handled in the stdout loop (see
+        // `stdout_lines_with_inline_stderr`) so it keeps its place in the log.
+        let stderr_processor = PlainTextLogProcessor::builder()
+            .normalized_entry_producer(Box::new(|content: String| {
+                let content = strip_ansi_escapes::strip_str(&content);
+                let error_type = if content.contains(CURSOR_AUTH_REQUIRED_MSG) {
+                    NormalizedEntryError::SetupRequired
                 } else {
-                    // Always emit error message
-                    for patch in processor.process(chunk) {
-                        msg_store_stderr.push_patch(patch);
-                    }
+                    NormalizedEntryError::Other
+                };
+                NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::ErrorMessage { error_type },
+                    content,
+                    metadata: None,
                 }
-            }
-        });
+            }))
+            .time_gap(Duration::from_secs(2))
+            .index_provider(entry_index_provider.clone())
+            .build();
 
         // Process Cursor stdout JSONL with typed serde models
         let current_dir = worktree_path.to_path_buf();
         tokio::spawn(async move {
-            let mut lines = msg_store.stdout_lines_stream();
+            let mut lines = stdout_lines_with_inline_stderr(msg_store.clone(), stderr_processor);
 
             // Assistant streaming coalescer state
             let mut model_reported = false;
@@ -357,6 +343,11 @@ impl StandardCodingAgentExecutor for CursorAgent {
 
             let mut current_assistant_message_buffer = String::new();
             let mut current_assistant_message_index: Option<usize> = None;
+            // With partial output, each message arrives as fragments and then
+            // once more in full — straight after the fragments, or only after
+            // the next turn has begun. Nothing marks the repeat, so it is
+            // recognised by being the message just assembled.
+            let mut last_assistant_message = String::new();
             let mut current_thinking_message_buffer = String::new();
             let mut current_thinking_message_index: Option<usize> = None;
 
@@ -399,7 +390,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
                 if !is_assistant_message && current_assistant_message_index.is_some() {
                     // flush
                     current_assistant_message_index = None;
-                    current_assistant_message_buffer.clear();
+                    last_assistant_message = std::mem::take(&mut current_assistant_message_buffer);
                 }
                 if !is_thinking_message && current_thinking_message_index.is_some() {
                     current_thinking_message_index = None;
@@ -426,6 +417,14 @@ impl StandardCodingAgentExecutor for CursorAgent {
 
                     CursorJson::Assistant { message, .. } => {
                         if let Some(chunk) = message.concat_text() {
+                            let is_repeat = if current_assistant_message_index.is_some() {
+                                chunk == current_assistant_message_buffer
+                            } else {
+                                chunk == last_assistant_message
+                            };
+                            if is_repeat {
+                                continue;
+                            }
                             current_assistant_message_buffer.push_str(&chunk);
                             let replace_entry = NormalizedEntry {
                                 timestamp: None,
@@ -1697,6 +1696,90 @@ mod tests {
         assert!(
             patch_count >= 2,
             "Expected at least 2 patches, got {patch_count}"
+        );
+    }
+
+    /// Run a captured stream-json log through the normalizer, the way a
+    /// finished conversation is rebuilt, and return the assistant messages the
+    /// UI would show.
+    async fn assistant_messages_for(fixture: &str) -> Vec<String> {
+        let executor = CursorAgent {
+            append_prompt: AppendPrompt::default(),
+            force: None,
+            model: None,
+            cmd: Default::default(),
+        };
+        let msg_store = Arc::new(MsgStore::new());
+        for line in fixture.lines() {
+            msg_store.push_stdout(format!("{line}\n"));
+        }
+        msg_store.push_finished();
+        executor.normalize_logs(msg_store.clone(), std::path::Path::new("/tmp/repo"));
+        tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
+
+        let mut entries = std::collections::BTreeMap::new();
+        for msg in msg_store.get_history() {
+            let workspace_utils::log_msg::LogMsg::JsonPatch(patch) = msg else {
+                continue;
+            };
+            for op in patch.iter() {
+                let (path, value) = match op {
+                    json_patch::PatchOperation::Add(o) => (&o.path, &o.value),
+                    json_patch::PatchOperation::Replace(o) => (&o.path, &o.value),
+                    _ => continue,
+                };
+                if let Some(i) = path
+                    .strip_prefix("/entries/")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    entries.insert(i, value.clone());
+                }
+            }
+        }
+        entries
+            .values()
+            .filter(|v| {
+                v.pointer("/content/entry_type/type")
+                    .and_then(|t| t.as_str())
+                    == Some("assistant_message")
+            })
+            .filter_map(|v| v.pointer("/content/content").and_then(|c| c.as_str()))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Captured from `cursor-agent -p --output-format=stream-json
+    /// --stream-partial-output` (grok 2.0.15): every message arrives as
+    /// fragments and then once more in full. Here the agent starts a
+    /// background job and ends its turn; the repeat of that turn's message
+    /// only comes after the next turn's thinking.
+    #[tokio::test]
+    async fn partial_messages_are_not_repeated_across_a_background_wait() {
+        let messages =
+            assistant_messages_for(include_str!("cursor/fixtures/partial_background_job.jsonl"))
+                .await;
+        assert_eq!(
+            messages,
+            vec![
+                "The background job `sleep 60; echo done-marker` has started and I'm not waiting on it.",
+                "The background job finished with exit code 0, and its output included `done-marker`.",
+            ]
+        );
+    }
+
+    /// Same, with the repeat straight after the fragments.
+    #[tokio::test]
+    async fn partial_messages_are_not_repeated_back_to_back() {
+        let messages = assistant_messages_for(include_str!(
+            "cursor/fixtures/partial_foreground_command.jsonl"
+        ))
+        .await;
+        assert_eq!(
+            messages,
+            vec![
+                "About to start a test run.",
+                "The test run finished with exit code 0 and printed `tests-passed`.",
+            ]
         );
     }
 

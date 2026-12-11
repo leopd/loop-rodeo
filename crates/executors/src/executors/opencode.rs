@@ -787,6 +787,159 @@ mod live_tests {
     }
 }
 
+/// Measures how OpenCode behaves under VK, for
+/// docs/design/agent-run-lifecycle.md. Drives VK's real executor: spawns it as
+/// VK does, prints the log VK would store and the server's process tree over
+/// time, waits for the executor's "run finished" signal, then kills the process
+/// group the way VK's exit monitor does and reports what survives.
+///
+/// `VK_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe -- --ignored --nocapture`
+/// Put the word `probe-marker` in any command you want followed after the kill.
+#[cfg(all(test, target_os = "linux"))]
+mod run_probe {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    use super::*;
+    use crate::env::{ExecutionEnv, RepoContext};
+
+    fn snapshot(root: u32, marker: &str) -> String {
+        let out = std::process::Command::new("ps")
+            .args(["-eo", "pid,ppid,pgid,sid,etimes,args"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let rows: Vec<Vec<&str>> = text
+            .lines()
+            .skip(1)
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .filter(|f| f.len() >= 6)
+            .collect();
+        // `root == 0` means "only processes carrying the marker".
+        let mut members = if root == 0 {
+            vec![]
+        } else {
+            vec![root.to_string()]
+        };
+        loop {
+            let before = members.len();
+            for r in &rows {
+                if members.iter().any(|m| m == r[1]) && !members.iter().any(|m| m == r[0]) {
+                    members.push(r[0].to_string());
+                }
+            }
+            if members.len() == before {
+                break;
+            }
+        }
+        rows.iter()
+            .filter(|r| members.iter().any(|m| m == r[0]) || r[5..].join(" ").contains(marker))
+            .map(|r| {
+                format!(
+                    "    pid={} ppid={} pgid={} sid={} age={}s  {}",
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    r[4],
+                    r[5..].join(" ").chars().take(150).collect::<String>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "spawns the real opencode CLI and spends a model request"]
+    async fn opencode_run_probe() {
+        let prompt = std::env::var("VK_PROBE_PROMPT").expect("set VK_PROBE_PROMPT");
+        let repo =
+            std::path::PathBuf::from(format!("/var/tmp/vk-oc-probe-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+
+        let agent: Opencode =
+            serde_json::from_value(serde_json::json!({ "auto_approve": true })).unwrap();
+        // Tagged and tracked the way VK's container does it.
+        let execution_id = uuid::Uuid::new_v4();
+        let workspace_id = uuid::Uuid::new_v4();
+        let mut env =
+            ExecutionEnv::new(RepoContext::new(repo.clone(), vec![]), false, String::new());
+        env.insert(
+            workspace_utils::background_processes::EXECUTION_ID_ENV,
+            execution_id.to_string(),
+        );
+        let tracker = workspace_utils::background_processes::BackgroundProcessTracker::new();
+        tracker.spawn_poller();
+        let t0 = Instant::now();
+        let mut spawned = agent.spawn(&repo, &prompt, &env).await.expect("spawn");
+        let pid = spawned.child.inner().id().unwrap();
+        tracker.register_agent(execution_id, workspace_id, pid as i32);
+        println!("{:7.1}s  server pid {pid}", t0.elapsed().as_secs_f32());
+
+        let stdout = spawned.child.inner().stdout.take().unwrap();
+        let reader = tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                println!("{:7.1}s  LOG {line}", t0.elapsed().as_secs_f32());
+            }
+        });
+
+        let mut exit = spawned
+            .exit_signal
+            .take()
+            .expect("opencode has an exit signal");
+        let mut next_snap = Duration::from_secs(10);
+        let result = loop {
+            tokio::select! {
+                r = &mut exit => break Some(r),
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                    if t0.elapsed() >= next_snap {
+                        println!("{:7.1}s  PS\n{}", t0.elapsed().as_secs_f32(), snapshot(pid, "probe-marker"));
+                        next_snap += Duration::from_secs(15);
+                    }
+                    if t0.elapsed() > Duration::from_secs(420) { break None; }
+                }
+            }
+        };
+        println!(
+            "{:7.1}s  EXIT SIGNAL {result:?}",
+            t0.elapsed().as_secs_f32()
+        );
+        println!(
+            "{:7.1}s  PS at exit signal\n{}",
+            t0.elapsed().as_secs_f32(),
+            snapshot(pid, "probe-marker")
+        );
+
+        // What VK's exit monitor does next.
+        tracker.scan().await;
+        let _ = workspace_utils::process::kill_process_group(&mut spawned.child).await;
+        tracker.unregister_agent(&execution_id);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        tracker.scan().await;
+        tokio::time::sleep(Duration::from_secs(10)).await; // past the 10 s listing age
+        println!(
+            "{:7.1}s  TRACKER after the run: {:?} (has jobs: {})",
+            t0.elapsed().as_secs_f32(),
+            tracker.list(workspace_id),
+            tracker.has_jobs(execution_id)
+        );
+        println!(
+            "{:7.1}s  PS 5s after group kill (marker only)\n{}",
+            t0.elapsed().as_secs_f32(),
+            snapshot(0, "probe-marker")
+        );
+        reader.abort();
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+}
+
 #[cfg(test)]
 mod question_permission_tests {
     use super::*;

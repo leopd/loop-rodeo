@@ -15,7 +15,7 @@ use crate::{
         AppendPrompt, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
         claude::{ClaudeLogProcessor, HistoryStrategy},
     },
-    logs::{stderr_processor::normalize_stderr_logs, utils::EntryIndexProvider},
+    logs::utils::EntryIndexProvider,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
@@ -160,16 +160,13 @@ impl StandardCodingAgentExecutor for Amp {
     fn normalize_logs(&self, msg_store: Arc<MsgStore>, current_dir: &Path) {
         let entry_index_provider = EntryIndexProvider::start_from(&msg_store);
 
-        // Process stdout logs (Amp's stream JSON output) using Claude's log processor
+        // Stdout (Amp's stream JSON output) and stderr, via Claude's log processor
         ClaudeLogProcessor::process_logs(
-            msg_store.clone(),
+            msg_store,
             current_dir,
-            entry_index_provider.clone(),
+            entry_index_provider,
             HistoryStrategy::AmpResume,
         );
-
-        // Process stderr logs using the standard stderr processor
-        normalize_stderr_logs(msg_store, entry_index_provider);
     }
 
     // MCP configuration methods

@@ -1,0 +1,46 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/repo","session_id":"00000000-0000-4000-8000-000000000000","model":"auto","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"First write one short sentence saying you are about to start a test run. Then run this exact shell command in the foreground and wait for it: sleep 40; echo tests-passed. Then write one sentence reporting the result."}]},"session_id":"00000000-0000-4000-8000-000000000000"}
+{"type":"thinking","subtype":"delta","text":"I'll run the test","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853112}
+{"type":"thinking","subtype":"delta","text":" command in","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" the foreground as","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" the","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" user asked and","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" wait for it","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" to finish, then","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":" report the out","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853222}
+{"type":"thinking","subtype":"delta","text":"come. I know","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954853237}
+{"type":"thinking","subtype":"delta","text":" the sh","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854028}
+{"type":"thinking","subtype":"delta","text":"ell sleep rest","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"riction ex","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"ists, but this","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" command was","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" explicitly requested, so","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" I'll go ahead with","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" it.","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"\n\n","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"I'm","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" writing a short note","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" about the","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" test","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" run first","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":", then calling the shell with","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" a long","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" en","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"ough wait so it runs in","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" the foreground until","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" it","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":" finishes.","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"delta","text":"\n\n","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854030}
+{"type":"thinking","subtype":"completed","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854047}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"About"}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854047}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" to start a test run."}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854047}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"About to start a test run."}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854047}
+{"type":"tool_call","subtype":"started","call_id":"toolu_01WNtKGtSDj52MJpZwEJkrre","tool_call":{"shellToolCall":{"args":{"command":"sleep 40; echo tests-passed","description":"Run 40-second sleep then echo tests-passed"}},"startedAtMs":"1796954854047"},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954854047}
+{"type":"tool_call","subtype":"completed","call_id":"toolu_01WNtKGtSDj52MJpZwEJkrre","tool_call":{"shellToolCall":{"args":{"command":"sleep 40; echo tests-passed","description":"Run 40-second sleep then echo tests-passed"},"result":{"success":{"command":"sleep 40; echo tests-passed","stdout":"tests-passed\n","outputTruncated":false,"outputTotalBytes":"13"},"isBackground":false}},"startedAtMs":"1796954854047","completedAtMs":"1796954894231"},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894231}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The test"}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894813}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":" run finished with exit code "}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894839}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"0 "}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894855}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"and printed `tests-pass"}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894884}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ed`."}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1796954894895}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The test run finished with exit code 0 and printed `tests-passed`."}]},"session_id":"00000000-0000-4000-8000-000000000000"}
+{"type":"result","subtype":"success","duration_ms":44643,"duration_api_ms":44643,"is_error":false,"result":"About to start a test run.The test run finished with exit code 0 and printed `tests-passed`.","session_id":"00000000-0000-4000-8000-000000000000","request_id":"23d49581-420a-4884-ba0e-d59115977f81","usage":{"inputTokens":6,"outputTokens":401,"cacheReadTokens":33395,"cacheWriteTokens":13358}}

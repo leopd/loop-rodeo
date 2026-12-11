@@ -15,6 +15,7 @@ use crate::logs::{
     ActionType, CommandExitStatus, CommandRunResult, FileChange, NormalizedEntry,
     NormalizedEntryError, NormalizedEntryType, TodoItem, ToolResult, ToolStatus,
     plain_text_processor::PlainTextLogProcessor,
+    stderr_processor::stdout_lines_with_inline_stderr,
     utils::{
         EntryIndexProvider,
         patch::{add_normalized_entry, replace_normalized_entry},
@@ -26,8 +27,6 @@ pub fn normalize_logs(
     worktree_path: &Path,
     entry_index_provider: EntryIndexProvider,
 ) {
-    normalize_stderr_logs(msg_store.clone(), entry_index_provider.clone());
-
     let worktree_path = worktree_path.to_path_buf();
     tokio::spawn(async move {
         let mut state = ToolCallStates::new(entry_index_provider.clone());
@@ -36,9 +35,11 @@ pub fn normalize_logs(
 
         let worktree_path_str = worktree_path.to_string_lossy();
 
-        let mut lines_stream = msg_store
-            .stdout_lines_stream()
-            .filter_map(|res| ready(res.ok()));
+        let mut lines_stream = stdout_lines_with_inline_stderr(
+            msg_store.clone(),
+            droid_stderr_processor(entry_index_provider.clone()),
+        )
+        .filter_map(|res| ready(res.ok()));
 
         while let Some(line) = lines_stream.next().await {
             let trimmed = line.trim();
@@ -668,38 +669,28 @@ pub fn normalize_logs(
     });
 }
 
-fn normalize_stderr_logs(msg_store: Arc<MsgStore>, entry_index_provider: EntryIndexProvider) {
-    tokio::spawn(async move {
-        let mut stderr = msg_store.stderr_chunked_stream();
-
-        let mut processor = PlainTextLogProcessor::builder()
-            .normalized_entry_producer(Box::new(|content: String| NormalizedEntry {
-                timestamp: None,
-                entry_type: NormalizedEntryType::ErrorMessage {
-                    error_type: NormalizedEntryError::Other,
-                },
-                content,
-                metadata: None,
-            }))
-            .transform_lines(Box::new(|lines| {
-                lines.iter_mut().for_each(|line| {
-                    *line = strip_ansi_escapes::strip_str(&line);
-                    // noisy, but seemingly harmless message happens when session is forked
-                    if line.starts_with("Error fetching session ") {
-                        line.clear();
-                    }
-                });
-            }))
-            .time_gap(std::time::Duration::from_secs(2))
-            .index_provider(entry_index_provider)
-            .build();
-
-        while let Some(Ok(chunk)) = stderr.next().await {
-            for patch in processor.process(chunk) {
-                msg_store.push_patch(patch);
-            }
-        }
-    });
+fn droid_stderr_processor(entry_index_provider: EntryIndexProvider) -> PlainTextLogProcessor {
+    PlainTextLogProcessor::builder()
+        .normalized_entry_producer(Box::new(|content: String| NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::Other,
+            },
+            content,
+            metadata: None,
+        }))
+        .transform_lines(Box::new(|lines| {
+            lines.iter_mut().for_each(|line| {
+                *line = strip_ansi_escapes::strip_str(&line);
+                // noisy, but seemingly harmless message happens when session is forked
+                if line.starts_with("Error fetching session ") {
+                    line.clear();
+                }
+            });
+        }))
+        .time_gap(std::time::Duration::from_secs(2))
+        .index_provider(entry_index_provider)
+        .build()
 }
 
 /// Extract path from ApplyPatch input format

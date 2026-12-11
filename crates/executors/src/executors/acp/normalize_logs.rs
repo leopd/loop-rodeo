@@ -17,7 +17,7 @@ use crate::{
     logs::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
         TodoItem, ToolResult, ToolResultValueType, ToolStatus as LogToolStatus,
-        stderr_processor::normalize_stderr_logs,
+        stderr_processor::{stderr_log_processor, stdout_lines_with_inline_stderr},
         utils::{ConversationPatch, EntryIndexProvider},
     },
 };
@@ -25,7 +25,6 @@ use crate::{
 pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
     // stderr normalization
     let entry_index = EntryIndexProvider::start_from(&msg_store);
-    normalize_stderr_logs(msg_store.clone(), entry_index.clone());
 
     // stdout normalization (main loop)
     let worktree_path = worktree_path.to_path_buf();
@@ -37,7 +36,10 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
         let mut streaming: StreamingState = StreamingState::default();
         let mut tool_states: ToolStates = HashMap::new();
 
-        let mut stdout_lines = msg_store.stdout_lines_stream();
+        let mut stdout_lines = stdout_lines_with_inline_stderr(
+            msg_store.clone(),
+            stderr_log_processor(entry_index.clone()),
+        );
         while let Some(Ok(line)) = stdout_lines.next().await {
             if let Some(parsed) = AcpEventParser::parse_line(&line) {
                 tracing::trace!("Parsed ACP line: {:?}", parsed);

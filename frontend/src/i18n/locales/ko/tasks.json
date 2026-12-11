@@ -243,6 +243,7 @@
     "backgroundProcesses_other": "백그라운드 프로세스 {{count}}개 실행 중",
     "backgroundProcessesStop": "중지",
     "backgroundProcessesStopping": "중지 중…",
+    "backgroundProcessesRunningFor": "{{duration}} 동안 실행 중",
     "runSetupScript": "설정 스크립트 실행",
     "runCleanupScript": "정리 스크립트 실행",
     "runArchiveScript": "아카이브 스크립트 실행",

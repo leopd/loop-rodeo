@@ -43,6 +43,10 @@ Rules of thumb for agents working in this repo:
 - `npx-cli/`: Files published to the npm CLI package.
 - `scripts/`: Dev helpers (ports, DB preparation).
 - `docs/`: Documentation files.
+- `docs/design/`: Design notes (plain Markdown, not part of the Mintlify site). Read
+  `docs/design/agent-run-lifecycle.md` before changing how an executor decides a run
+  is over, the hung-agent stop, or background-process tracking: it records how Claude Code
+  and Cursor actually behave, measured, and how to re-measure them.
 - `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like updating model lists.
 
 ## Managing Shared Types Between Rust and TypeScript

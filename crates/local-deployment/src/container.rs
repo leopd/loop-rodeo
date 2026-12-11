@@ -51,7 +51,7 @@ use services::services::{
 use tokio::{sync::RwLock, task::JoinHandle};
 use tokio_util::io::ReaderStream;
 use utils::{
-    background_processes::{BackgroundProcessTracker, BackgroundProcesses},
+    background_processes::{BackgroundProcessTracker, BackgroundProcesses, EXECUTION_ID_ENV},
     log_msg::LogMsg,
     msg_store::MsgStore,
     text::{git_branch_id, short_uuid, truncate_to_char_boundary},
@@ -60,23 +60,43 @@ use uuid::Uuid;
 
 use crate::{command, copy};
 
-/// A coding agent that has produced no output at all for this long is ended
-/// as if the user had pressed Stop. While a foreground tool runs, Claude Code
-/// sends a progress heartbeat every 30s, so this only catches an agent that
-/// is silently waiting — typically on a background task that never finishes.
-const AGENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// A coding agent that has produced no output, and had nothing it ran still
+/// running, for this long is hung: it is ended as if the user had pressed
+/// Stop. Waiting on a job is not hanging, however long the job takes —
+/// training runs can go on for days — and agents say nothing while they wait
+/// (see docs/design/agent-run-lifecycle.md), so jobs, not output, are what
+/// tells the two apart.
+const AGENT_HUNG_AFTER: Duration = Duration::from_secs(15 * 60);
+/// How often to ask the background-process tracker whether jobs are running.
+const JOBS_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Resolves once `store` has carried no messages for `timeout`.
-async fn wait_for_silence(store: Arc<MsgStore>, timeout: Duration) {
+/// Resolves once `store` has carried no messages, and `has_jobs` has said
+/// no every time it was asked, for `timeout`.
+async fn wait_until_hung(
+    store: Arc<MsgStore>,
+    timeout: Duration,
+    check_every: Duration,
+    has_jobs: impl Fn() -> bool + Send,
+) {
     use tokio::sync::broadcast::error::RecvError;
 
     let mut rx = store.get_receiver();
+    let mut quiet_since = tokio::time::Instant::now();
+    let mut ticks = tokio::time::interval(check_every);
     loop {
-        match tokio::time::timeout(timeout, rx.recv()).await {
-            Ok(Ok(_)) | Ok(Err(RecvError::Lagged(_))) => continue,
-            // Store gone: the execution is being torn down elsewhere.
-            Ok(Err(RecvError::Closed)) => std::future::pending::<()>().await,
-            Err(_) => return,
+        tokio::select! {
+            msg = rx.recv() => match msg {
+                Ok(_) | Err(RecvError::Lagged(_)) => quiet_since = tokio::time::Instant::now(),
+                // Store gone: the execution is being torn down elsewhere.
+                Err(RecvError::Closed) => std::future::pending::<()>().await,
+            },
+            _ = ticks.tick() => {
+                if has_jobs() {
+                    quiet_since = tokio::time::Instant::now();
+                } else if quiet_since.elapsed() >= timeout {
+                    return;
+                }
+            }
         }
     }
 }
@@ -449,8 +469,14 @@ impl LocalContainerService {
                 .unwrap_or_else(|| std::future::pending().boxed()); // no signal, stall forever
 
             let idle_store = msg_stores.read().await.get(&exec_id).cloned();
+            let jobs = background_processes.clone();
             let mut idle_future = match (idle_timeout, idle_store) {
-                (Some(timeout), Some(store)) => wait_for_silence(store, timeout).boxed(),
+                (Some(timeout), Some(store)) => {
+                    wait_until_hung(store, timeout, JOBS_CHECK_INTERVAL, move || {
+                        jobs.has_jobs(exec_id)
+                    })
+                    .boxed()
+                }
                 _ => std::future::pending().boxed(),
             };
 
@@ -487,10 +513,10 @@ impl LocalContainerService {
                 _ = &mut idle_future => {
                     timed_out = true;
                     let minutes = idle_timeout.unwrap_or_default().as_secs() / 60;
-                    tracing::info!("Execution {exec_id} produced no output for {minutes} minutes; stopping it");
+                    tracing::info!("Execution {exec_id} produced no output and ran nothing for {minutes} minutes; stopping it");
                     if let Some(store) = msg_stores.read().await.get(&exec_id) {
                         store.push_stderr(format!(
-                            "Stopped: the agent produced no output for {minutes} minutes. Any background processes it started are still running."
+                            "Stopped: the agent produced no output for {minutes} minutes and had nothing running, so it looked hung."
                         ));
                     }
                     if let Some(cancel) = container.take_cancellation_token(&exec_id).await {
@@ -1206,6 +1232,9 @@ impl ContainerService for LocalContainerService {
         env.insert("VK_WORKSPACE_ID", workspace.id.to_string());
         env.insert("VK_WORKSPACE_BRANCH", &workspace.branch);
         env.insert("VK_SESSION_ID", execution_process.session_id.to_string());
+        // Lets the background-process tracker find what this execution's agent
+        // started, even after it has been adopted by init.
+        env.insert(EXECUTION_ID_ENV, execution_process.id.to_string());
 
         // Create the child and stream, add to execution tracker with timeout
         let mut spawned = tokio::time::timeout(
@@ -1244,7 +1273,7 @@ impl ContainerService for LocalContainerService {
                 pid as i32,
             );
         }
-        let idle_timeout = is_coding_agent.then_some(AGENT_IDLE_TIMEOUT);
+        let idle_timeout = is_coding_agent.then_some(AGENT_HUNG_AFTER);
         let hn = self.spawn_exit_monitor(&execution_process.id, spawned.exit_signal, idle_timeout);
         self.add_exit_monitor_handle(execution_process.id, hn).await;
 
@@ -1527,16 +1556,20 @@ fn success_exit_status() -> std::process::ExitStatus {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
+    const TIMEOUT: Duration = Duration::from_millis(300);
+    const CHECK: Duration = Duration::from_millis(50);
+
     #[tokio::test]
-    async fn silence_is_detected_once_output_stops() {
+    async fn an_agent_that_is_quiet_with_nothing_running_is_hung() {
         let store = Arc::new(MsgStore::new());
-        let timeout = Duration::from_millis(200);
-        let waiter = tokio::spawn(wait_for_silence(store.clone(), timeout));
+        let waiter = tokio::spawn(wait_until_hung(store.clone(), TIMEOUT, CHECK, || false));
 
         // Steady output keeps it waiting, well past a single timeout.
-        for _ in 0..6 {
+        for _ in 0..8 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             store.push_stdout("still working\n");
         }
@@ -1545,6 +1578,31 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), waiter)
             .await
             .expect("should fire once the agent goes quiet")
+            .unwrap();
+    }
+
+    /// A training run can go silent for days; the agent waiting on it is not
+    /// hung.
+    #[tokio::test]
+    async fn an_agent_waiting_on_a_job_is_not_hung_however_long() {
+        let store = Arc::new(MsgStore::new());
+        let jobs = Arc::new(AtomicBool::new(true));
+        let running = jobs.clone();
+        let waiter = tokio::spawn(wait_until_hung(store.clone(), TIMEOUT, CHECK, move || {
+            running.load(Ordering::SeqCst)
+        }));
+
+        tokio::time::sleep(TIMEOUT * 4).await;
+        assert!(!waiter.is_finished(), "fired while a job was running");
+
+        // The job ends and the agent says nothing more: hung, a full timeout
+        // after the job was last seen.
+        jobs.store(false, Ordering::SeqCst);
+        tokio::time::sleep(TIMEOUT / 2).await;
+        assert!(!waiter.is_finished(), "fired before a full quiet period");
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("should fire once nothing is running")
             .unwrap();
     }
 }

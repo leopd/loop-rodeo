@@ -210,7 +210,11 @@ export type PullRequestInfo = { number: bigint, url: string, status: MergeStatus
 
 export type ApprovalStatus = { "status": "pending" } | { "status": "approved" } | { "status": "denied", reason?: string, } | { "status": "answered", answers: Array<QuestionAnswer>, } | { "status": "timed_out" };
 
-export type BackgroundProcess = { pid: number, command: string, };
+export type BackgroundProcess = { pid: number, command: string, 
+/**
+ * When the command started (RFC 3339), if the OS reported it.
+ */
+started_at: string | null, };
 
 export type BackgroundProcesses = { processes: Array<BackgroundProcess>, 
 /**

@@ -242,6 +242,7 @@
     "backgroundProcesses_other": "{{count}} 個背景程序正在執行",
     "backgroundProcessesStop": "停止",
     "backgroundProcessesStopping": "正在停止…",
+    "backgroundProcessesRunningFor": "已執行 {{duration}}",
     "runSetupScript": "執行設定腳本",
     "runCleanupScript": "執行清理腳本",
     "runArchiveScript": "執行封存腳本",

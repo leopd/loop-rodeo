@@ -229,6 +229,7 @@
     "backgroundProcesses_other": "{{count}} processus en arrière-plan en cours",
     "backgroundProcessesStop": "Arrêter",
     "backgroundProcessesStopping": "Arrêt…",
+    "backgroundProcessesRunningFor": "En cours depuis {{duration}}",
     "runSetupScript": "Exécuter le script de configuration",
     "runCleanupScript": "Exécuter le script de nettoyage",
     "runArchiveScript": "Exécuter le script d'archivage",
