@@ -37,6 +37,7 @@ import { DeleteConfigurationDialog } from '@/components/dialogs/settings/DeleteC
 import { useAgentAvailability } from '@/hooks/useAgentAvailability';
 import { AgentAvailabilityIndicator } from '@/components/AgentAvailabilityIndicator';
 import { ModelDiscoveryCard } from '@/components/settings/ModelDiscoveryCard';
+import { AgentInstructionsCard } from '@/components/settings/AgentInstructionsCard';
 import type {
   BaseCodingAgent,
   ExecutorConfigs,
@@ -601,6 +602,8 @@ export function AgentSettings() {
           </div>
         </CardContent>
       </Card>
+
+      <AgentInstructionsCard />
 
       <Card>
         <CardHeader>

@@ -9,6 +9,7 @@ import { paths } from '@/lib/paths';
 import { attemptsApi } from '@/lib/api';
 import { RelativeTime } from '@/components/common/RelativeTime';
 import { TaskCardHeader } from './TaskCardHeader';
+import { StatusSummary } from './StatusSummary';
 import { useTranslation } from 'react-i18next';
 
 type Task = TaskWithAttemptStatus;
@@ -119,12 +120,19 @@ export function TaskCard({
             </>
           }
         />
-        {task.description && (
-          <p className="text-sm text-secondary-foreground break-words">
-            {task.description.length > 130
-              ? `${task.description.substring(0, 130)}...`
-              : task.description}
-          </p>
+        {task.status_summary ? (
+          <StatusSummary
+            text={task.status_summary}
+            className="text-sm text-secondary-foreground line-clamp-3"
+          />
+        ) : (
+          task.description && (
+            <p className="text-sm text-secondary-foreground break-words">
+              {task.description.length > 130
+                ? `${task.description.substring(0, 130)}...`
+                : task.description}
+            </p>
+          )
         )}
         {/* While an agent is running the spinner says it all: the task is
             active now, not as of the run's start. */}

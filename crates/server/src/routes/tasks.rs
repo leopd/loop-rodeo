@@ -15,7 +15,10 @@ use axum::{
 use db::models::{
     image::TaskImage,
     repo::{Repo, RepoError},
-    task::{CreateTask, ReorderTask, Task, TaskWithAttemptStatus, UpdateTask},
+    task::{
+        CreateTask, ReorderTask, SetTaskStatusSummary, Task, TaskWithAttemptStatus, UpdateTask,
+        normalize_status_summary,
+    },
     workspace::{CreateWorkspace, Workspace},
     workspace_repo::{CreateWorkspaceRepo, WorkspaceRepo},
 };
@@ -271,6 +274,19 @@ pub async fn update_task(
     Ok(ResponseJson(ApiResponse::success(task)))
 }
 
+/// Set the agent-written note shown on the task's card. Kept apart from
+/// `update_task` so that writing it can never touch the prompt.
+pub async fn set_status_summary(
+    Extension(task): Extension<Task>,
+    State(deployment): State<DeploymentImpl>,
+    Json(payload): Json<SetTaskStatusSummary>,
+) -> Result<ResponseJson<ApiResponse<Task>>, ApiError> {
+    let status_summary =
+        normalize_status_summary(&payload.status_summary).map_err(ApiError::BadRequest)?;
+    let task = Task::set_status_summary(&deployment.db().pool, task.id, status_summary).await?;
+    Ok(ResponseJson(ApiResponse::success(task)))
+}
+
 /// Move a task to a spot on the board chosen by drag and drop.
 pub async fn reorder_task(
     Extension(task): Extension<Task>,
@@ -392,7 +408,8 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
     let task_actions_router = Router::new()
         .route("/", put(update_task))
         .route("/", delete(delete_task))
-        .route("/reorder", post(reorder_task));
+        .route("/reorder", post(reorder_task))
+        .route("/status-summary", put(set_status_summary));
 
     let task_id_router = Router::new()
         .route("/", get(get_task))

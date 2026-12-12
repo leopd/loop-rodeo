@@ -1,16 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "properties": {
-    "append_prompt": {
-      "title": "Append Prompt",
-      "description": "Extra text appended to the prompt",
-      "type": [
-        "string",
-        "null"
-      ],
-      "format": "textarea",
-      "default": null
-    },
     "autonomy": {
       "title": "Autonomy Level",
       "description": "Permission level for file and system operations",

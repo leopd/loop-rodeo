@@ -4,7 +4,7 @@ use db::models::{
     project::Project,
     repo::Repo,
     tag::Tag,
-    task::{CreateTask, Task, TaskStatus, TaskWithAttemptStatus, UpdateTask},
+    task::{CreateTask, SetTaskStatusSummary, Task, TaskStatus, TaskWithAttemptStatus, UpdateTask},
     workspace::{Workspace, WorkspaceContext},
 };
 use executors::{executors::BaseCodingAgent, profile::ExecutorProfileId};
@@ -40,6 +40,7 @@ const WORKSPACE_TOOLS: &[&str] = &[
     "set_target_branch",
     "rename_branch",
     "get_diff",
+    "set_status_summary",
 ];
 
 /// Default cap on the total size of patches returned by `get_diff`.
@@ -195,6 +196,8 @@ pub struct TaskSummary {
     pub has_in_progress_attempt: Option<bool>,
     #[schemars(description = "Whether the last execution attempt failed")]
     pub last_attempt_failed: Option<bool>,
+    #[schemars(description = "The agent's latest note on where the task stands (markdown)")]
+    pub status_summary: Option<String>,
 }
 
 impl TaskSummary {
@@ -207,6 +210,7 @@ impl TaskSummary {
             updated_at: task.updated_at.to_rfc3339(),
             has_in_progress_attempt: Some(task.has_in_progress_attempt),
             last_attempt_failed: Some(task.last_attempt_failed),
+            status_summary: task.task.status_summary,
         }
     }
 }
@@ -229,6 +233,8 @@ pub struct TaskDetails {
     pub has_in_progress_attempt: Option<bool>,
     #[schemars(description = "Whether the last execution attempt failed")]
     pub last_attempt_failed: Option<bool>,
+    #[schemars(description = "The agent's latest note on where the task stands (markdown)")]
+    pub status_summary: Option<String>,
 }
 
 impl TaskDetails {
@@ -242,6 +248,7 @@ impl TaskDetails {
             updated_at: task.updated_at.to_rfc3339(),
             has_in_progress_attempt: None,
             last_attempt_failed: None,
+            status_summary: task.status_summary,
         }
     }
 }
@@ -266,7 +273,9 @@ pub struct UpdateTaskRequest {
     pub task_id: Uuid,
     #[schemars(description = "New title for the task")]
     pub title: Option<String>,
-    #[schemars(description = "New description for the task")]
+    #[schemars(
+        description = "New description for the task. The description is the prompt an agent is started with, so it cannot be changed for the task you are working on; use `set_status_summary` to report progress instead."
+    )]
     pub description: Option<String>,
     #[schemars(description = "New status: 'todo', 'inprogress', 'inreview', 'done', 'cancelled'")]
     pub status: Option<String>,
@@ -359,6 +368,14 @@ pub struct SetTargetBranchRequest {
         description = "Repository name or ID. May be omitted when the workspace has a single repo."
     )]
     pub repo: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpSetStatusSummaryRequest {
+    #[schemars(
+        description = "Markdown, up to 4000 characters. Lead with the state in a few words; the card shows only the first lines. Link PRs and other artifacts with [text](url). An empty string clears it."
+    )]
+    pub status_summary: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -595,6 +612,12 @@ pub struct McpContext {
         description = "Repository info and target branches for each repo in this workspace"
     )]
     pub workspace_repos: Vec<McpRepoContext>,
+}
+
+/// Whether `task_id` is the task this agent was started for. Without a
+/// workspace context there is no such task.
+fn is_own_task(ctx: Option<&McpContext>, task_id: Uuid) -> bool {
+    ctx.is_some_and(|ctx| ctx.task_id == task_id)
 }
 
 /// Prefer the API's `message` field when present; otherwise return the raw body
@@ -1308,7 +1331,7 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
-        description = "Update an existing task/ticket's title, description, or status. `task_id` is required. `title`, `description`, and `status` are optional."
+        description = "Update an existing task/ticket's title, description, or status. `task_id` is required. `title`, `description`, and `status` are optional. To report progress on your own task, use `set_status_summary`, not this."
     )]
     async fn update_task(
         &self,
@@ -1319,6 +1342,13 @@ Prefer this over writing a question in your reply and ending your turn, which no
             status,
         }): Parameters<UpdateTaskRequest>,
     ) -> Result<CallToolResult, ErrorData> {
+        if description.is_some() && is_own_task(self.context.as_ref(), task_id) {
+            return Self::err(
+                "Refusing to change the description of the task you are working on: it is the prompt you were started with, and the next attempt would be started from your edit. Use `set_status_summary` to report progress on the card.",
+                None,
+            );
+        }
+
         let status = if let Some(ref status_str) = status {
             match TaskStatus::from_str(status_str) {
                 Ok(s) => Some(s),
@@ -1518,6 +1548,30 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
+        description = "Set the status note on this task's kanban card, replacing the previous one. The card otherwise shows the original prompt, which says nothing about how the work is going, so keep this current: set it once you understand the task, when the state changes materially (blocked, PR opened, waiting on review), and before you finish. Write for someone scanning the board: what state the work is in and what, if anything, it needs from them, not a log of steps. Markdown is rendered; link pull requests and other artifacts, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`."
+    )]
+    async fn set_status_summary(
+        &self,
+        Parameters(McpSetStatusSummaryRequest { status_summary }): Parameters<
+            McpSetStatusSummaryRequest,
+        >,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = match self.current_context().await {
+            Ok(c) => c,
+            Err(e) => return Ok(e),
+        };
+
+        let url = self.url(&format!("/api/tasks/{}/status-summary", ctx.task_id));
+        let payload = SetTaskStatusSummary { status_summary };
+        let task: Task = match self.send_json(self.client.put(&url).json(&payload)).await {
+            Ok(t) => t,
+            Err(e) => return Ok(e),
+        };
+
+        TaskServer::success(&serde_json::json!({ "status_summary": task.status_summary }))
+    }
+
+    #[tool(
         description = "Rename this workspace's git branch, in every repo of the workspace, and record the new name in VK. Use this instead of `git branch -m`, which VK would not know about. Refused while a pull request is open for the branch."
     )]
     async fn rename_branch(
@@ -1596,7 +1650,7 @@ impl ServerHandler for TaskServer {
     fn get_info(&self) -> ServerInfo {
         let mut instruction = "A task and project management server. If you need to create or update tickets or tasks then use these tools. Most of them absolutely require that you pass the `project_id` of the project that you are currently working on. You can get project ids by using `list projects`. Call `list_tasks` to fetch the `task_ids` of all the tasks in a project. TOOLS: 'list_projects', 'list_tasks', 'create_task', 'start_workspace_session', 'get_task', 'update_task', 'delete_task', 'list_repos', 'get_repo', 'update_setup_script', 'update_cleanup_script', 'update_dev_server_script'. Make sure to pass `project_id`, `task_id`, or `repo_id` where required. You can use list tools to get the available ids.".to_string();
         if self.context.is_some() {
-            let context_instruction = "You are running inside a Vibe Kanban workspace. Use 'get_context' to fetch project/task/workspace metadata for it. Git tools for this workspace (no IDs needed): 'get_branch_status', 'get_diff' (the diff exactly as the user sees it), 'list_branches', 'set_target_branch', 'rename_branch'.";
+            let context_instruction = "You are running inside a Vibe Kanban workspace. Use 'get_context' to fetch project/task/workspace metadata for it. Git tools for this workspace (no IDs needed): 'get_branch_status', 'get_diff' (the diff exactly as the user sees it), 'list_branches', 'set_target_branch', 'rename_branch'. Keep this task's kanban card current with 'set_status_summary' (markdown; link any PR you open).";
             instruction = format!("{} {}", context_instruction, instruction);
         }
 
@@ -1633,6 +1687,14 @@ mod tests {
             workspace_branch: "vk/t".to_string(),
             workspace_repos: repos,
         }
+    }
+
+    #[test]
+    fn own_task_is_the_one_in_the_workspace_context() {
+        let ctx = ctx(vec![]);
+        assert!(is_own_task(Some(&ctx), ctx.task_id));
+        assert!(!is_own_task(Some(&ctx), Uuid::new_v4()));
+        assert!(!is_own_task(None, ctx.task_id));
     }
 
     fn modified(path: &str, old: &str, new: &str) -> Diff {

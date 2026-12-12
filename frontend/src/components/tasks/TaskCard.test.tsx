@@ -102,6 +102,45 @@ describe('TaskCard', () => {
     expect(screen.getByText(`${'x'.repeat(130)}...`)).not.toBeNull();
   });
 
+  describe('status summary', () => {
+    const pr = 'https://github.com/org/repo/pull/12';
+    const withStatus = (status_summary: string) =>
+      makeTask({ description: 'The original prompt', status_summary });
+    const prLink = () => screen.getByRole('link', { name: '#12' });
+
+    it('replaces the description once the agent has set one', () => {
+      renderCard(withStatus(`PR open: [#12](${pr})`));
+
+      expect(screen.queryByText('The original prompt')).toBeNull();
+      expect(prLink().getAttribute('href')).toBe(pr);
+      expect(prLink().getAttribute('target')).toBe('_blank');
+      expect(prLink().parentElement!.textContent).toBe('PR open: #12');
+    });
+
+    it('is clamped by CSS, not cut, so a long note keeps its links', () => {
+      renderCard(withStatus(`${'x'.repeat(300)} [#12](${pr})`));
+
+      expect(prLink()).not.toBeNull();
+      expect(prLink().parentElement!.className).toContain('line-clamp-3');
+    });
+
+    it('follows a link without opening the task', () => {
+      const { onViewDetails } = renderCard(withStatus(`[#12](${pr})`));
+
+      fireEvent.click(prLink());
+
+      expect(onViewDetails).not.toHaveBeenCalled();
+    });
+
+    it('does not start a drag from a link', () => {
+      const { onDragEnd } = renderCard(withStatus(`[#12](${pr})`));
+
+      drag(prLink(), emptySpaceIn(1));
+
+      expect(onDragEnd).not.toHaveBeenCalled();
+    });
+  });
+
   it('opens the task when clicked', () => {
     const task = makeTask();
     const { onViewDetails } = renderCard(task);

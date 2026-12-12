@@ -398,6 +398,11 @@
           "label": "Git 仓库路径",
           "placeholder": "/path/to/your/existing/repo",
           "helper": "磁盘上 git 仓库的绝对路径。"
+        },
+        "agentPrompt": {
+          "label": "项目提示",
+          "helper": "提供给处理本项目任务的代理,位于 Vibe Kanban 系统提示之后、代理提示之前(两者都在 设置 → 代理 中)。",
+          "placeholder": "例如:使用 pnpm 而不是 npm。提交前运行测试。"
         }
       },
       "save": {
@@ -486,6 +491,33 @@
         "unsavedChanges": "您有未保存的更改",
         "discard": "放弃",
         "confirmSwitch": "您有未保存的更改。您确定要切换仓库吗？您的更改将丢失。"
+      }
+    },
+    "prompts": {
+      "modified": "已修改",
+      "resetToDefault": "恢复默认",
+      "variables": {
+        "title": "变量",
+        "description": "每次运行时填入。点击即可插入到光标处。",
+        "unknown": "不是变量,将按原样发送给代理:{{names}}"
+      },
+      "instructions": {
+        "title": "代理指令",
+        "description": "随每个任务的提示一起提供给编码代理的常驻指令。按以下顺序组合:Vibe Kanban 系统提示、项目提示(在项目设置中)、代理提示。Claude Code 在每条消息的系统提示中接收它们;其他代理在每次新对话开始时接收。",
+        "saved": "代理指令已保存。",
+        "error": "保存代理指令失败。",
+        "unsavedChanges": "• 您有未保存的更改",
+        "discard": "放弃",
+        "save": "保存指令"
+      },
+      "vkSystemPrompt": {
+        "label": "Vibe Kanban 系统提示",
+        "helper": "提供给所有项目中的每个代理。默认内容介绍 Vibe Kanban 自己的工具;编辑后将保留您的文本,不再接收默认内容的更新。留空则不向代理提供 Vibe Kanban 指令。"
+      },
+      "agentPrompt": {
+        "agentLabel": "代理",
+        "label": "{{agent}} 提示",
+        "helper": "适用于 {{agent}} 的所有变体。"
       }
     }
   },

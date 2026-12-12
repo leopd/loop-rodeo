@@ -26,16 +26,19 @@ import { useProjects } from '@/hooks/useProjects';
 import { useProjectMutations } from '@/hooks/useProjectMutations';
 import { RepoPickerDialog } from '@/components/dialogs/shared/RepoPickerDialog';
 import { projectsApi } from '@/lib/api';
+import { PromptEditor } from '@/components/settings/PromptEditor';
 import { repoBranchKeys } from '@/hooks/useRepoBranches';
 import type { Project, Repo, UpdateProject } from 'shared/types';
 
 interface ProjectFormState {
   name: string;
+  agentPrompt: string;
 }
 
 function projectToFormState(project: Project): ProjectFormState {
   return {
     name: project.name,
+    agentPrompt: project.agent_prompt ?? '',
   };
 }
 
@@ -292,6 +295,8 @@ export function ProjectSettings() {
     try {
       const updateData: UpdateProject = {
         name: draft.name.trim(),
+        // Blank clears it.
+        agent_prompt: draft.agentPrompt,
       };
 
       updateProject.mutate({
@@ -424,6 +429,17 @@ export function ProjectSettings() {
                   {t('settings.projects.general.name.helper')}
                 </p>
               </div>
+
+              <PromptEditor
+                id="project-agent-prompt"
+                label={t('settings.projects.general.agentPrompt.label')}
+                helper={t('settings.projects.general.agentPrompt.helper')}
+                placeholder={t(
+                  'settings.projects.general.agentPrompt.placeholder'
+                )}
+                value={draft.agentPrompt}
+                onChange={(agentPrompt) => updateDraft({ agentPrompt })}
+              />
 
               {/* Save Button */}
               <div className="flex items-center justify-between pt-4 border-t">

@@ -469,6 +469,7 @@
   },
   "navigateToParent": "상위 작업 시도로 이동",
   "taskPanel": {
+    "statusSummary": "상태",
     "attemptsCount": "Attempts ({{count}})",
     "errorLoadingAttempts": "Failed to load attempts",
     "loadingAttempts": "Loading attempts...",

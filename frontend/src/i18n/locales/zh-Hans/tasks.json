@@ -187,6 +187,7 @@
     }
   },
   "taskPanel": {
+    "statusSummary": "状态",
     "noTaskSelected": "未选择任务",
     "loadingAttempts": "加载尝试中...",
     "errorLoadingAttempts": "加载尝试失败",

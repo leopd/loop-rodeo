@@ -398,6 +398,11 @@
           "label": "Git 저장소 경로",
           "placeholder": "/기존/저장소/경로",
           "helper": "디스크에 있는 git 저장소의 절대 경로입니다."
+        },
+        "agentPrompt": {
+          "label": "프로젝트 프롬프트",
+          "helper": "이 프로젝트의 작업을 수행하는 에이전트에 Vibe Kanban 시스템 프롬프트 다음, 에이전트 프롬프트 앞에 전달됩니다(둘 다 설정 → 에이전트).",
+          "placeholder": "예: npm 대신 pnpm을 사용하세요. 커밋하기 전에 테스트를 실행하세요."
         }
       },
       "save": {
@@ -486,6 +491,33 @@
         "unsavedChanges": "저장되지 않은 변경사항이 있습니다",
         "discard": "취소",
         "confirmSwitch": "저장되지 않은 변경사항이 있습니다. 정말 저장소를 전환하시겠습니까? 변경사항이 손실됩니다."
+      }
+    },
+    "prompts": {
+      "modified": "수정됨",
+      "resetToDefault": "기본값으로 재설정",
+      "variables": {
+        "title": "변수",
+        "description": "실행할 때마다 값이 채워집니다. 클릭하면 커서 위치에 삽입됩니다.",
+        "unknown": "변수가 아니므로 입력한 그대로 에이전트에 전달됩니다: {{names}}"
+      },
+      "instructions": {
+        "title": "에이전트 지침",
+        "description": "각 작업의 프롬프트와 함께 코딩 에이전트에 전달되는 상시 지침입니다. Vibe Kanban 시스템 프롬프트, 프로젝트 프롬프트(프로젝트 설정), 에이전트 프롬프트 순서로 결합됩니다. Claude Code는 매 메시지마다 시스템 프롬프트로 받고, 다른 에이전트는 새 대화를 시작할 때 받습니다.",
+        "saved": "에이전트 지침을 저장했습니다.",
+        "error": "에이전트 지침을 저장하지 못했습니다.",
+        "unsavedChanges": "• 저장하지 않은 변경 사항이 있습니다",
+        "discard": "취소",
+        "save": "지침 저장"
+      },
+      "vkSystemPrompt": {
+        "label": "Vibe Kanban 시스템 프롬프트",
+        "helper": "모든 프로젝트의 모든 에이전트에 전달됩니다. 기본값은 Vibe Kanban 자체 도구를 설명합니다. 수정하면 작성한 내용이 유지되고 기본값의 변경 사항은 더 이상 반영되지 않습니다. 비워 두면 에이전트에 Vibe Kanban 지침을 전달하지 않습니다."
+      },
+      "agentPrompt": {
+        "agentLabel": "에이전트",
+        "label": "{{agent}} 프롬프트",
+        "helper": "모든 {{agent}} 변형에 적용됩니다."
       }
     }
   },

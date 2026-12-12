@@ -33,6 +33,11 @@ pub struct Task {
     /// Order within the task's kanban column, lowest at the top. Only
     /// comparable between tasks with the same project and status.
     pub position: f64,
+    /// Markdown note the coding agent keeps current about where the task
+    /// stands, shown on the kanban card. Agents set it through the MCP
+    /// `set_status_summary` tool. Null means the card shows the prompt
+    /// instead: before an agent sets one, and again from each new attempt.
+    pub status_summary: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -106,6 +111,12 @@ pub struct UpdateTask {
     pub status: Option<TaskStatus>,
     pub parent_workspace_id: Option<Uuid>,
     pub image_ids: Option<Vec<Uuid>>,
+}
+
+/// Body of `PUT /api/tasks/{id}/status-summary`. Blank text clears the note.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct SetTaskStatusSummary {
+    pub status_summary: String,
 }
 
 /// A request to put a task at a particular spot on the board, as left by a
@@ -184,6 +195,24 @@ pub fn plan_placement(
     }
 }
 
+/// Longest status note accepted, in characters. Generous on purpose: the card
+/// only shows the first few lines, but the note is markdown and a couple of PR
+/// links alone can run to a few hundred characters.
+pub const STATUS_SUMMARY_MAX_CHARS: usize = 4000;
+
+/// Trim a status note for storage. `Ok(None)` means clear it. Too-long notes
+/// are refused rather than cut, so a link at the end is never broken.
+pub fn normalize_status_summary(text: &str) -> Result<Option<&str>, String> {
+    let text = text.trim();
+    let len = text.chars().count();
+    if len > STATUS_SUMMARY_MAX_CHARS {
+        return Err(format!(
+            "Status summary is {len} characters; the limit is {STATUS_SUMMARY_MAX_CHARS}"
+        ));
+    }
+    Ok((!text.is_empty()).then_some(text))
+}
+
 impl Task {
     pub fn to_prompt(&self) -> String {
         if let Some(description) = self.description.as_ref().filter(|d| !d.trim().is_empty()) {
@@ -210,6 +239,7 @@ impl Task {
   t.status                        AS "status!: TaskStatus",
   t.parent_workspace_id           AS "parent_workspace_id: Uuid",
   t.position                      AS "position!: f64",
+  t.status_summary,
   t.created_at                    AS "created_at!: DateTime<Utc>",
   t.updated_at                    AS "updated_at!: DateTime<Utc>",
 
@@ -281,6 +311,7 @@ ORDER BY t.created_at DESC"#,
                     status: rec.status,
                     parent_workspace_id: rec.parent_workspace_id,
                     position: rec.position,
+                    status_summary: rec.status_summary,
                     created_at: rec.created_at,
                     updated_at: rec.updated_at,
                 },
@@ -298,7 +329,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                ORDER BY created_at ASC"#
         )
@@ -309,7 +340,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_by_id(pool: &SqlitePool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE id = $1"#,
             id
@@ -321,7 +352,7 @@ ORDER BY t.created_at DESC"#,
     pub async fn find_by_rowid(pool: &SqlitePool, rowid: i64) -> Result<Option<Self>, sqlx::Error> {
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE rowid = $1"#,
             rowid
@@ -342,7 +373,7 @@ ORDER BY t.created_at DESC"#,
             r#"INSERT INTO tasks (id, project_id, title, description, status, parent_workspace_id, position)
                VALUES ($1, $2, $3, $4, $5, $6,
                        (SELECT COALESCE(MIN(position) - 1, 0) FROM tasks WHERE project_id = $2 AND status = $5))
-               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
+               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
             task_id,
             data.project_id,
             data.title,
@@ -373,7 +404,7 @@ ORDER BY t.created_at DESC"#,
                        (SELECT COALESCE(MIN(t.position) - 1, 0) FROM tasks t
                         WHERE t.project_id = tasks.project_id AND t.status = $5) END
                WHERE id = $1 AND project_id = $2
-               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
+               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
             id,
             project_id,
             title,
@@ -501,6 +532,27 @@ ORDER BY t.created_at DESC"#,
         Ok(())
     }
 
+    /// Replace the agent-written status note. Blank text clears it. Callers
+    /// should check the length with [`normalize_status_summary`] first.
+    pub async fn set_status_summary(
+        pool: &SqlitePool,
+        id: Uuid,
+        status_summary: Option<&str>,
+    ) -> Result<Self, sqlx::Error> {
+        sqlx::query_as!(
+            Task,
+            r#"UPDATE tasks
+               SET status_summary = $2, updated_at = CURRENT_TIMESTAMP
+               WHERE id = $1
+               RETURNING id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>""#,
+            id,
+            status_summary
+        )
+        .fetch_optional(pool)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
+    }
+
     /// Nullify parent_workspace_id for all tasks that reference the given workspace ID
     /// This breaks parent-child relationships before deleting a parent task
     pub async fn nullify_children_by_workspace_id<'e, E>(
@@ -536,7 +588,7 @@ ORDER BY t.created_at DESC"#,
         // Find only child tasks that have this workspace as their parent
         sqlx::query_as!(
             Task,
-            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
+            r#"SELECT id as "id!: Uuid", project_id as "project_id!: Uuid", title, description, status as "status!: TaskStatus", parent_workspace_id as "parent_workspace_id: Uuid", position as "position!: f64", status_summary, created_at as "created_at!: DateTime<Utc>", updated_at as "updated_at!: DateTime<Utc>"
                FROM tasks
                WHERE parent_workspace_id = $1
                ORDER BY created_at DESC"#,
@@ -1234,6 +1286,91 @@ mod tests {
         )
         .await;
 
+        assert!(matches!(result, Err(sqlx::Error::RowNotFound)));
+    }
+
+    #[test]
+    fn normalize_status_summary_trims_clears_and_limits() {
+        assert_eq!(
+            normalize_status_summary("  PR open  \n"),
+            Ok(Some("PR open"))
+        );
+        assert_eq!(normalize_status_summary(" \n\t"), Ok(None));
+
+        // The limit is in characters, not bytes.
+        let at_limit = "é".repeat(STATUS_SUMMARY_MAX_CHARS);
+        assert_eq!(
+            normalize_status_summary(&at_limit),
+            Ok(Some(at_limit.as_str()))
+        );
+        let over = "x".repeat(STATUS_SUMMARY_MAX_CHARS + 1);
+        assert!(normalize_status_summary(&over).is_err());
+    }
+
+    #[tokio::test]
+    async fn status_summary_is_set_cleared_and_shown_on_the_board() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let a = create(&pool, project_id, TaskStatus::InProgress).await;
+        let board_summary = || {
+            let pool = pool.clone();
+            async move {
+                Task::find_by_project_id_with_attempt_status(&pool, project_id)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|t| t.task.id == a)
+                    .unwrap()
+                    .task
+                    .status_summary
+            }
+        };
+        assert_eq!(board_summary().await, None);
+
+        let note = "PR open: [#12](https://github.com/o/r/pull/12)";
+        let updated = Task::set_status_summary(&pool, a, Some(note))
+            .await
+            .unwrap();
+        assert_eq!(updated.status_summary.as_deref(), Some(note));
+        assert_eq!(board_summary().await.as_deref(), Some(note));
+
+        Task::set_status_summary(&pool, a, None).await.unwrap();
+        assert_eq!(board_summary().await, None);
+    }
+
+    #[tokio::test]
+    async fn editing_a_task_keeps_its_status_summary() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let a = create(&pool, project_id, TaskStatus::InProgress).await;
+        Task::set_status_summary(&pool, a, Some("halfway"))
+            .await
+            .unwrap();
+
+        let edited = Task::update(
+            &pool,
+            a,
+            project_id,
+            "renamed".to_string(),
+            Some("new prompt".to_string()),
+            TaskStatus::InReview,
+            None,
+        )
+        .await
+        .unwrap();
+        Task::update_status(&pool, a, TaskStatus::Done)
+            .await
+            .unwrap();
+
+        assert_eq!(edited.status_summary.as_deref(), Some("halfway"));
+        let reloaded = Task::find_by_id(&pool, a).await.unwrap().unwrap();
+        assert_eq!(reloaded.status_summary.as_deref(), Some("halfway"));
+    }
+
+    #[tokio::test]
+    async fn status_summary_of_an_unknown_task_is_not_found() {
+        let pool = migrated_pool().await;
+        let result = Task::set_status_summary(&pool, Uuid::new_v4(), Some("x")).await;
         assert!(matches!(result, Err(sqlx::Error::RowNotFound)));
     }
 }

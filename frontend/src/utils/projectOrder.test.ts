@@ -12,6 +12,7 @@ function project(
     id,
     name: id,
     default_agent_working_dir: null,
+    agent_prompt: null,
     remote_project_id: null,
     created_at: created_at as unknown as Date,
     updated_at: created_at as unknown as Date,

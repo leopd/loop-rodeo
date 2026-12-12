@@ -51,9 +51,8 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, CommandParts, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
-        ExecutorExitResult, ModelDiscovery, SlashCommandDescription, SpawnedChild,
-        StandardCodingAgentExecutor,
+        AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError, ExecutorExitResult,
+        ModelDiscovery, SlashCommandDescription, SpawnedChild, StandardCodingAgentExecutor,
     },
     logs::utils::patch,
     stdout_dup::create_stdout_pipe_writer,
@@ -128,8 +127,6 @@ enum CodexSessionAction {
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
 pub struct Codex {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<SandboxMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

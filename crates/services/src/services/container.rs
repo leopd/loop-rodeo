@@ -1173,6 +1173,10 @@ pub trait ContainerService {
         )
         .await?;
 
+        // A fresh attempt starts from the prompt, so the card should too: the
+        // previous attempt's status note no longer describes the work.
+        Task::set_status_summary(&self.db().pool, task.id, None).await?;
+
         let prompt = task.to_prompt();
 
         let repos_with_setup: Vec<_> = repos.iter().filter(|r| r.setup_script.is_some()).collect();

@@ -4,7 +4,12 @@
 
 // If you are an AI, and you absolutely have to edit this file, please confirm with the user first.
 
-export type Project = { id: string, name: string, default_agent_working_dir: string | null, remote_project_id: string | null, created_at: Date, updated_at: Date, 
+export type Project = { id: string, name: string, default_agent_working_dir: string | null, 
+/**
+ * Standing instructions for agents on this project's tasks. See
+ * `services::agent_prompt`.
+ */
+agent_prompt: string | null, remote_project_id: string | null, created_at: Date, updated_at: Date, 
 /**
  * Position in the user's project list; lower sorts first.
  */
@@ -12,7 +17,11 @@ sort_order: number, };
 
 export type CreateProject = { name: string, repositories: Array<CreateProjectRepo>, };
 
-export type UpdateProject = { name: string | null, };
+export type UpdateProject = { name: string | null, 
+/**
+ * Omitted keeps the current prompt; blank clears it.
+ */
+agent_prompt: string | null, };
 
 export type ReorderProjects = { 
 /**
@@ -91,7 +100,14 @@ export type Task = { id: string, project_id: string, title: string, description:
  * Order within the task's kanban column, lowest at the top. Only
  * comparable between tasks with the same project and status.
  */
-position: number, created_at: string, updated_at: string, };
+position: number, 
+/**
+ * Markdown note the coding agent keeps current about where the task
+ * stands, shown on the kanban card. Agents set it through the MCP
+ * `set_status_summary` tool. Null means the card shows the prompt
+ * instead: before an agent sets one, and again from each new attempt.
+ */
+status_summary: string | null, created_at: string, updated_at: string, };
 
 export type TaskWithAttemptStatus = { has_in_progress_attempt: boolean, last_attempt_failed: boolean, 
 /**
@@ -107,7 +123,14 @@ last_activity_at: string | null, id: string, project_id: string, title: string, 
  * Order within the task's kanban column, lowest at the top. Only
  * comparable between tasks with the same project and status.
  */
-position: number, created_at: string, updated_at: string, };
+position: number, 
+/**
+ * Markdown note the coding agent keeps current about where the task
+ * stands, shown on the kanban card. Agents set it through the MCP
+ * `set_status_summary` tool. Null means the card shows the prompt
+ * instead: before an agent sets one, and again from each new attempt.
+ */
+status_summary: string | null, created_at: string, updated_at: string, };
 
 export type TaskRelationships = { parent_task: Task | null, current_workspace: Workspace, children: Array<Task>, };
 
@@ -116,6 +139,8 @@ export type CreateTask = { project_id: string, title: string, description: strin
 export type UpdateTask = { title: string | null, description: string | null, status: TaskStatus | null, parent_workspace_id: string | null, image_ids: Array<string> | null, };
 
 export type ReorderTask = { status: TaskStatus, above_task_id: string | null, below_task_id: string | null, };
+
+export type PromptVariable = { name: string, description: string, };
 
 export type DraftFollowUpData = { message: string, executor_profile_id: ExecutorProfileId, };
 
@@ -530,7 +555,16 @@ beta_workspaces: boolean,
  * That invitation has been removed — nothing reads this any more. Kept only so
  * existing config files continue to deserialize.
  */
-beta_workspaces_invitation_sent: boolean, commit_reminder_enabled: boolean, commit_reminder_prompt: string | null, send_message_shortcut: SendMessageShortcut, };
+beta_workspaces_invitation_sent: boolean, commit_reminder_enabled: boolean, commit_reminder_prompt: string | null, send_message_shortcut: SendMessageShortcut, 
+/**
+ * Instructions given to every agent. `None` means VK's built-in default,
+ * `DEFAULT_VK_SYSTEM_PROMPT`; an empty string turns them off.
+ */
+vk_system_prompt: string | null, 
+/**
+ * Instructions for one agent, shared by all of its variants.
+ */
+agent_prompts: { [key in BaseCodingAgent]?: string }, };
 
 export type NotificationConfig = { sound_enabled: boolean, push_enabled: boolean, sound_file: SoundFile, };
 
@@ -677,13 +711,13 @@ export type ExecutorConfigs = { executors: { [key in BaseCodingAgent]?: Executor
 
 export enum BaseAgentCapability { SESSION_FORK = "SESSION_FORK", SETUP_HELPER = "SETUP_HELPER", CONTEXT_USAGE = "CONTEXT_USAGE" }
 
-export type ClaudeCode = { append_prompt: AppendPrompt, claude_code_router?: boolean | null, plan?: boolean | null, approvals?: boolean | null, model?: string | null, dangerously_skip_permissions?: boolean | null, disable_api_key?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type ClaudeCode = { claude_code_router?: boolean | null, plan?: boolean | null, approvals?: boolean | null, model?: string | null, dangerously_skip_permissions?: boolean | null, disable_api_key?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Gemini = { append_prompt: AppendPrompt, model?: string | null, yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type Gemini = { model?: string | null, yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Amp = { append_prompt: AppendPrompt, dangerously_allow_all?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type Amp = { dangerously_allow_all?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Codex = { append_prompt: AppendPrompt, sandbox?: SandboxMode | null, ask_for_approval?: AskForApproval | null, oss?: boolean | null, model?: string | null, model_reasoning_effort?: ReasoningEffort | null, model_reasoning_summary?: ReasoningSummary | null, model_reasoning_summary_format?: ReasoningSummaryFormat | null, profile?: string | null, base_instructions?: string | null, include_apply_patch_tool?: boolean | null, model_provider?: string | null, compact_prompt?: string | null, developer_instructions?: string | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type Codex = { sandbox?: SandboxMode | null, ask_for_approval?: AskForApproval | null, oss?: boolean | null, model?: string | null, model_reasoning_effort?: ReasoningEffort | null, model_reasoning_summary?: ReasoningSummary | null, model_reasoning_summary_format?: ReasoningSummaryFormat | null, profile?: string | null, base_instructions?: string | null, include_apply_patch_tool?: boolean | null, model_provider?: string | null, compact_prompt?: string | null, developer_instructions?: string | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
 export type SandboxMode = "auto" | "read-only" | "workspace-write" | "danger-full-access";
 
@@ -695,11 +729,11 @@ export type ReasoningSummary = "auto" | "concise" | "detailed" | "none";
 
 export type ReasoningSummaryFormat = "none" | "experimental";
 
-export type CursorAgent = { append_prompt: AppendPrompt, force?: boolean | null, model?: string | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type CursorAgent = { force?: boolean | null, model?: string | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Copilot = { append_prompt: AppendPrompt, model?: string | null, allow_all_tools?: boolean | null, allow_tool?: string | null, deny_tool?: string | null, add_dir?: Array<string> | null, disable_mcp_server?: Array<string> | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type Copilot = { model?: string | null, allow_all_tools?: boolean | null, allow_tool?: string | null, deny_tool?: string | null, add_dir?: Array<string> | null, disable_mcp_server?: Array<string> | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Opencode = { append_prompt: AppendPrompt, model?: string | null, variant?: string | null, agent?: string | null, 
+export type Opencode = { model?: string | null, variant?: string | null, agent?: string | null, 
 /**
  * Auto-approve agent actions
  */
@@ -709,15 +743,13 @@ auto_approve: boolean,
  */
 auto_compact: boolean, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type QwenCode = { append_prompt: AppendPrompt, yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type QwenCode = { yolo?: boolean | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
-export type Droid = { append_prompt: AppendPrompt, autonomy: Autonomy, model?: string | null, reasoning_effort?: DroidReasoningEffort | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
+export type Droid = { autonomy: Autonomy, model?: string | null, reasoning_effort?: DroidReasoningEffort | null, base_command_override?: string | null, additional_params?: Array<string> | null, env?: { [key in string]?: string } | null, };
 
 export type Autonomy = "normal" | "low" | "medium" | "high" | "skip-permissions-unsafe";
 
 export type DroidReasoningEffort = "none" | "dynamic" | "off" | "low" | "medium" | "high";
-
-export type AppendPrompt = string | null;
 
 export type CodingAgentInitialRequest = { prompt: string, 
 /**
@@ -796,3 +828,40 @@ export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in
 export const DEFAULT_PR_DESCRIPTION_PROMPT = "Update the PR that was just created with a better title and description.\nThe PR number is #{pr_number} and the URL is {pr_url}.\n\nAnalyze the changes in this branch and write:\n1. A concise, descriptive title that summarizes the changes, postfixed with \"(Vibe Kanban)\"\n2. A detailed description that explains:\n   - What changes were made\n   - Why they were made (based on the task context)\n   - Any important implementation details\n   - At the end, include a note: \"This PR was written using [Vibe Kanban](https://vibekanban.com)\"\n\nUse the appropriate CLI tool to update the PR (gh pr edit for GitHub, az repos pr update for Azure DevOps).";
 
 export const DEFAULT_COMMIT_REMINDER_PROMPT = "There are uncommitted changes. Please stage and commit them now with a descriptive commit message.";
+
+export const DEFAULT_VK_SYSTEM_PROMPT = "You are working on a task in Vibe Kanban (VK), a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.\n\nIf you have the vibe_kanban MCP tools:\n- Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.\n- When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.";
+
+export const PROMPT_VARIABLES: PromptVariable[] = [
+  {
+    "name": "project_name",
+    "description": "Name of the VK project"
+  },
+  {
+    "name": "project_id",
+    "description": "ID of the VK project"
+  },
+  {
+    "name": "task_title",
+    "description": "Title of the task"
+  },
+  {
+    "name": "task_id",
+    "description": "ID of the task"
+  },
+  {
+    "name": "attempt_id",
+    "description": "ID of this attempt at the task"
+  },
+  {
+    "name": "project_branch",
+    "description": "The git branch this attempt works on"
+  },
+  {
+    "name": "target_branch",
+    "description": "The branch the work will merge into. If repos differ, each is listed, e.g. \"main (frontend), develop (backend)\""
+  },
+  {
+    "name": "repos",
+    "description": "Names of the repositories in this attempt, comma-separated"
+  }
+];

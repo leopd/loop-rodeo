@@ -12,7 +12,7 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
+        ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
         claude::{ClaudeLogProcessor, HistoryStrategy},
     },
     logs::utils::EntryIndexProvider,
@@ -20,8 +20,6 @@ use crate::{
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
 pub struct Amp {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         title = "Dangerously Allow All",
@@ -54,7 +52,7 @@ impl StandardCodingAgentExecutor for Amp {
         let command_parts = self.build_command_builder()?.build_initial()?;
         let (executable_path, args) = command_parts.into_resolved().await?;
 
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
         let mut command = Command::new(executable_path);
         command
@@ -74,7 +72,7 @@ impl StandardCodingAgentExecutor for Amp {
 
         // Feed the prompt in, then close the pipe so amp sees EOF
         if let Some(mut stdin) = child.inner().stdin.take() {
-            stdin.write_all(combined_prompt.as_bytes()).await?;
+            stdin.write_all(prompt.as_bytes()).await?;
             stdin.shutdown().await?;
         }
 
@@ -130,7 +128,7 @@ impl StandardCodingAgentExecutor for Amp {
         ])?;
         let (continue_program, continue_args) = continue_line.into_resolved().await?;
 
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
         let mut command = Command::new(continue_program);
         command
@@ -150,7 +148,7 @@ impl StandardCodingAgentExecutor for Amp {
 
         // Feed the prompt in, then close the pipe so amp sees EOF
         if let Some(mut stdin) = child.inner().stdin.take() {
-            stdin.write_all(combined_prompt.as_bytes()).await?;
+            stdin.write_all(prompt.as_bytes()).await?;
             stdin.shutdown().await?;
         }
 

@@ -16,8 +16,8 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
-        ExecutorExitResult, ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor,
+        AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError, ExecutorExitResult,
+        ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor,
         opencode::types::OpencodeExecutorEvent,
     },
     logs::utils::patch,
@@ -69,8 +69,6 @@ fn parse_model_lines(output: &str) -> Vec<DiscoveredModel> {
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
 pub struct Opencode {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,11 +186,7 @@ impl Opencode {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let slash_command = OpencodeSlashCommand::parse(prompt);
-        let combined_prompt = if slash_command.is_some() {
-            prompt.to_string()
-        } else {
-            self.append_prompt.combine_prompt(prompt)
-        };
+        let prompt = prompt.to_string();
 
         let (mut child, server_password) = self.spawn_server_process(current_dir, env).await?;
         let server_stdout = child.inner().stdout.take().ok_or_else(|| {
@@ -239,7 +233,7 @@ impl Opencode {
             let config = RunConfig {
                 base_url,
                 directory,
-                prompt: combined_prompt,
+                prompt,
                 resume_session_id,
                 model,
                 model_variant,
@@ -746,7 +740,6 @@ mod live_tests {
     #[ignore = "spawns the real opencode CLI"]
     async fn opencode_models_live() {
         let agent = Opencode {
-            append_prompt: Default::default(),
             model: None,
             variant: None,
             agent: None,

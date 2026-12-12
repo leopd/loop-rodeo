@@ -47,8 +47,8 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, CommandParts, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
-        ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor, codex::client::LogWriter,
+        AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError, ModelDiscovery,
+        SpawnedChild, StandardCodingAgentExecutor, codex::client::LogWriter,
         utils::reorder_slash_commands,
     },
     logs::{
@@ -76,8 +76,6 @@ use derivative::Derivative;
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
 pub struct ClaudeCode {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_code_router: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -638,6 +636,10 @@ impl StandardCodingAgentExecutor for ClaudeCode {
         self.approvals_service = Some(approvals);
     }
 
+    fn delivers_system_prompt(&self) -> bool {
+        true
+    }
+
     async fn spawn(
         &self,
         current_dir: &Path,
@@ -802,7 +804,6 @@ impl ClaudeCode {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let (program_path, args) = command_parts.into_resolved().await?;
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
 
         let mut command = Command::new(program_path);
         command
@@ -813,6 +814,11 @@ impl ClaudeCode {
             .current_dir(current_dir)
             .env("NPM_CONFIG_LOGLEVEL", "error")
             .args(&args);
+        // Every launch, follow-ups included: the system prompt is not part of
+        // the resumed conversation.
+        if let Some(system_prompt) = &env.system_prompt {
+            command.arg("--append-system-prompt").arg(system_prompt);
+        }
 
         env.clone()
             .with_profile(&self.cmd)
@@ -841,7 +847,7 @@ impl ClaudeCode {
         let cancel = CancellationToken::new();
 
         // Spawn task to handle the SDK client with control protocol
-        let prompt_clone = combined_prompt.clone();
+        let prompt_clone = prompt.to_string();
         let approvals_clone = self.approvals_service.clone();
         let repo_context = env.repo_context.clone();
         let commit_reminder_prompt = env.commit_reminder_prompt.clone();
@@ -2892,7 +2898,6 @@ mod tests {
             plan: None,
             approvals: None,
             model: None,
-            append_prompt: AppendPrompt::default(),
             dangerously_skip_permissions: None,
             cmd: crate::command::CmdOverrides {
                 // Stands in for a logged-out or too-old CLI: writes to stderr,
@@ -2933,7 +2938,6 @@ mod tests {
             plan: None,
             approvals: None,
             model: None,
-            append_prompt: AppendPrompt::default(),
             dangerously_skip_permissions: None,
             cmd: crate::command::CmdOverrides {
                 base_command_override: None,
@@ -3198,7 +3202,6 @@ mod tests {
             plan: Some(true),
             approvals: Some(true),
             model: Some("sonnet".to_string()),
-            append_prompt: AppendPrompt::default(),
             dangerously_skip_permissions: None,
             cmd: crate::command::CmdOverrides {
                 base_command_override: None,
@@ -3483,7 +3486,6 @@ mod tests {
             plan,
             approvals,
             model: None,
-            append_prompt: AppendPrompt::default(),
             dangerously_skip_permissions: None,
             cmd: crate::command::CmdOverrides {
                 base_command_override: None,
@@ -3600,7 +3602,6 @@ mod tests {
                 plan: None,
                 approvals: None,
                 model: None,
-                append_prompt: AppendPrompt::default(),
                 dangerously_skip_permissions: None,
                 cmd: crate::command::CmdOverrides {
                     base_command_override: None,
@@ -3624,7 +3625,6 @@ mod tests {
             plan: None,
             approvals: None,
             model: None,
-            append_prompt: AppendPrompt::default(),
             dangerously_skip_permissions: None,
             cmd: crate::command::CmdOverrides {
                 base_command_override: None,

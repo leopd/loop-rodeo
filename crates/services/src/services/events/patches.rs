@@ -246,6 +246,7 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.to_string(),
             default_agent_working_dir: None,
+            agent_prompt: None,
             remote_project_id: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

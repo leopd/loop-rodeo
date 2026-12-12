@@ -187,6 +187,7 @@
     }
   },
   "taskPanel": {
+    "statusSummary": "狀態",
     "noTaskSelected": "未選擇任務",
     "loadingAttempts": "載入嘗試中...",
     "errorLoadingAttempts": "載入嘗試失敗",

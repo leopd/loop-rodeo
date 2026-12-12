@@ -77,6 +77,14 @@ const TaskPanel = ({ task }: TaskPanelProps) => {
         <div className="p-6 flex flex-col h-full max-h-[calc(100vh-8rem)]">
           <div className="space-y-3 overflow-y-auto flex-shrink min-h-0">
             <WYSIWYGEditor value={titleContent} disabled />
+            {task.status_summary && (
+              <div className="rounded-md border bg-muted/40 px-3 py-2">
+                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {t('taskPanel.statusSummary')}
+                </div>
+                <WYSIWYGEditor value={task.status_summary} disabled />
+              </div>
+            )}
             {descriptionContent && (
               <WYSIWYGEditor value={descriptionContent} disabled />
             )}

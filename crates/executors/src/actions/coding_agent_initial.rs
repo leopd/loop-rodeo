@@ -80,7 +80,12 @@ impl Executable for CodingAgentInitialRequest {
                 );
             }
 
-            agent.spawn(&effective_dir, &self.prompt, env).await
+            let prompt = if agent.delivers_system_prompt() {
+                self.prompt.clone()
+            } else {
+                env.first_message(&self.prompt)
+            };
+            agent.spawn(&effective_dir, &prompt, env).await
         }
     }
 }

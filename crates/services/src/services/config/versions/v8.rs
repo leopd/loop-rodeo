@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::Error;
 use executors::{executors::BaseCodingAgent, profile::ExecutorProfileId};
 use serde::{Deserialize, Serialize};
@@ -74,6 +76,13 @@ pub struct Config {
     pub commit_reminder_prompt: Option<String>,
     #[serde(default)]
     pub send_message_shortcut: SendMessageShortcut,
+    /// Instructions given to every agent. `None` means VK's built-in default,
+    /// `DEFAULT_VK_SYSTEM_PROMPT`; an empty string turns them off.
+    #[serde(default)]
+    pub vk_system_prompt: Option<String>,
+    /// Instructions for one agent, shared by all of its variants.
+    #[serde(default)]
+    pub agent_prompts: HashMap<BaseCodingAgent, String>,
 }
 
 impl Config {
@@ -104,6 +113,8 @@ impl Config {
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
+            vk_system_prompt: None,
+            agent_prompts: HashMap::new(),
         }
     }
 
@@ -159,6 +170,8 @@ impl Default for Config {
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
+            vk_system_prompt: None,
+            agent_prompts: HashMap::new(),
         }
     }
 }

@@ -469,6 +469,7 @@
   },
   "navigateToParent": "Navegar al intento de tarea padre",
   "taskPanel": {
+    "statusSummary": "Estado",
     "attemptsCount": "Attempts ({{count}})",
     "errorLoadingAttempts": "Failed to load attempts",
     "loadingAttempts": "Loading attempts...",

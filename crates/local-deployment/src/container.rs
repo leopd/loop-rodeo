@@ -17,6 +17,7 @@ use db::{
             ExecutionContext, ExecutionProcess, ExecutionProcessRunReason, ExecutionProcessStatus,
         },
         execution_process_repo_state::ExecutionProcessRepoState,
+        project::Project,
         repo::Repo,
         scratch::{DraftFollowUpData, Scratch, ScratchType},
         task::{Task, TaskStatus},
@@ -36,6 +37,7 @@ use futures::{FutureExt, TryStreamExt, stream::select};
 use git::GitService;
 use serde_json::json;
 use services::services::{
+    agent_prompt::{PromptContext, PromptLayers, PromptRepo, compose_system_prompt},
     analytics::AnalyticsContext,
     approvals::{Approvals, executor_approvals::ExecutorApprovalBridge},
     config::{Config, DEFAULT_COMMIT_REMINDER_PROMPT},
@@ -979,6 +981,45 @@ impl LocalContainerService {
         )
         .await
     }
+    /// The standing instructions for one coding-agent run: the VK system
+    /// prompt, the project's and the agent's, with variables filled in. Read
+    /// afresh for every launch, so edits reach the next follow-up of an agent
+    /// that takes a system prompt.
+    async fn agent_system_prompt(
+        &self,
+        workspace: &Workspace,
+        task: &Task,
+        project: &Project,
+        agent: BaseCodingAgent,
+    ) -> Result<Option<String>, ContainerError> {
+        let repos =
+            WorkspaceRepo::find_repos_with_target_branch_for_workspace(&self.db.pool, workspace.id)
+                .await?;
+        let ctx = PromptContext {
+            project_name: project.name.clone(),
+            project_id: project.id.to_string(),
+            task_title: task.title.clone(),
+            task_id: task.id.to_string(),
+            attempt_id: workspace.id.to_string(),
+            project_branch: workspace.branch.clone(),
+            repos: repos
+                .into_iter()
+                .map(|r| PromptRepo {
+                    name: r.repo.name,
+                    target_branch: r.target_branch,
+                })
+                .collect(),
+        };
+        let config = self.config.read().await;
+        Ok(compose_system_prompt(
+            PromptLayers {
+                vk_system_prompt: config.vk_system_prompt.as_deref(),
+                project_prompt: project.agent_prompt.as_deref(),
+                agent_prompt: config.agent_prompts.get(&agent).map(String::as_str),
+            },
+            &ctx,
+        ))
+    }
 }
 
 fn failure_exit_status() -> std::process::ExitStatus {
@@ -1201,19 +1242,6 @@ impl ContainerService for LocalContainerService {
         let repo_names: Vec<String> = repos.iter().map(|r| r.name.clone()).collect();
         let repo_context = RepoContext::new(current_dir.clone(), repo_names);
 
-        let config = self.config.read().await;
-        let commit_reminder_enabled = config.commit_reminder_enabled;
-        let commit_reminder_prompt = config
-            .commit_reminder_prompt
-            .clone()
-            .unwrap_or_else(|| DEFAULT_COMMIT_REMINDER_PROMPT.to_string());
-        drop(config);
-        let mut env = ExecutionEnv::new(
-            repo_context,
-            commit_reminder_enabled,
-            commit_reminder_prompt,
-        );
-
         // Load task and project context for environment variables
         let task = workspace
             .parent_task(&self.db.pool)
@@ -1225,6 +1253,28 @@ impl ContainerService for LocalContainerService {
             .parent_project(&self.db.pool)
             .await?
             .ok_or(ContainerError::Other(anyhow!("Project not found for task")))?;
+
+        let system_prompt = match executor_action.base_executor() {
+            Some(agent) => {
+                self.agent_system_prompt(workspace, &task, &project, agent)
+                    .await?
+            }
+            None => None,
+        };
+
+        let config = self.config.read().await;
+        let commit_reminder_enabled = config.commit_reminder_enabled;
+        let commit_reminder_prompt = config
+            .commit_reminder_prompt
+            .clone()
+            .unwrap_or_else(|| DEFAULT_COMMIT_REMINDER_PROMPT.to_string());
+        drop(config);
+        let mut env = ExecutionEnv::new(
+            repo_context,
+            commit_reminder_enabled,
+            commit_reminder_prompt,
+        )
+        .with_system_prompt(system_prompt);
 
         env.insert("VK_PROJECT_NAME", &project.name);
         env.insert("VK_PROJECT_ID", project.id.to_string());

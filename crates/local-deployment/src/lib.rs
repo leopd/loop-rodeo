@@ -6,6 +6,7 @@ use deployment::{Deployment, DeploymentError, RemoteClientNotConfigured};
 use executors::profile::ExecutorConfigs;
 use git::GitService;
 use services::services::{
+    agent_prompt::{merge_agent_prompt, migrate_variant_prompts},
     analytics::{AnalyticsConfig, AnalyticsContext, AnalyticsService, generate_user_id},
     approvals::Approvals,
     auth::AuthContext,
@@ -71,6 +72,31 @@ impl Deployment for LocalDeployment {
     async fn new() -> Result<Self, DeploymentError> {
         let mut raw_config = load_config_from_file(&config_path()).await;
 
+        // Agent prompts used to be set per variant in profiles.json; they are
+        // now one per agent, in the config. Must run before anything reads the
+        // profiles, and the stripped file is only written once the config
+        // holding the prompts has been saved below.
+        let variant_prompts = migrate_variant_prompts(&utils::assets::profiles_path())
+            .unwrap_or_else(|e| {
+                tracing::warn!("Could not migrate per-variant agent prompts: {e}");
+                None
+            });
+        if let Some(migration) = &variant_prompts {
+            for (agent, taken) in &migration.taken {
+                let merged = merge_agent_prompt(
+                    raw_config.agent_prompts.get(agent).map(String::as_str),
+                    taken,
+                );
+                raw_config.agent_prompts.insert(*agent, merged);
+                for prompt in taken {
+                    tracing::info!(
+                        "Moved the agent prompt of {agent} variants {:?} to the {agent} agent prompt",
+                        prompt.variants
+                    );
+                }
+            }
+        }
+
         // Load the discovered model list from disk. Discovery itself is a manual
         // action (Settings → Agents), so startup never spawns an agent CLI and
         // the file on disk is the source of truth for which models exist.
@@ -97,6 +123,17 @@ impl Deployment for LocalDeployment {
 
         // Always save config (may have been migrated or version updated)
         save_config_to_file(&raw_config, &config_path()).await?;
+
+        if let Some(migration) = variant_prompts {
+            match std::fs::write(utils::assets::profiles_path(), migration.stripped_profiles) {
+                Ok(()) => tracing::info!(
+                    "Per-variant agent prompts migrated; the previous profiles.json is kept as profiles.json.pre-agent-prompt"
+                ),
+                Err(e) => tracing::warn!(
+                    "Could not rewrite profiles.json after migrating agent prompts: {e}"
+                ),
+            }
+        }
 
         if let Some(workspace_dir) = &raw_config.workspace_dir {
             let path = utils::path::expand_tilde(workspace_dir);

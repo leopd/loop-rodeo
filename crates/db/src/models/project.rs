@@ -26,6 +26,9 @@ pub struct Project {
     pub id: Uuid,
     pub name: String,
     pub default_agent_working_dir: Option<String>,
+    /// Standing instructions for agents on this project's tasks. See
+    /// `services::agent_prompt`.
+    pub agent_prompt: Option<String>,
     pub remote_project_id: Option<Uuid>,
     #[ts(type = "Date")]
     pub created_at: DateTime<Utc>,
@@ -45,6 +48,8 @@ pub struct CreateProject {
 #[derive(Debug, Deserialize, TS)]
 pub struct UpdateProject {
     pub name: Option<String>,
+    /// Omitted keeps the current prompt; blank clears it.
+    pub agent_prompt: Option<String>,
 }
 
 #[derive(Debug, Deserialize, TS)]
@@ -83,6 +88,7 @@ impl Project {
             r#"SELECT id as "id!: Uuid",
                       name,
                       default_agent_working_dir,
+                      agent_prompt,
                       remote_project_id as "remote_project_id: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
@@ -101,6 +107,7 @@ impl Project {
             r#"
             SELECT p.id as "id!: Uuid", p.name,
                    p.default_agent_working_dir,
+                   p.agent_prompt,
                    p.remote_project_id as "remote_project_id: Uuid",
                    p.created_at as "created_at!: DateTime<Utc>", p.updated_at as "updated_at!: DateTime<Utc>",
                    p.sort_order
@@ -125,6 +132,7 @@ impl Project {
             r#"SELECT id as "id!: Uuid",
                       name,
                       default_agent_working_dir,
+                      agent_prompt,
                       remote_project_id as "remote_project_id: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
@@ -143,6 +151,7 @@ impl Project {
             r#"SELECT id as "id!: Uuid",
                       name,
                       default_agent_working_dir,
+                      agent_prompt,
                       remote_project_id as "remote_project_id: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
@@ -164,6 +173,7 @@ impl Project {
             r#"SELECT id as "id!: Uuid",
                       name,
                       default_agent_working_dir,
+                      agent_prompt,
                       remote_project_id as "remote_project_id: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
@@ -196,6 +206,7 @@ impl Project {
                 RETURNING id as "id!: Uuid",
                           name,
                           default_agent_working_dir,
+                          agent_prompt,
                           remote_project_id as "remote_project_id: Uuid",
                           created_at as "created_at!: DateTime<Utc>",
                           updated_at as "updated_at!: DateTime<Utc>",
@@ -217,21 +228,29 @@ impl Project {
             .ok_or(sqlx::Error::RowNotFound)?;
 
         let name = payload.name.clone().unwrap_or(existing.name);
+        let agent_prompt = match &payload.agent_prompt {
+            Some(prompt) => Some(prompt.trim())
+                .filter(|p| !p.is_empty())
+                .map(str::to_string),
+            None => existing.agent_prompt,
+        };
 
         sqlx::query_as!(
             Project,
             r#"UPDATE projects
-               SET name = $2
+               SET name = $2, agent_prompt = $3
                WHERE id = $1
                RETURNING id as "id!: Uuid",
                          name,
                          default_agent_working_dir,
+                         agent_prompt,
                          remote_project_id as "remote_project_id: Uuid",
                          created_at as "created_at!: DateTime<Utc>",
                          updated_at as "updated_at!: DateTime<Utc>",
                          sort_order"#,
             id,
             name,
+            agent_prompt,
         )
         .fetch_one(pool)
         .await
@@ -562,6 +581,7 @@ mod tests {
             a,
             &UpdateProject {
                 name: Some("renamed".to_string()),
+                agent_prompt: None,
             },
         )
         .await
@@ -697,5 +717,33 @@ mod tests {
             .map(|p| p.sort_order)
             .collect();
         assert_eq!(orders, [0, 1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn update_sets_keeps_and_clears_the_agent_prompt() {
+        let pool = test_pool().await;
+        let project = create(&pool, "p").await;
+        assert_eq!(project.agent_prompt, None);
+        let update = |name: Option<&str>, agent_prompt: Option<&str>| UpdateProject {
+            name: name.map(str::to_string),
+            agent_prompt: agent_prompt.map(str::to_string),
+        };
+
+        let set = Project::update(&pool, project.id, &update(None, Some(" Use pnpm \n")))
+            .await
+            .unwrap();
+        assert_eq!(set.agent_prompt.as_deref(), Some("Use pnpm"));
+
+        let renamed = Project::update(&pool, project.id, &update(Some("q"), None))
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "q");
+        assert_eq!(renamed.agent_prompt.as_deref(), Some("Use pnpm"));
+
+        let cleared = Project::update(&pool, project.id, &update(None, Some("  ")))
+            .await
+            .unwrap();
+        assert_eq!(cleared.agent_prompt, None);
+        assert_eq!(cleared.name, "q");
     }
 }

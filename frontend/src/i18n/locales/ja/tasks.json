@@ -469,6 +469,7 @@
   },
   "navigateToParent": "親タスクの試行に移動",
   "taskPanel": {
+    "statusSummary": "ステータス",
     "attemptsCount": "Attempts ({{count}})",
     "errorLoadingAttempts": "Failed to load attempts",
     "loadingAttempts": "Loading attempts...",

@@ -12,16 +12,12 @@ use crate::{
     approvals::ExecutorApprovalService,
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
-    executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
-    },
+    executors::{AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor},
 };
 
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
 pub struct Gemini {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,7 +62,7 @@ impl StandardCodingAgentExecutor for Gemini {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let harness = AcpAgentHarness::new();
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
         let gemini_command = self.build_command_builder()?.build_initial()?;
         let approvals = if self.yolo.unwrap_or(false) {
             None
@@ -76,7 +72,7 @@ impl StandardCodingAgentExecutor for Gemini {
         harness
             .spawn_with_command(
                 current_dir,
-                combined_prompt,
+                prompt,
                 gemini_command,
                 env,
                 &self.cmd,
@@ -94,7 +90,7 @@ impl StandardCodingAgentExecutor for Gemini {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let harness = AcpAgentHarness::new();
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
         let gemini_command = self.build_command_builder()?.build_follow_up(&[])?;
         let approvals = if self.yolo.unwrap_or(false) {
             None
@@ -104,7 +100,7 @@ impl StandardCodingAgentExecutor for Gemini {
         harness
             .spawn_follow_up_with_command(
                 current_dir,
-                combined_prompt,
+                prompt,
                 session_id,
                 gemini_command,
                 env,

@@ -81,6 +81,11 @@ pub struct ExecutionEnv {
     pub repo_context: RepoContext,
     pub commit_reminder: bool,
     pub commit_reminder_prompt: String,
+    /// VK's standing instructions for this run, already combined and with
+    /// variables filled in. Agents that can take a system prompt add it on
+    /// every launch (see `StandardCodingAgentExecutor::delivers_system_prompt`);
+    /// for the rest it is put in front of a session's first message.
+    pub system_prompt: Option<String>,
 }
 
 impl ExecutionEnv {
@@ -94,6 +99,21 @@ impl ExecutionEnv {
             repo_context,
             commit_reminder,
             commit_reminder_prompt,
+            system_prompt: None,
+        }
+    }
+
+    pub fn with_system_prompt(mut self, system_prompt: Option<String>) -> Self {
+        self.system_prompt = system_prompt;
+        self
+    }
+
+    /// The first message of a session for an agent that cannot take a system
+    /// prompt: the instructions, if any, then the task.
+    pub fn first_message(&self, prompt: &str) -> String {
+        match &self.system_prompt {
+            Some(system_prompt) => format!("{system_prompt}\n\n# Task\n\n{prompt}"),
+            None => prompt.to_string(),
         }
     }
 
@@ -158,5 +178,17 @@ mod tests {
         assert_eq!(merged.vars.get("VK_PROJECT_NAME").unwrap(), "runtime");
         assert_eq!(merged.vars.get("FOO").unwrap(), "profile"); // overrides
         assert_eq!(merged.vars.get("BAR").unwrap(), "profile");
+    }
+
+    #[test]
+    fn first_message_puts_instructions_before_the_task() {
+        let env = ExecutionEnv::new(RepoContext::default(), false, String::new());
+        assert_eq!(env.first_message("Fix it"), "Fix it");
+
+        let env = env.with_system_prompt(Some("# Project instructions\n\nUse pnpm".into()));
+        assert_eq!(
+            env.first_message("Fix it"),
+            "# Project instructions\n\nUse pnpm\n\n# Task\n\nFix it"
+        );
     }
 }

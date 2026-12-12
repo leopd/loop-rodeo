@@ -19,8 +19,8 @@ use crate::{
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
     executors::{
-        AppendPrompt, AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError,
-        ModelDiscovery, SpawnedChild, StandardCodingAgentExecutor,
+        AvailabilityInfo, CodingAgent, DiscoveredModel, ExecutorError, ModelDiscovery,
+        SpawnedChild, StandardCodingAgentExecutor,
     },
     logs::{
         ActionType, FileChange, NormalizedEntry, NormalizedEntryError, NormalizedEntryType,
@@ -143,8 +143,6 @@ fn collapse_spaces(value: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
 pub struct CursorAgent {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Force allow commands unless explicitly denied")]
     pub force: Option<bool>,
@@ -240,7 +238,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
 
         let (executable_path, args) = command_parts.into_resolved().await?;
 
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
         let mut command = Command::new(executable_path);
         command
@@ -259,7 +257,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
         let mut child = command.group_spawn()?;
 
         if let Some(mut stdin) = child.inner().stdin.take() {
-            stdin.write_all(combined_prompt.as_bytes()).await?;
+            stdin.write_all(prompt.as_bytes()).await?;
             stdin.shutdown().await?;
         }
 
@@ -281,7 +279,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
             .build_follow_up(&["--resume".to_string(), session_id.to_string()])?;
         let (executable_path, args) = command_parts.into_resolved().await?;
 
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
         let mut command = Command::new(executable_path);
         command
@@ -300,7 +298,7 @@ impl StandardCodingAgentExecutor for CursorAgent {
         let mut child = command.group_spawn()?;
 
         if let Some(mut stdin) = child.inner().stdin.take() {
-            stdin.write_all(combined_prompt.as_bytes()).await?;
+            stdin.write_all(prompt.as_bytes()).await?;
             stdin.shutdown().await?;
         }
 
@@ -1660,7 +1658,6 @@ mod tests {
         // Avoid relying on feature flag in tests; construct with a dummy command
         let executor = CursorAgent {
             // No command field needed anymore
-            append_prompt: AppendPrompt::default(),
             force: None,
             model: None,
             cmd: Default::default(),
@@ -1704,7 +1701,6 @@ mod tests {
     /// UI would show.
     async fn assistant_messages_for(fixture: &str) -> Vec<String> {
         let executor = CursorAgent {
-            append_prompt: AppendPrompt::default(),
             force: None,
             model: None,
             cmd: Default::default(),
@@ -1843,7 +1839,6 @@ mod tests {
         use crate::logs::{NormalizedEntryType, utils::patch::extract_normalized_entry_from_patch};
 
         let executor = CursorAgent {
-            append_prompt: AppendPrompt::default(),
             force: None,
             model: None,
             cmd: Default::default(),
@@ -1923,7 +1918,6 @@ mod live_cursor_tests {
     #[ignore = "spawns the real cursor-agent CLI"]
     async fn live_cursor_models() {
         let agent = CursorAgent {
-            append_prompt: AppendPrompt::default(),
             force: None,
             model: None,
             cmd: Default::default(),

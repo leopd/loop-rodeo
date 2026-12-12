@@ -12,16 +12,12 @@ use crate::{
     approvals::ExecutorApprovalService,
     command::{CmdOverrides, CommandBuildError, CommandBuilder, apply_overrides},
     env::ExecutionEnv,
-    executors::{
-        AppendPrompt, AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor,
-    },
+    executors::{AvailabilityInfo, ExecutorError, SpawnedChild, StandardCodingAgentExecutor},
 };
 
 #[derive(Derivative, Clone, Serialize, Deserialize, TS, JsonSchema)]
 #[derivative(Debug, PartialEq)]
 pub struct Copilot {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,12 +89,12 @@ impl StandardCodingAgentExecutor for Copilot {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let harness = AcpAgentHarness::new();
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
         let copilot_command = self.build_command_builder()?.build_initial()?;
         harness
             .spawn_with_command(
                 current_dir,
-                combined_prompt,
+                prompt,
                 copilot_command,
                 env,
                 &self.cmd,
@@ -116,12 +112,12 @@ impl StandardCodingAgentExecutor for Copilot {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let harness = AcpAgentHarness::new();
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
         let copilot_command = self.build_command_builder()?.build_follow_up(&[])?;
         harness
             .spawn_follow_up_with_command(
                 current_dir,
-                combined_prompt,
+                prompt,
                 session_id,
                 copilot_command,
                 env,

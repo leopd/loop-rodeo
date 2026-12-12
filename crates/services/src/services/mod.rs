@@ -1,3 +1,4 @@
+pub mod agent_prompt;
 pub mod analytics;
 pub mod approvals;
 pub mod auth;

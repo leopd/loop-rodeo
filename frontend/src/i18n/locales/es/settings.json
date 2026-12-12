@@ -398,6 +398,11 @@
           "label": "Ruta del Repositorio Git",
           "placeholder": "/ruta/a/tu/repositorio/existente",
           "helper": "La ruta absoluta a tu repositorio git en disco."
+        },
+        "agentPrompt": {
+          "label": "Prompt del proyecto",
+          "helper": "Se da a los agentes que trabajan en las tareas de este proyecto, después del prompt del sistema de Vibe Kanban y antes del prompt del agente (ambos en Configuración → Agentes).",
+          "placeholder": "p. ej. Usa pnpm, no npm. Ejecuta las pruebas antes de hacer commit."
         }
       },
       "save": {
@@ -486,6 +491,33 @@
         "unsavedChanges": "Tienes cambios sin guardar",
         "discard": "Descartar",
         "confirmSwitch": "Tienes cambios sin guardar. ¿Estás seguro de que quieres cambiar de repositorio? Tus cambios se perderán."
+      }
+    },
+    "prompts": {
+      "modified": "Modificado",
+      "resetToDefault": "Restablecer valor predeterminado",
+      "variables": {
+        "title": "Variables",
+        "description": "Se rellenan en cada ejecución. Haz clic en una para insertarla en el cursor.",
+        "unknown": "No es una variable, así que se envía al agente tal cual: {{names}}"
+      },
+      "instructions": {
+        "title": "Instrucciones de los agentes",
+        "description": "Instrucciones permanentes que reciben los agentes de código junto con el prompt de cada tarea. Se combinan en este orden: el prompt del sistema de Vibe Kanban, el prompt del proyecto (en la configuración del proyecto) y el prompt del agente. Claude Code las recibe en su prompt del sistema en cada mensaje; los demás agentes, al comienzo de cada conversación nueva.",
+        "saved": "Instrucciones de los agentes guardadas.",
+        "error": "No se pudieron guardar las instrucciones de los agentes.",
+        "unsavedChanges": "• Tienes cambios sin guardar",
+        "discard": "Descartar",
+        "save": "Guardar instrucciones"
+      },
+      "vkSystemPrompt": {
+        "label": "Prompt del sistema de Vibe Kanban",
+        "helper": "Se da a todos los agentes en todos los proyectos. El texto predeterminado describe las herramientas de Vibe Kanban; si lo editas, se conserva tu texto y dejas de recibir los cambios del predeterminado. Déjalo vacío para no dar instrucciones de Vibe Kanban a los agentes."
+      },
+      "agentPrompt": {
+        "agentLabel": "Agente",
+        "label": "Prompt de {{agent}}",
+        "helper": "Se aplica a todas las variantes de {{agent}}."
       }
     }
   },

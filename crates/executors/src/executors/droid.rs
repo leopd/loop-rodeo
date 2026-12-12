@@ -12,7 +12,7 @@ use workspace_utils::msg_store::MsgStore;
 use crate::{
     command::{CommandBuildError, CommandBuilder, CommandParts},
     env::ExecutionEnv,
-    executors::{AppendPrompt, ExecutorError, SpawnedChild, StandardCodingAgentExecutor},
+    executors::{ExecutorError, SpawnedChild, StandardCodingAgentExecutor},
     logs::utils::EntryIndexProvider,
 };
 
@@ -54,9 +54,6 @@ pub enum ReasoningEffortLevel {
 /// Droid executor configuration
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
 pub struct Droid {
-    #[serde(default)]
-    pub append_prompt: AppendPrompt,
-
     #[serde(default = "default_autonomy")]
     #[schemars(
         title = "Autonomy Level",
@@ -147,9 +144,9 @@ impl StandardCodingAgentExecutor for Droid {
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
         let droid_command = self.build_command_builder()?.build_initial()?;
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
-        spawn_droid(droid_command, &combined_prompt, current_dir, env, &self.cmd).await
+        spawn_droid(droid_command, &prompt, current_dir, env, &self.cmd).await
     }
 
     async fn spawn_follow_up(
@@ -168,9 +165,9 @@ impl StandardCodingAgentExecutor for Droid {
         let continue_cmd = self
             .build_command_builder()?
             .build_follow_up(&["--session-id".to_string(), forked_session_id.clone()])?;
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
+        let prompt = prompt.to_string();
 
-        spawn_droid(continue_cmd, &combined_prompt, current_dir, env, &self.cmd).await
+        spawn_droid(continue_cmd, &prompt, current_dir, env, &self.cmd).await
     }
 
     fn normalize_logs(&self, msg_store: Arc<MsgStore>, current_dir: &Path) {

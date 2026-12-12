@@ -80,13 +80,14 @@ impl Executable for ReviewRequest {
             );
         }
 
+        // A review in a fresh session is that session's first message.
+        let prompt = if self.session_id.is_some() || agent.delivers_system_prompt() {
+            self.prompt.clone()
+        } else {
+            env.first_message(&self.prompt)
+        };
         agent
-            .spawn_review(
-                &effective_dir,
-                &self.prompt,
-                self.session_id.as_deref(),
-                env,
-            )
+            .spawn_review(&effective_dir, &prompt, self.session_id.as_deref(), env)
             .await
     }
 }

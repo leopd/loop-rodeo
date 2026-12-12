@@ -129,10 +129,8 @@ impl Codex {
             Some(_) => self.build_command_builder()?.build_follow_up(&[])?,
             None => self.build_command_builder()?.build_initial()?,
         };
-        let combined_prompt = self.append_prompt.combine_prompt(prompt);
-        let action = super::CodexSessionAction::Chat {
-            prompt: combined_prompt,
-        };
+        let prompt = prompt.to_string();
+        let action = super::CodexSessionAction::Chat { prompt };
         self.spawn_inner(current_dir, command_parts, action, session_id, env)
             .await
     }

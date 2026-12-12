@@ -5,7 +5,6 @@ use command_group::AsyncGroupChild;
 use enum_dispatch::enum_dispatch;
 use futures::stream::BoxStream;
 use futures_io::Error as FuturesIoError;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::Type;
 use strum_macros::{Display, EnumDiscriminants, EnumString, VariantNames};
@@ -259,6 +258,14 @@ impl AvailabilityInfo {
 pub trait StandardCodingAgentExecutor {
     fn use_approvals(&mut self, _approvals: Arc<dyn ExecutorApprovalService>) {}
 
+    /// Whether this agent puts `ExecutionEnv::system_prompt` into its own
+    /// system prompt, on every launch including follow-ups. Agents that don't
+    /// get it in front of a session's first message instead
+    /// (`ExecutionEnv::first_message`), which the spawn actions handle.
+    fn delivers_system_prompt(&self) -> bool {
+        false
+    }
+
     async fn available_slash_commands(
         &self,
         _workdir: &Path,
@@ -407,29 +414,6 @@ impl From<AsyncGroupChild> for SpawnedChild {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS, JsonSchema)]
-#[serde(transparent)]
-#[schemars(
-    title = "Append Prompt",
-    description = "Extra text appended to the prompt",
-    extend("format" = "textarea")
-)]
-#[derive(Default)]
-pub struct AppendPrompt(pub Option<String>);
-
-impl AppendPrompt {
-    pub fn get(&self) -> Option<String> {
-        self.0.clone()
-    }
-
-    pub fn combine_prompt(&self, prompt: &str) -> String {
-        match self {
-            AppendPrompt(Some(value)) => format!("{prompt}{value}"),
-            AppendPrompt(None) => prompt.to_string(),
-        }
-    }
-}
-
 pub fn build_review_prompt(
     context: Option<&[RepoReviewContext]>,
     additional_prompt: Option<&str>,
@@ -463,6 +447,24 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+
+    #[test]
+    fn only_claude_code_delivers_the_system_prompt_itself() {
+        // Every other agent relies on the spawn actions putting it in front of
+        // the first message; claiming to deliver it without doing so would
+        // silently drop the user's instructions.
+        let profiles = crate::profile::ExecutorConfigs::from_defaults();
+        for executor in profiles.executors.keys() {
+            let agent = profiles
+                .get_coding_agent(&crate::profile::ExecutorProfileId::new(*executor))
+                .unwrap();
+            assert_eq!(
+                agent.delivers_system_prompt(),
+                *executor == BaseCodingAgent::ClaudeCode,
+                "{executor}"
+            );
+        }
+    }
 
     #[test]
     fn test_cursor_agent_deserialization() {

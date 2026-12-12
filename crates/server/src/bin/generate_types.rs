@@ -1,7 +1,10 @@
 use std::{collections::HashMap, env, fs, path::Path};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
-use services::services::config::{DEFAULT_COMMIT_REMINDER_PROMPT, DEFAULT_PR_DESCRIPTION_PROMPT};
+use services::services::{
+    agent_prompt::{DEFAULT_VK_SYSTEM_PROMPT, PROMPT_VARIABLES},
+    config::{DEFAULT_COMMIT_REMINDER_PROMPT, DEFAULT_PR_DESCRIPTION_PROMPT},
+};
 use ts_rs::TS;
 
 fn generate_types_content() -> String {
@@ -34,6 +37,7 @@ fn generate_types_content() -> String {
         db::models::task::CreateTask::decl(),
         db::models::task::UpdateTask::decl(),
         db::models::task::ReorderTask::decl(),
+        services::services::agent_prompt::PromptVariable::decl(),
         db::models::scratch::DraftFollowUpData::decl(),
         db::models::scratch::DraftWorkspaceData::decl(),
         db::models::scratch::DraftWorkspaceLinkedIssue::decl(),
@@ -217,7 +221,6 @@ fn generate_types_content() -> String {
         executors::executors::droid::Droid::decl(),
         executors::executors::droid::Autonomy::decl(),
         executors::executors::droid::ReasoningEffortLevel::decl(),
-        executors::executors::AppendPrompt::decl(),
         executors::actions::coding_agent_initial::CodingAgentInitialRequest::decl(),
         executors::actions::coding_agent_follow_up::CodingAgentFollowUpRequest::decl(),
         executors::actions::review::ReviewRequest::decl(),
@@ -253,9 +256,11 @@ fn generate_types_content() -> String {
 
     // Append exported constants
     let constants = format!(
-        "export const DEFAULT_PR_DESCRIPTION_PROMPT = {};\n\nexport const DEFAULT_COMMIT_REMINDER_PROMPT = {};",
+        "export const DEFAULT_PR_DESCRIPTION_PROMPT = {};\n\nexport const DEFAULT_COMMIT_REMINDER_PROMPT = {};\n\nexport const DEFAULT_VK_SYSTEM_PROMPT = {};\n\nexport const PROMPT_VARIABLES: PromptVariable[] = {};",
         serde_json::to_string(DEFAULT_PR_DESCRIPTION_PROMPT).unwrap(),
-        serde_json::to_string(DEFAULT_COMMIT_REMINDER_PROMPT).unwrap()
+        serde_json::to_string(DEFAULT_COMMIT_REMINDER_PROMPT).unwrap(),
+        serde_json::to_string(DEFAULT_VK_SYSTEM_PROMPT).unwrap(),
+        serde_json::to_string_pretty(PROMPT_VARIABLES).unwrap()
     );
 
     format!("{HEADER}\n\n{body}\n\n{constants}")
