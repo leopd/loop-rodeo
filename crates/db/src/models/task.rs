@@ -47,6 +47,9 @@ pub struct TaskWithAttemptStatus {
     /// A follow-up message is scheduled to be sent to one of the task's sessions.
     pub has_scheduled_follow_up: bool,
     pub executor: String,
+    /// When a coding agent last started or finished a run on any of the
+    /// task's attempts. None if no agent has ever run.
+    pub last_activity_at: Option<DateTime<Utc>>,
 }
 
 impl std::ops::Deref for TaskWithAttemptStatus {
@@ -247,7 +250,17 @@ impl Task {
       WHERE w.task_id = t.id
      ORDER BY s.created_at DESC
       LIMIT 1
-    )                               AS "executor!: String"
+    )                               AS "executor!: String",
+
+  -- completed_at is written by Rust (RFC 3339) and started_at by SQLite's
+  -- default ('YYYY-MM-DD HH:MM:SS.SSS'), so they only compare as julianday.
+  ( SELECT datetime(MAX(julianday(COALESCE(ep.completed_at, ep.started_at))), 'subsec')
+      FROM workspaces w
+      JOIN sessions s ON s.workspace_id = w.id
+      JOIN execution_processes ep ON ep.session_id = s.id
+     WHERE w.task_id      = t.id
+       AND ep.run_reason  = 'codingagent'
+  )                               AS "last_activity_at: DateTime<Utc>"
 
 FROM tasks t
 WHERE t.project_id = $1
@@ -275,6 +288,7 @@ ORDER BY t.created_at DESC"#,
                 last_attempt_failed: rec.last_attempt_failed != 0,
                 has_scheduled_follow_up: rec.has_scheduled_follow_up != 0,
                 executor: rec.executor,
+                last_activity_at: rec.last_activity_at,
             })
             .collect();
 
@@ -1138,6 +1152,75 @@ mod tests {
             .await
             .unwrap();
         assert!(stamp(a).await > original);
+    }
+
+    #[tokio::test]
+    async fn last_activity_is_the_latest_coding_agent_start_or_finish() {
+        use chrono::TimeZone;
+
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let idle = create(&pool, project_id, TaskStatus::Todo).await;
+        let active = create(&pool, project_id, TaskStatus::InProgress).await;
+
+        let session_id = Uuid::new_v4();
+        let workspace_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO workspaces (id, task_id, branch) VALUES ($1, $2, 'b')")
+            .bind(workspace_id)
+            .bind(active)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO sessions (id, workspace_id) VALUES ($1, $2)")
+            .bind(session_id)
+            .bind(workspace_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let process = |run_reason: &'static str, started_at: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let id = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO execution_processes (id, session_id, run_reason, started_at)
+                     VALUES ($1, $2, $3, $4)",
+                )
+                .bind(id)
+                .bind(session_id)
+                .bind(run_reason)
+                .bind(started_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+                id
+            }
+        };
+
+        // A finished run. completed_at goes through the same Rust encoding as
+        // ExecutionProcess::update_completion, which is RFC 3339 ("...T10:00"),
+        // and so sorts after SQLite's "... 11:00" as a string.
+        let finished = process("codingagent", "2026-06-01 09:00:00.000").await;
+        sqlx::query("UPDATE execution_processes SET completed_at = $2 WHERE id = $1")
+            .bind(finished)
+            .bind(Utc.with_ymd_and_hms(2026, 6, 1, 10, 0, 0).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        // A later run, still going, counts from when it started.
+        process("codingagent", "2026-06-01 11:00:00.000").await;
+        // Not agent activity.
+        process("devserver", "2026-06-01 12:00:00.000").await;
+
+        let tasks = Task::find_by_project_id_with_attempt_status(&pool, project_id)
+            .await
+            .unwrap();
+        let last_activity = |id| tasks.iter().find(|t| t.id == id).unwrap().last_activity_at;
+
+        assert_eq!(last_activity(idle), None);
+        assert_eq!(
+            last_activity(active),
+            Some(Utc.with_ymd_and_hms(2026, 6, 1, 11, 0, 0).unwrap())
+        );
     }
 
     #[tokio::test]

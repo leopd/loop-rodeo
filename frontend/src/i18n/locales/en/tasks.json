@@ -278,7 +278,11 @@
       "collapse": "Collapse response",
       "expand": "Expand response",
       "hidden_one": "{{count}} entry hidden",
-      "hidden_other": "{{count}} entries hidden"
+      "hidden_other": "{{count}} entries hidden",
+      "completed": "Finished {{ago}} · took {{duration}}",
+      "failed": "Failed {{ago}} · ran {{duration}}",
+      "killed": "Stopped {{ago}} · ran {{duration}}",
+      "runningFor": "Running for {{duration}}"
     },
     "executors": "Executors",
     "saveAsDefault": "Save as default",

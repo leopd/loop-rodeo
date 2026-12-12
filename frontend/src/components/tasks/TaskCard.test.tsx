@@ -171,6 +171,53 @@ describe('TaskCard', () => {
     ).toBeNull();
   });
 
+  describe('last activity', () => {
+    const lastActive = () => cardEl().querySelector('time');
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('shows how long ago an agent last ran, with the exact time on hover', () => {
+      vi.useFakeTimers({ now: new Date('2026-06-01T12:00:00Z') });
+      renderCard(makeTask({ last_activity_at: '2026-06-01T11:55:00Z' }));
+
+      expect(lastActive()?.textContent).toBe('5m ago');
+      expect(lastActive()?.getAttribute('dateTime')).toBe(
+        '2026-06-01T11:55:00Z'
+      );
+      expect(lastActive()?.getAttribute('title')).toBeTruthy();
+    });
+
+    it('keeps the label current as time passes', () => {
+      vi.useFakeTimers({ now: new Date('2026-06-01T12:00:00Z') });
+      renderCard(makeTask({ last_activity_at: '2026-06-01T11:55:00Z' }));
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(lastActive()?.textContent).toBe('6m ago');
+    });
+
+    it('is absent for a task no agent has worked on', () => {
+      renderCard(makeTask({ last_activity_at: null }));
+
+      expect(lastActive()).toBeNull();
+    });
+
+    it('is hidden while an agent is running', () => {
+      renderCard(
+        makeTask({
+          last_activity_at: '2026-06-01T11:55:00Z',
+          has_in_progress_attempt: true,
+        })
+      );
+
+      expect(lastActive()).toBeNull();
+    });
+  });
+
   describe('parent link', () => {
     const child = () =>
       makeTask({ id: 'child', parent_workspace_id: 'parent-ws' });

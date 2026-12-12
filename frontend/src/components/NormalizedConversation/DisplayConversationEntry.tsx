@@ -36,6 +36,7 @@ import RawLogText from '../common/RawLogText';
 import UserMessage from './UserMessage';
 import PendingApprovalEntry from './PendingApprovalEntry';
 import { NextActionCard } from './NextActionCard';
+import { RunningFor } from './TurnTiming';
 import { cn } from '@/lib/utils';
 import { useRetryUi } from '@/contexts/RetryUiContext';
 import { Button } from '@/components/ui/button';
@@ -1055,6 +1056,7 @@ function DisplayConversationEntry({
     return (
       <div className="px-4 py-2 text-sm">
         <LoadingCard />
+        {executionProcessId && <RunningFor processId={executionProcessId} />}
       </div>
     );
   }

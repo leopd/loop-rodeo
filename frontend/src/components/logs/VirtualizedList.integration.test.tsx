@@ -29,6 +29,9 @@ const processes = { current: [] as ExecutionProcess[] };
 vi.mock('@/contexts/ExecutionProcessesContext', () => ({
   useExecutionProcessesContext: () => ({
     executionProcessesVisible: processes.current,
+    executionProcessesByIdAll: Object.fromEntries(
+      processes.current.map((p) => [p.id, p])
+    ),
   }),
 }));
 
@@ -473,6 +476,67 @@ describe('leaving a conversation whose agent is still running', () => {
     // The latest turn — the one being worked on — is open, the older one shut.
     expect(shownReplies()).toEqual(['R working 1', 'R working 2']);
     expect(caret('R prompt 1')!.textContent).toBe('2 hidden');
+  });
+});
+
+describe('when each turn ended', () => {
+  /**
+   * Prompts, replies and turn-end times, in the order they appear on screen.
+   * Only the turn-end marker renders a bare `<time>` in this harness.
+   */
+  const screenOrder = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-prompt], [data-reply], time'
+      ),
+    ].map(
+      (el) =>
+        el.dataset.prompt ??
+        el.dataset.reply ??
+        `ended ${el.getAttribute('dateTime')}`
+    );
+
+  it('marks the end of each finished turn where it is shown', async () => {
+    const list = finishedConversation('T', 2, 2);
+    list.push(
+      makeProcess('T-live', 'T prompt 3', 5, ExecutionProcessStatus.running)
+    );
+    processes.current = list;
+    render(<Panel attempt={attemptFor('attempt-t')} />);
+    await openConversation(3);
+    await waitFor(() => expect(liveStreams.has('T-live')).toBe(true));
+    act(() =>
+      liveStreams.get('T-live')!.opts.onEntries?.([reply('T working')])
+    );
+
+    // The older turns open collapsed, so each ends at its prompt; the turn
+    // still running hasn't ended at all.
+    await waitFor(() =>
+      expect(screenOrder()).toEqual([
+        'T prompt 1',
+        'ended 2026-01-01T00:00:30Z',
+        'T prompt 2',
+        'ended 2026-01-01T00:01:30Z',
+        'T prompt 3',
+        'T working',
+      ])
+    );
+
+    // Expanding a turn moves its end below the response.
+    act(() => caret('T prompt 2')!.click());
+
+    await waitFor(() =>
+      expect(screenOrder()).toEqual([
+        'T prompt 1',
+        'ended 2026-01-01T00:00:30Z',
+        'T prompt 2',
+        'T answer 2.1',
+        'T answer 2.2',
+        'ended 2026-01-01T00:01:30Z',
+        'T prompt 3',
+        'T working',
+      ])
+    );
   });
 });
 

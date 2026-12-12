@@ -268,6 +268,77 @@ describe('buildConversationView turns', () => {
   });
 });
 
+describe('buildConversationView turnEnds', () => {
+  /** A prompt run by its own execution process, as each follow-up is. */
+  const promptIn = (key: string, processId: string): PatchTypeWithKey => ({
+    ...prompt(key),
+    executionProcessId: processId,
+  });
+
+  const endsOf = (entries: PatchTypeWithKey[], policy = expanded) =>
+    Object.fromEntries(buildConversationView(entries, policy).turnEnds);
+
+  const conversation = [
+    stdout('s1'),
+    promptIn('u1', 'p1'),
+    reply('a1'),
+    reply('a2'),
+    promptIn('u2', 'p2'),
+    reply('b1'),
+    entry('next', 'next_action'),
+  ];
+
+  it("ends each turn at its last response, with the prompt's process", () => {
+    expect(endsOf(conversation)).toEqual({ a2: 'p1', b1: 'p2' });
+  });
+
+  it('ends a collapsed turn at its prompt', () => {
+    expect(endsOf(conversation, latestOnly)).toEqual({ u1: 'p1', b1: 'p2' });
+  });
+
+  it('ends a turn with no response yet at its prompt', () => {
+    expect(endsOf([promptIn('u1', 'p1')])).toEqual({ u1: 'p1' });
+  });
+
+  it('ignores the turn-status rows after the last turn', () => {
+    const running = [
+      promptIn('u1', 'p1'),
+      reply('a1'),
+      entry('p1:loading', 'loading'),
+    ];
+
+    expect(endsOf(running)).toEqual({ a1: 'p1' });
+  });
+
+  it('does not end a turn on a row that renders nothing', () => {
+    expect(
+      endsOf([
+        promptIn('u1', 'p1'),
+        reply('a1'),
+        entry('t1', 'token_usage_info'),
+      ])
+    ).toEqual({ a1: 'p1' });
+  });
+
+  it('ends a collapsed turn at a question still waiting on the user', () => {
+    const blocked = [
+      promptIn('u1', 'p1'),
+      reply('a1'),
+      question('q1', 'pending_approval'),
+      promptIn('u2', 'p2'),
+    ];
+
+    expect(endsOf(blocked, withOverrides({ u1: true }))).toEqual({
+      q1: 'p1',
+      u2: 'p2',
+    });
+  });
+
+  it('has no ends before the first prompt', () => {
+    expect(endsOf([stdout('s1'), reply('a1')])).toEqual({});
+  });
+});
+
 describe('buildConversationView rows', () => {
   const conversation = [
     stdout('s1'),

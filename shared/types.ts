@@ -97,7 +97,12 @@ export type TaskWithAttemptStatus = { has_in_progress_attempt: boolean, last_att
 /**
  * A follow-up message is scheduled to be sent to one of the task's sessions.
  */
-has_scheduled_follow_up: boolean, executor: string, id: string, project_id: string, title: string, description: string | null, status: TaskStatus, parent_workspace_id: string | null, 
+has_scheduled_follow_up: boolean, executor: string, 
+/**
+ * When a coding agent last started or finished a run on any of the
+ * task's attempts. None if no agent has ever run.
+ */
+last_activity_at: string | null, id: string, project_id: string, title: string, description: string | null, status: TaskStatus, parent_workspace_id: string | null, 
 /**
  * Order within the task's kanban column, lowest at the top. Only
  * comparable between tasks with the same project and status.

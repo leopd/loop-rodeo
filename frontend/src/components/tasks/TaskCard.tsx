@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useNavigateWithSearch } from '@/hooks';
 import { paths } from '@/lib/paths';
 import { attemptsApi } from '@/lib/api';
+import { RelativeTime } from '@/components/common/RelativeTime';
 import { TaskCardHeader } from './TaskCardHeader';
 import { useTranslation } from 'react-i18next';
 
@@ -124,6 +125,14 @@ export function TaskCard({
               ? `${task.description.substring(0, 130)}...`
               : task.description}
           </p>
+        )}
+        {/* While an agent is running the spinner says it all: the task is
+            active now, not as of the run's start. */}
+        {task.last_activity_at && !task.has_in_progress_attempt && (
+          <RelativeTime
+            date={task.last_activity_at}
+            className="text-xs text-muted-foreground"
+          />
         )}
       </div>
     </KanbanCard>

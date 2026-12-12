@@ -16,17 +16,35 @@ const NO_TURNS: ReadonlyMap<string, TurnView> = new Map();
 const TurnCollapseContext =
   createContext<ReadonlyMap<string, TurnView>>(NO_TURNS);
 
+const NO_TURN_ENDS: ReadonlyMap<string, string> = new Map();
+
+const TurnEndsContext =
+  createContext<ReadonlyMap<string, string>>(NO_TURN_ENDS);
+
 export const TurnCollapseProvider = ({
   turns,
+  turnEnds,
   children,
 }: {
   turns: ReadonlyMap<string, TurnView> | undefined;
+  /** See `ConversationView.turnEnds`. */
+  turnEnds?: ReadonlyMap<string, string>;
   children: ReactNode;
 }) => (
   <TurnCollapseContext.Provider value={turns ?? NO_TURNS}>
-    {children}
+    <TurnEndsContext.Provider value={turnEnds ?? NO_TURN_ENDS}>
+      {children}
+    </TurnEndsContext.Provider>
   </TurnCollapseContext.Provider>
 );
+
+/**
+ * The execution process of the turn that ends at row `rowKey`, or undefined
+ * if a turn doesn't end there.
+ */
+export function useTurnEndingAt(rowKey: string): string | undefined {
+  return useContext(TurnEndsContext).get(rowKey);
+}
 
 /** Per-turn state for the toggle rendered on a user message. */
 export function useTurnCollapse(key: string | undefined) {

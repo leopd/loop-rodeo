@@ -941,6 +941,7 @@ export const Actions = {
           last_attempt_failed: false,
           has_scheduled_follow_up: false,
           executor: '',
+          last_activity_at: null,
         },
         repoId,
         targetBranch: repo?.target_branch,

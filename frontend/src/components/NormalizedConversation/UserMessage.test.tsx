@@ -33,6 +33,17 @@ vi.mock('@/hooks/useAttemptExecution', () => ({
 
 vi.mock('./RetryEditorInline', () => ({ RetryEditorInline: () => null }));
 
+vi.mock('@/contexts/ExecutionProcessesContext', () => ({
+  useExecutionProcessesContext: () => ({
+    executionProcessesByIdAll: {
+      p1: {
+        id: 'p1',
+        started_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+      },
+    },
+  }),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, opts?: { count?: number }) =>
@@ -172,5 +183,33 @@ describe('UserMessage collapse toggle', () => {
     renderPrompt([shut('u1', 4)], { content: 'find the bug', turnKey: 'u1' });
 
     expect(screen.getByTestId('prompt-body').textContent).toBe('find the bug');
+  });
+});
+
+describe('UserMessage send time', () => {
+  const sentAt = () => document.querySelector('time');
+
+  it('shows when the prompt was sent, next to the toggle', () => {
+    render(
+      <TurnCollapseProvider turns={new Map([['u1', open('u1', 4)]])}>
+        <UserMessage content="hello" turnKey="u1" executionProcessId="p1" />
+      </TurnCollapseProvider>
+    );
+
+    expect(sentAt()?.textContent).toBe('5m ago');
+    expect(toggle()).not.toBeNull();
+  });
+
+  it('shows it for a prompt with nothing to collapse', () => {
+    render(<UserMessage content="hello" executionProcessId="p1" />);
+
+    expect(sentAt()?.textContent).toBe('5m ago');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('shows nothing without a process to date it by', () => {
+    renderPrompt([open('u1', 4)]);
+
+    expect(sentAt()).toBeNull();
   });
 });

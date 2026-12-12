@@ -230,6 +230,7 @@ pub async fn create_task_and_start(
         last_attempt_failed: false,
         has_scheduled_follow_up: false,
         executor: payload.executor_profile_id.executor.to_string(),
+        last_activity_at: None,
     })))
 }
 

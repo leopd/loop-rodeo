@@ -9,6 +9,7 @@ import { useRetryUi } from '@/contexts/RetryUiContext';
 import { useAttemptExecution } from '@/hooks/useAttemptExecution';
 import { useTurnCollapse } from '@/contexts/TurnCollapseContext';
 import { RetryEditorInline } from './RetryEditorInline';
+import { PromptTime } from './TurnTiming';
 
 const UserMessage = ({
   content,
@@ -64,28 +65,35 @@ const UserMessage = ({
   return (
     <div className={`py-2 ${greyed ? 'opacity-50 pointer-events-none' : ''}`}>
       <div className="bg-background px-4 py-2 text-sm">
-        {isCollapsible && !showRetryEditor && (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={toggle}
-              className="group flex items-center gap-1 -mr-1 px-1 py-0.5 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              aria-expanded={!collapsed}
-              title={
-                collapsed
-                  ? t('conversation.turn.expand')
-                  : t('conversation.turn.collapse')
-              }
-            >
-              {collapsed ? (
-                <>
-                  <ChevronRight className="h-3 w-3" />
-                  {t('conversation.turn.hidden', { count: hiddenCount })}
-                </>
-              ) : (
-                <ChevronDown className="h-3 w-3 opacity-50 group-hover:opacity-100" />
-              )}
-            </button>
+        {(executionProcessId || (isCollapsible && !showRetryEditor)) && (
+          <div className="flex items-center justify-between gap-2">
+            {executionProcessId ? (
+              <PromptTime processId={executionProcessId} />
+            ) : (
+              <span />
+            )}
+            {isCollapsible && !showRetryEditor && (
+              <button
+                type="button"
+                onClick={toggle}
+                className="group flex items-center gap-1 -mr-1 px-1 py-0.5 rounded text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                aria-expanded={!collapsed}
+                title={
+                  collapsed
+                    ? t('conversation.turn.expand')
+                    : t('conversation.turn.collapse')
+                }
+              >
+                {collapsed ? (
+                  <>
+                    <ChevronRight className="h-3 w-3" />
+                    {t('conversation.turn.hidden', { count: hiddenCount })}
+                  </>
+                ) : (
+                  <ChevronDown className="h-3 w-3 opacity-50 group-hover:opacity-100" />
+                )}
+              </button>
+            )}
           </div>
         )}
         <div className="py-3">

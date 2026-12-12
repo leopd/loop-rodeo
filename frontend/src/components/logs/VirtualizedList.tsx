@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import DisplayConversationEntry from '../NormalizedConversation/DisplayConversationEntry';
+import { TurnEnd } from '../NormalizedConversation/TurnTiming';
 import { useEntries } from '@/contexts/EntriesContext';
 import {
   AddEntryType,
@@ -72,12 +73,28 @@ const StayAtBottom: ScrollModifier = {
 interface Shown {
   list: DataWithScrollModifier<PatchTypeWithKey>;
   turns: Map<string, TurnView>;
+  turnEnds: Map<string, string>;
 }
 
 const ItemContent: VirtuosoMessageListProps<
   PatchTypeWithKey,
   MessageListContext
 >['ItemContent'] = ({ data, context }) => {
+  return (
+    <>
+      <EntryContent data={data} context={context} />
+      <TurnEnd rowKey={data.patchKey} />
+    </>
+  );
+};
+
+const EntryContent = ({
+  data,
+  context,
+}: {
+  data: PatchTypeWithKey;
+  context: MessageListContext | undefined;
+}) => {
   const attempt = context?.attempt;
   const task = context?.task;
 
@@ -140,6 +157,7 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
       setShown({
         list: { data: view.data, scrollModifier },
         turns: view.turns,
+        turnEnds: view.turnEnds,
       });
       useTurnCollapseStore.getState().describe(attemptId, {
         hasTurns: hasCollapsibleTurns(view),
@@ -369,7 +387,7 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
 
   return (
     <ApprovalFormProvider>
-      <TurnCollapseProvider turns={shown?.turns}>
+      <TurnCollapseProvider turns={shown?.turns} turnEnds={shown?.turnEnds}>
         <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
           ref={messageListRef}
           className="flex-1"

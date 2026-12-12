@@ -85,6 +85,13 @@ export interface ConversationView {
   turns: Map<string, TurnView>;
   /** The prompt of the latest turn, or null before the first prompt. */
   lastTurnKey: string | null;
+  /**
+   * Where each turn ends on screen: the patchKey of the last row it renders
+   * (just the prompt, if collapsed), mapped to the execution process that ran
+   * the prompt. The turn-status rows that follow don't count; they belong to
+   * the attempt, not the turn.
+   */
+  turnEnds: Map<string, string>;
 }
 
 export const isTurnCollapsed = (
@@ -115,6 +122,12 @@ export const buildConversationView = (
   const turns = new Map<string, TurnView>();
   const data: PatchTypeWithKey[] = [];
   let turn: TurnView | null = null;
+  // The last row shown for the current turn, and the process its prompt ran.
+  let turnEnd: { key: string; processId: string } | null = null;
+  const turnEnds = new Map<string, string>();
+  const endTurn = () => {
+    if (turnEnd) turnEnds.set(turnEnd.key, turnEnd.processId);
+  };
 
   for (const entry of entries) {
     if (isUserMessage(entry)) {
@@ -130,17 +143,28 @@ export const buildConversationView = (
       };
       turns.set(key, turn);
       data.push(entry);
+      endTurn();
+      turnEnd = { key, processId: entry.executionProcessId };
       continue;
     }
-    if (!turn || isPinnedOpen(entry) || isTurnStatus(entry)) {
+    if (!turn || isTurnStatus(entry)) {
       data.push(entry);
       continue;
     }
+    if (isPinnedOpen(entry)) {
+      data.push(entry);
+      if (turnEnd) turnEnd.key = entry.patchKey;
+      continue;
+    }
     if (!isInvisible(entry)) turn.hiddenCount++;
-    if (!turn.collapsed) data.push(entry);
+    if (!turn.collapsed) {
+      data.push(entry);
+      if (turnEnd && !isInvisible(entry)) turnEnd.key = entry.patchKey;
+    }
   }
+  endTurn();
 
-  return { data, turns, lastTurnKey };
+  return { data, turns, lastTurnKey, turnEnds };
 };
 
 /** Whether the conversation has any response a collapse would hide. */

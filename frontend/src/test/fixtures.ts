@@ -19,6 +19,7 @@ export function makeTask(
     last_attempt_failed: false,
     has_scheduled_follow_up: false,
     executor: 'CLAUDE_CODE',
+    last_activity_at: null,
     ...overrides,
   };
 }
