@@ -86,10 +86,11 @@ export interface ConversationView {
   /** The prompt of the latest turn, or null before the first prompt. */
   lastTurnKey: string | null;
   /**
-   * Where each turn ends on screen: the patchKey of the last row it renders
-   * (just the prompt, if collapsed), mapped to the execution process that ran
-   * the prompt. The turn-status rows that follow don't count; they belong to
-   * the attempt, not the turn.
+   * Where each expanded turn ends on screen: the patchKey of the last row it
+   * renders, mapped to the execution process that ran the prompt. The
+   * turn-status rows that follow don't count; they belong to the attempt, not
+   * the turn. Collapsed turns have no entry: their end is hidden along with
+   * the response.
    */
   turnEnds: Map<string, string>;
 }
@@ -144,7 +145,9 @@ export const buildConversationView = (
       turns.set(key, turn);
       data.push(entry);
       endTurn();
-      turnEnd = { key, processId: entry.executionProcessId };
+      turnEnd = turn.collapsed
+        ? null
+        : { key, processId: entry.executionProcessId };
       continue;
     }
     if (!turn || isTurnStatus(entry)) {

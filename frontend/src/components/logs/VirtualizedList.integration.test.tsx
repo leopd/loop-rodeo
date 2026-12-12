@@ -509,30 +509,39 @@ describe('when each turn ended', () => {
       liveStreams.get('T-live')!.opts.onEntries?.([reply('T working')])
     );
 
-    // The older turns open collapsed, so each ends at its prompt; the turn
-    // still running hasn't ended at all.
+    // The older turns open collapsed, which hides when they ended along with
+    // their responses; the turn still running hasn't ended at all.
     await waitFor(() =>
       expect(screenOrder()).toEqual([
         'T prompt 1',
-        'ended 2026-01-01T00:00:30Z',
         'T prompt 2',
+        'T prompt 3',
+        'T working',
+      ])
+    );
+
+    // Expanding a turn shows its end below the response.
+    act(() => caret('T prompt 2')!.click());
+
+    await waitFor(() =>
+      expect(screenOrder()).toEqual([
+        'T prompt 1',
+        'T prompt 2',
+        'T answer 2.1',
+        'T answer 2.2',
         'ended 2026-01-01T00:01:30Z',
         'T prompt 3',
         'T working',
       ])
     );
 
-    // Expanding a turn moves its end below the response.
+    // Collapsing it again hides its end with the response.
     act(() => caret('T prompt 2')!.click());
 
     await waitFor(() =>
       expect(screenOrder()).toEqual([
         'T prompt 1',
-        'ended 2026-01-01T00:00:30Z',
         'T prompt 2',
-        'T answer 2.1',
-        'T answer 2.2',
-        'ended 2026-01-01T00:01:30Z',
         'T prompt 3',
         'T working',
       ])

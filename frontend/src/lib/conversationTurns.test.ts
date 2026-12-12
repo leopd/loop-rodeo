@@ -292,8 +292,8 @@ describe('buildConversationView turnEnds', () => {
     expect(endsOf(conversation)).toEqual({ a2: 'p1', b1: 'p2' });
   });
 
-  it('ends a collapsed turn at its prompt', () => {
-    expect(endsOf(conversation, latestOnly)).toEqual({ u1: 'p1', b1: 'p2' });
+  it('hides the end of a collapsed turn along with its response', () => {
+    expect(endsOf(conversation, latestOnly)).toEqual({ b1: 'p2' });
   });
 
   it('ends a turn with no response yet at its prompt', () => {
@@ -320,7 +320,7 @@ describe('buildConversationView turnEnds', () => {
     ).toEqual({ a1: 'p1' });
   });
 
-  it('ends a collapsed turn at a question still waiting on the user', () => {
+  it('hides the end of a collapsed turn that still shows a question', () => {
     const blocked = [
       promptIn('u1', 'p1'),
       reply('a1'),
@@ -329,7 +329,6 @@ describe('buildConversationView turnEnds', () => {
     ];
 
     expect(endsOf(blocked, withOverrides({ u1: true }))).toEqual({
-      q1: 'p1',
       u2: 'p2',
     });
   });
