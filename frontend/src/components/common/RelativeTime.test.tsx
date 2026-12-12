@@ -2,7 +2,10 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RelativeTime } from './RelativeTime';
-import { SHARED_NOW_INTERVAL_MS } from '@/hooks/useSharedNow';
+import { SHARED_NOW_INTERVAL_MS } from '@/hooks/useSharedServerNow';
+import { resetServerClockForTests } from '@/lib/serverClock';
+
+const SEVEN_HOURS = 7 * 60 * 60_000;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-06-01T12:00:00Z') });
@@ -11,6 +14,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetServerClockForTests();
 });
 
 describe('RelativeTime', () => {
@@ -48,5 +52,47 @@ describe('RelativeTime', () => {
     const { container } = render(<RelativeTime date="2026-06-01T11:55:00Z" />);
 
     expect(container.textContent).toBe('1h ago');
+  });
+
+  describe('when the server clock is wrong', () => {
+    // The browser says 12:00; the server's clock is seven hours fast, so it
+    // stamped something it did five minutes ago with 18:55.
+    const fiveMinutesAgoOnServer = '2026-06-01T18:55:00Z';
+
+    it('measures against the server clock, not the browser one', () => {
+      resetServerClockForTests(SEVEN_HOURS);
+
+      const { container } = render(
+        <RelativeTime date={fiveMinutesAgoOnServer} />
+      );
+
+      expect(container.textContent).toBe('5m ago');
+    });
+
+    it('shows the exact time on the browser clock', () => {
+      resetServerClockForTests(SEVEN_HOURS);
+
+      const { container } = render(
+        <RelativeTime date={fiveMinutesAgoOnServer} />
+      );
+
+      expect(container.querySelector('time')!.getAttribute('title')).toBe(
+        new Date('2026-06-01T11:55:00Z').toLocaleString(undefined, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      );
+    });
+
+    it('corrects itself as soon as the offset is measured', () => {
+      const { container } = render(
+        <RelativeTime date={fiveMinutesAgoOnServer} />
+      );
+      expect(container.textContent).toBe('just now');
+
+      act(() => resetServerClockForTests(SEVEN_HOURS));
+
+      expect(container.textContent).toBe('5m ago');
+    });
   });
 });

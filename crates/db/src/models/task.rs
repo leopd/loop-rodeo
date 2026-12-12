@@ -52,8 +52,8 @@ pub struct TaskWithAttemptStatus {
     /// A follow-up message is scheduled to be sent to one of the task's sessions.
     pub has_scheduled_follow_up: bool,
     pub executor: String,
-    /// When a coding agent last started or finished a run on any of the
-    /// task's attempts. None if no agent has ever run.
+    /// When the task's most recent coding agent run finished, or started if
+    /// it is still going. None if no agent has ever run.
     pub last_activity_at: Option<DateTime<Utc>>,
 }
 
@@ -261,7 +261,8 @@ impl Task {
       JOIN execution_processes ep ON ep.session_id = s.id
      WHERE w.task_id       = t.id
      AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')
-     ORDER BY ep.created_at DESC
+     -- Latest by insertion, not by clock: see last_activity_at.
+     ORDER BY ep.rowid DESC
      LIMIT 1
   ) IN ('failed','killed') THEN 1 ELSE 0 END
                                  AS "last_attempt_failed!: i64",
@@ -282,14 +283,17 @@ impl Task {
       LIMIT 1
     )                               AS "executor!: String",
 
-  -- completed_at is written by Rust (RFC 3339) and started_at by SQLite's
-  -- default ('YYYY-MM-DD HH:MM:SS.SSS'), so they only compare as julianday.
-  ( SELECT datetime(MAX(julianday(COALESCE(ep.completed_at, ep.started_at))), 'subsec')
+  -- The latest run is the last one inserted, not the one with the latest
+  -- timestamp: after the server's clock jumps forward and is then corrected,
+  -- runs stamped during the jump stay "latest" by time for hours.
+  ( SELECT COALESCE(ep.completed_at, ep.started_at)
       FROM workspaces w
       JOIN sessions s ON s.workspace_id = w.id
       JOIN execution_processes ep ON ep.session_id = s.id
      WHERE w.task_id      = t.id
        AND ep.run_reason  = 'codingagent'
+     ORDER BY ep.rowid DESC
+     LIMIT 1
   )                               AS "last_activity_at: DateTime<Utc>"
 
 FROM tasks t
@@ -1207,7 +1211,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn last_activity_is_the_latest_coding_agent_start_or_finish() {
+    async fn last_activity_is_the_latest_coding_agent_run_whatever_its_clock_said() {
         use chrono::TimeZone;
 
         let pool = migrated_pool().await;
@@ -1248,31 +1252,98 @@ mod tests {
             }
         };
 
-        // A finished run. completed_at goes through the same Rust encoding as
-        // ExecutionProcess::update_completion, which is RFC 3339 ("...T10:00"),
-        // and so sorts after SQLite's "... 11:00" as a string.
-        let finished = process("codingagent", "2026-06-01 09:00:00.000").await;
-        sqlx::query("UPDATE execution_processes SET completed_at = $2 WHERE id = $1")
-            .bind(finished)
-            .bind(Utc.with_ymd_and_hms(2026, 6, 1, 10, 0, 0).unwrap())
+        let complete = |id: Uuid, at: DateTime<Utc>| {
+            let pool = pool.clone();
+            async move {
+                // Bound from Rust, as ExecutionProcess::update_completion does.
+                sqlx::query("UPDATE execution_processes SET completed_at = $2 WHERE id = $1")
+                    .bind(id)
+                    .bind(at)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+        let last_activity = || {
+            let pool = pool.clone();
+            async move {
+                let tasks = Task::find_by_project_id_with_attempt_status(&pool, project_id)
+                    .await
+                    .unwrap();
+                let of = |id| tasks.iter().find(|t| t.id == id).unwrap().last_activity_at;
+                (of(idle), of(active))
+            }
+        };
+        let at = |h, m| Utc.with_ymd_and_hms(2026, 6, 1, h, m, 0).unwrap();
+
+        // A run stamped while the server's clock was seven hours fast.
+        let skewed = process("codingagent", "2026-06-01 16:00:00.000").await;
+        complete(skewed, at(16, 30)).await;
+        assert_eq!(last_activity().await, (None, Some(at(16, 30))));
+
+        // The clock is put right. A newer run is the latest activity even
+        // though its timestamps are earlier.
+        let corrected = process("codingagent", "2026-06-01 10:00:00.000").await;
+        assert_eq!(last_activity().await, (None, Some(at(10, 0))));
+        complete(corrected, at(10, 5)).await;
+        assert_eq!(last_activity().await, (None, Some(at(10, 5))));
+
+        // Not agent activity.
+        process("devserver", "2026-06-01 11:00:00.000").await;
+        assert_eq!(last_activity().await, (None, Some(at(10, 5))));
+    }
+
+    #[tokio::test]
+    async fn last_attempt_failed_follows_the_latest_run_whatever_its_clock_said() {
+        let pool = migrated_pool().await;
+        let project_id = seed_project(&pool).await;
+        let task_id = create(&pool, project_id, TaskStatus::InReview).await;
+        let workspace_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+        sqlx::query("INSERT INTO workspaces (id, task_id, branch) VALUES ($1, $2, 'b')")
+            .bind(workspace_id)
+            .bind(task_id)
             .execute(&pool)
             .await
             .unwrap();
-        // A later run, still going, counts from when it started.
-        process("codingagent", "2026-06-01 11:00:00.000").await;
-        // Not agent activity.
-        process("devserver", "2026-06-01 12:00:00.000").await;
-
-        let tasks = Task::find_by_project_id_with_attempt_status(&pool, project_id)
+        sqlx::query("INSERT INTO sessions (id, workspace_id) VALUES ($1, $2)")
+            .bind(session_id)
+            .bind(workspace_id)
+            .execute(&pool)
             .await
             .unwrap();
-        let last_activity = |id| tasks.iter().find(|t| t.id == id).unwrap().last_activity_at;
+        let run = |status: &'static str, created_at: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO execution_processes (id, session_id, run_reason, status, created_at)
+                     VALUES ($1, $2, 'codingagent', $3, $4)",
+                )
+                .bind(Uuid::new_v4())
+                .bind(session_id)
+                .bind(status)
+                .bind(created_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        let failed = || {
+            let pool = pool.clone();
+            async move {
+                Task::find_by_project_id_with_attempt_status(&pool, project_id)
+                    .await
+                    .unwrap()[0]
+                    .last_attempt_failed
+            }
+        };
 
-        assert_eq!(last_activity(idle), None);
-        assert_eq!(
-            last_activity(active),
-            Some(Utc.with_ymd_and_hms(2026, 6, 1, 11, 0, 0).unwrap())
-        );
+        // Failed while the clock was seven hours fast...
+        run("failed", "2026-06-01 16:00:00.000").await;
+        assert!(failed().await);
+        // ...then retried successfully once it was put right.
+        run("completed", "2026-06-01 10:00:00.000").await;
+        assert!(!failed().await);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-import { useSharedNow } from '@/hooks/useSharedNow';
+import { useSharedServerNow } from '@/hooks/useSharedServerNow';
 import { formatAbsoluteTime, formatRelativeTime } from '@/utils/date';
 
 interface RelativeTimeProps {
@@ -9,7 +9,7 @@ interface RelativeTimeProps {
 
 /** "5m ago", kept current, with the exact time on hover. */
 export function RelativeTime({ date, className }: RelativeTimeProps) {
-  const now = useSharedNow();
+  const now = useSharedServerNow();
   return (
     <time
       dateTime={date}

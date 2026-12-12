@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, Terminal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { BackgroundProcess } from 'shared/types';
 import { Button } from '@/components/ui/button';
-import { useNow } from '@/hooks/useNow';
+import { useServerNow } from '@/hooks/useServerNow';
 import {
   extractAgentCommand,
   formatRunningFor,
@@ -33,7 +33,7 @@ export function BackgroundProcessesNotice({
 }: BackgroundProcessesNoticeProps) {
   const { t } = useTranslation('tasks');
   const [expanded, setExpanded] = useState(false);
-  const clock = useNow(1000, now === undefined && processes.length > 0);
+  const clock = useServerNow(1000, now === undefined && processes.length > 0);
   const at = now ?? clock;
 
   if (processes.length === 0) return null;

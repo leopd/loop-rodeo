@@ -29,6 +29,7 @@ import { TabNavContext } from '@/contexts/TabNavigationContext';
 import { useKeyApproveRequest, useKeyDenyApproval, Scope } from '@/keyboard';
 import { useProject } from '@/contexts/ProjectContext';
 import { useApprovalForm } from '@/contexts/ApprovalFormContext';
+import { serverNow } from '@/lib/serverClock';
 
 const DEFAULT_DENIAL_REASON = 'User denied this tool use request.';
 
@@ -58,14 +59,14 @@ function useApprovalCountdown(
   }, [requestedAt, timeoutAt]);
 
   const [timeLeft, setTimeLeft] = useState<number>(() => {
-    const remaining = new Date(timeoutAt).getTime() - Date.now();
+    const remaining = new Date(timeoutAt).getTime() - serverNow().getTime();
     return Math.max(0, Math.floor(remaining / 1000));
   });
 
   useEffect(() => {
     if (paused) return;
     const id = window.setInterval(() => {
-      const remaining = new Date(timeoutAt).getTime() - Date.now();
+      const remaining = new Date(timeoutAt).getTime() - serverNow().getTime();
       const next = Math.max(0, Math.floor(remaining / 1000));
       setTimeLeft(next);
       if (next <= 0) window.clearInterval(id);

@@ -13,6 +13,7 @@ import { PostHogProvider } from 'posthog-js/react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 // Import modal type definitions
 import './types/modals';
+import { startServerClockSync } from '@/lib/serverClock';
 
 if (
   import.meta.env.VITE_POSTHOG_API_KEY &&
@@ -31,6 +32,10 @@ if (
     'PostHog API key or endpoint not set. Analytics will be disabled.'
   );
 }
+
+// Measure how far the browser's clock is from the server's before anything
+// compares the two.
+startServerClockSync();
 
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({

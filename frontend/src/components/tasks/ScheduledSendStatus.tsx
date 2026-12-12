@@ -2,7 +2,7 @@ import { AlarmClock, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { useNow } from '@/hooks/useNow';
+import { useServerNow } from '@/hooks/useServerNow';
 import { formatCountdown } from '@/utils/scheduleTime';
 
 interface ScheduledSendStatusProps {
@@ -22,7 +22,7 @@ export function ScheduledSendStatus({
   onCancel,
 }: ScheduledSendStatusProps) {
   const { t } = useTranslation('tasks');
-  const now = useNow(1000);
+  const now = useServerNow(1000);
   const remaining = new Date(scheduledFor).getTime() - now.getTime();
 
   const label = error

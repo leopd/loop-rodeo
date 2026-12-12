@@ -37,6 +37,7 @@ import {
   ReorderTask,
   UpdateTag,
   UserSystemInfo,
+  ServerTime,
   McpServerQuery,
   UpdateMcpServersBody,
   GetMcpServerResponse,
@@ -1515,6 +1516,16 @@ export const scheduleApi = {
   get: async (sessionId: string): Promise<ScheduledFollowUp | null> => {
     const response = await makeRequest(`/api/sessions/${sessionId}/schedule`);
     return handleApiResponse<ScheduledFollowUp | null>(response);
+  },
+};
+
+// Server clock API
+export const serverTimeApi = {
+  get: async (): Promise<ServerTime> => {
+    const response = await makeRequest('/api/server-time', {
+      cache: 'no-store',
+    });
+    return handleApiResponse<ServerTime>(response);
   },
 };
 

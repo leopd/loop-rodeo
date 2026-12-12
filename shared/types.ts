@@ -370,6 +370,12 @@ export type UserSystemInfo = { config: Config, analytics_user_id: string, login_
  */
 capabilities: { [key in string]?: Array<BaseAgentCapability> }, executors: { [key in BaseCodingAgent]?: ExecutorConfig }, };
 
+export type ServerTime = { 
+/**
+ * Milliseconds since the Unix epoch.
+ */
+now_ms: number, };
+
 export type Environment = { os_type: string, os_version: string, os_architecture: string, bitness: string, };
 
 export type McpServerQuery = { executor: BaseCodingAgent, };

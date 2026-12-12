@@ -1,3 +1,5 @@
+import { fromServerTime } from '@/lib/serverClock';
+
 /**
  * Format a date string as "Jan 5, 10:30 AM".
  */
@@ -32,9 +34,12 @@ export function formatRelativeTime(
   return `${diffDays}d ago`;
 }
 
-/** Format a date string as a full local date and time, for tooltips. */
+/**
+ * Format a server timestamp as a full local date and time, for tooltips: as
+ * the browser's clock would have shown it, which is the clock the user sees.
+ */
 export function formatAbsoluteTime(dateString: string): string {
-  return new Date(dateString).toLocaleString(undefined, {
+  return fromServerTime(new Date(dateString)).toLocaleString(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short',
   });

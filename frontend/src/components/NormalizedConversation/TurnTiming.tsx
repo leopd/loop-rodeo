@@ -7,8 +7,8 @@ import { useTranslation } from 'react-i18next';
 import type { ExecutionProcess } from 'shared/types';
 import { useExecutionProcessesContext } from '@/contexts/ExecutionProcessesContext';
 import { useTurnEndingAt } from '@/contexts/TurnCollapseContext';
-import { useSharedNow } from '@/hooks/useSharedNow';
-import { useNow } from '@/hooks/useNow';
+import { useSharedServerNow } from '@/hooks/useSharedServerNow';
+import { useServerNow } from '@/hooks/useServerNow';
 import { RelativeTime } from '@/components/common/RelativeTime';
 import { formatRunningFor, runningForMs } from '@/utils/backgroundProcesses';
 import { formatAbsoluteTime, formatRelativeTime } from '@/utils/date';
@@ -24,7 +24,7 @@ export function PromptTime({ processId }: { processId: string }) {
   return (
     <RelativeTime
       date={process.started_at}
-      className="text-xs text-muted-foreground"
+      className="text-xs text-timestamp"
     />
   );
 }
@@ -37,13 +37,13 @@ export function TurnEnd({ rowKey }: { rowKey: string }) {
 
 function TurnEndTime({ processId }: { processId: string }) {
   const { t } = useTranslation('tasks');
-  const now = useSharedNow();
+  const now = useSharedServerNow();
   const process = useExecutionProcess(processId);
   if (!process?.completed_at || process.status === 'running') return null;
 
   const took = runningForMs(process.started_at, new Date(process.completed_at));
   return (
-    <div className="px-4 pb-2 text-xs text-muted-foreground">
+    <div className="px-4 pb-2 text-xs text-timestamp">
       <time
         dateTime={process.completed_at}
         title={formatAbsoluteTime(process.completed_at)}
@@ -63,13 +63,13 @@ export function RunningFor({ processId }: { processId: string }) {
   const process = useExecutionProcess(processId);
   // Seconds matter for the first minute of a run, so tick faster than the
   // shared clock; there is only ever one of these on screen.
-  const now = useNow(1000, process?.status === 'running');
+  const now = useServerNow(1000, process?.status === 'running');
   if (process?.status !== 'running') return null;
 
   const ms = runningForMs(process.started_at, now);
   if (ms === null) return null;
   return (
-    <div className="pt-2 text-xs text-muted-foreground tabular-nums">
+    <div className="pt-2 text-xs text-timestamp tabular-nums">
       {t('conversation.turn.runningFor', {
         duration: formatRunningFor(ms),
       })}

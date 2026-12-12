@@ -4,6 +4,7 @@ import type { QuestionSpec, ToolStatus } from 'shared/types';
 
 import PendingApprovalEntry from './PendingApprovalEntry';
 import { ApprovalFormProvider } from '@/contexts/ApprovalFormContext';
+import { resetServerClockForTests } from '@/lib/serverClock';
 
 // What matters here is the request that reaches the server: a batched question is
 // answered one question at a time, and nothing may be posted until every question
@@ -80,6 +81,7 @@ const clickOption = (label: string) => {
 afterEach(() => {
   cleanup();
   respond.mockClear();
+  resetServerClockForTests();
 });
 
 describe('answering a question from the conversation', () => {
@@ -157,5 +159,46 @@ describe('answering a question from the conversation', () => {
 
     expect(respond).toHaveBeenCalledTimes(1);
     expect(respond.mock.calls[0][1].status).toEqual({ status: 'approved' });
+  });
+});
+
+describe('the approval timeout', () => {
+  const SEVEN_HOURS = 7 * 3600_000;
+  const approve = () =>
+    screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+
+  const renderTimingOutIn = (msOnServerClock: number) => {
+    // The server set the timeout on its own clock.
+    const serverNow = Date.now() - SEVEN_HOURS;
+    render(
+      <ApprovalFormProvider>
+        <PendingApprovalEntry
+          pendingStatus={{
+            ...pendingStatus,
+            requested_at: new Date(serverNow - 1000).toISOString(),
+            timeout_at: new Date(serverNow + msOnServerClock).toISOString(),
+          }}
+          executionProcessId="e1"
+        >
+          <div>body</div>
+        </PendingApprovalEntry>
+      </ApprovalFormProvider>
+    );
+  };
+
+  it('is measured on the server clock, not the browser one', () => {
+    // A server seven hours slow: by the browser's clock this approval timed
+    // out hours ago, but the server will still take an answer for an hour.
+    resetServerClockForTests(-SEVEN_HOURS);
+    renderTimingOutIn(3600_000);
+
+    expect(approve().disabled).toBe(false);
+  });
+
+  it('still disables the buttons once it has passed', () => {
+    resetServerClockForTests(-SEVEN_HOURS);
+    renderTimingOutIn(-1000);
+
+    expect(approve().disabled).toBe(true);
   });
 });

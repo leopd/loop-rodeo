@@ -8,8 +8,12 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { ScheduleSendButton } from './ScheduleSendButton';
+import { resetServerClockForTests } from '@/lib/serverClock';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetServerClockForTests();
+});
 
 const openPopover = () => {
   const trigger = screen.getByRole('button', { name: 'Send later' });
@@ -62,6 +66,25 @@ describe('ScheduleSendButton', () => {
     const offset = scheduledFor.getTime() - before;
     expect(offset).toBeGreaterThanOrEqual(90 * 60_000);
     expect(offset).toBeLessThan(90 * 60_000 + 5_000);
+  });
+
+  it('schedules on the server clock when it differs from the browser one', async () => {
+    // The server will fire the send when *its* clock reaches the time, so
+    // "in 90m" has to be 90 minutes from the server's now.
+    const sevenHours = 7 * 60 * 60_000;
+    resetServerClockForTests(sevenHours);
+    const onSchedule = vi.fn().mockResolvedValue(undefined);
+    render(<ScheduleSendButton onSchedule={onSchedule} />);
+    const before = Date.now();
+
+    fireEvent.change(openPopover(), { target: { value: '90m' } });
+    fireEvent.click(confirmButton());
+
+    await vi.waitFor(() => expect(onSchedule).toHaveBeenCalledTimes(1));
+    const scheduledFor: Date = onSchedule.mock.calls[0][0];
+    const offset = scheduledFor.getTime() - before;
+    expect(offset).toBeGreaterThanOrEqual(sevenHours + 90 * 60_000);
+    expect(offset).toBeLessThan(sevenHours + 90 * 60_000 + 5_000);
   });
 
   it.each(['in 2h', 'in 90 min', '3:30pm'])('submits %j', async (text) => {

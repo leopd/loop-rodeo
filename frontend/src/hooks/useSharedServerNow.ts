@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { serverNow, subscribeServerClock } from '@/lib/serverClock';
 
 /**
  * How often the shared clock ticks. Relative times only show whole minutes,
@@ -6,26 +7,33 @@ import { useSyncExternalStore } from 'react';
  */
 export const SHARED_NOW_INTERVAL_MS = 30_000;
 
-let now = new Date();
+let now = serverNow();
 let timer: ReturnType<typeof setInterval> | null = null;
+let unsubscribeClock: (() => void) | null = null;
 const listeners = new Set<() => void>();
+
+const tick = () => {
+  now = serverNow();
+  listeners.forEach((l) => l());
+};
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
   if (timer === null) {
     // The clock stops while nothing is listening, so the first subscriber
     // may be looking at a stale time.
-    now = new Date();
-    timer = setInterval(() => {
-      now = new Date();
-      listeners.forEach((l) => l());
-    }, SHARED_NOW_INTERVAL_MS);
+    now = serverNow();
+    timer = setInterval(tick, SHARED_NOW_INTERVAL_MS);
+    // A newly measured server offset moves every label at once.
+    unsubscribeClock = subscribeServerClock(tick);
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0 && timer !== null) {
       clearInterval(timer);
       timer = null;
+      unsubscribeClock?.();
+      unsubscribeClock = null;
     }
   };
 }
@@ -33,10 +41,9 @@ function subscribe(listener: () => void) {
 const getSnapshot = () => now;
 
 /**
- * The current time, from one clock shared by every caller. Unlike `useNow`,
- * which gives each component its own timer, a board full of "5m ago" labels
- * re-renders together on a single interval.
+ * The current time on the server's clock, from one timer shared by every
+ * caller, so a board full of "5m ago" labels re-renders together.
  */
-export function useSharedNow(): Date {
+export function useSharedServerNow(): Date {
   return useSyncExternalStore(subscribe, getSnapshot);
 }

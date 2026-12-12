@@ -139,7 +139,7 @@ export function TaskCard({
         {task.last_activity_at && !task.has_in_progress_attempt && (
           <RelativeTime
             date={task.last_activity_at}
-            className="text-xs text-muted-foreground"
+            className="text-xs text-timestamp"
           />
         )}
       </div>

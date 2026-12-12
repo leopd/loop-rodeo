@@ -9,6 +9,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { useNow } from '@/hooks/useNow';
+import { toServerTime } from '@/lib/serverClock';
 import {
   formatCountdown,
   formatScheduledTime,
@@ -44,7 +45,9 @@ export function ScheduleSendButton({
     if (!scheduledFor) return;
     setError(null);
     try {
-      await onSchedule(scheduledFor);
+      // The user picked a time on their own clock; the server will wait for
+      // it on its clock.
+      await onSchedule(toServerTime(scheduledFor));
       setOpen(false);
       setText('');
     } catch (err) {

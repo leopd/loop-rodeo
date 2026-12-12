@@ -35,6 +35,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
     // Create routers with different middleware layers
     let base_routes = Router::new()
         .route("/health", get(health::health_check))
+        .route("/server-time", get(health::server_time))
         .merge(config::router())
         .merge(containers::router(&deployment))
         .merge(projects::router(&deployment))

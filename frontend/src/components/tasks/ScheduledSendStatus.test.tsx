@@ -15,6 +15,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 import { ScheduledSendStatus } from './ScheduledSendStatus';
+import { resetServerClockForTests } from '@/lib/serverClock';
 
 const NOW = new Date('2026-06-10T12:00:00Z');
 
@@ -26,6 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetServerClockForTests();
 });
 
 const status = () => screen.getByTestId('scheduled-send-status').textContent;
@@ -61,6 +63,20 @@ describe('ScheduledSendStatus', () => {
         screen.getByRole('button', { name: 'Cancel scheduled send' })
       )
     ).toBe(true);
+  });
+
+  it('counts down on the server clock, which is what will send it', () => {
+    // Due in ten minutes by the server's clock, which runs seven hours fast.
+    const sevenHours = 7 * 3600_000;
+    resetServerClockForTests(sevenHours);
+    render(
+      <ScheduledSendStatus
+        scheduledFor={inFuture(sevenHours + 10 * 60_000)}
+        onCancel={vi.fn()}
+      />
+    );
+
+    expect(status()).toContain('Sending in 10m 00s');
   });
 
   it('says it is sending once the time has passed', () => {
