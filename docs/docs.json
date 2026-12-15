@@ -82,7 +82,7 @@
         ]
       },
       {
-        "group": "Cloud (Beta)",
+        "group": "Cloud (Offline)",
         "pages": [
           "cloud/index",
           "cloud/getting-started",

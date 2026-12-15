@@ -1,60 +1,59 @@
 <p align="center">
-  <a href="https://vibekanban.com">
-    <picture>
-      <source srcset="frontend/public/vibe-kanban-logo-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset="frontend/public/vibe-kanban-logo.svg" media="(prefers-color-scheme: light)">
-      <img src="frontend/public/vibe-kanban-logo.svg" alt="Vibe Kanban Logo">
-    </picture>
-  </a>
+  <picture>
+    <source srcset="frontend/public/vibe-kanban-logo-dark.svg" media="(prefers-color-scheme: dark)">
+    <source srcset="frontend/public/vibe-kanban-logo.svg" media="(prefers-color-scheme: light)">
+    <img src="frontend/public/vibe-kanban-logo.svg" alt="Vibe Kanban Logo">
+  </picture>
 </p>
 
-<p align="center">Get 10X more out of Claude Code, Gemini CLI, Codex, Amp and other coding agents...</p>
-<p align="center">
-  <a href="https://www.npmjs.com/package/vibe-kanban"><img alt="npm" src="https://img.shields.io/npm/v/vibe-kanban?style=flat-square" /></a>
-  <a href="https://github.com/BloopAI/vibe-kanban/blob/main/.github/workflows/publish.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/BloopAI/vibe-kanban/.github%2Fworkflows%2Fpublish.yml" /></a>
-  <a href="https://deepwiki.com/BloopAI/vibe-kanban"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
-</p>
-
-<h1 align="center">
-  <a href="https://jobs.polymer.co/vibe-kanban?source=github"><strong>We're hiring!</strong></a>
-</h1>
+<p align="center">A Kanban board for running coding agents — Claude Code, Cursor, Codex, OpenCode, Gemini CLI, Amp and others — in parallel, each in its own git worktree.</p>
 
 ![](frontend/public/vibe-kanban-screenshot-overview.png)
 
+> **This is a maintained fork.** Vibe Kanban was created by
+> [BloopAI](https://github.com/BloopAI/vibe-kanban), which is no longer
+> developing it. This fork carries the code forward under the original
+> Apache 2.0 license. The last upstream changes merged here are from
+> February 2026.
+
 ## Overview
 
-AI coding agents are increasingly writing the world's code and human engineers now spend the majority of their time planning, reviewing, and orchestrating tasks. Vibe Kanban streamlines this process, enabling you to:
+Each task on the board is worked on by a coding agent in an isolated git
+worktree. From the board you can:
 
-- Easily switch between different coding agents
-- Orchestrate the execution of multiple coding agents in parallel or in sequence
-- Quickly review work and start dev servers
-- Track the status of tasks that your coding agents are working on
-- Centralise configuration of coding agent MCP configs
-- Open projects remotely via SSH when running Vibe Kanban on a remote server
+- Run several agents at once, and switch between agents and models per task
+- Follow each agent's conversation and answer it when it needs you
+- Review the diff, rebase, and start a dev server for each task
+- Manage agent MCP configuration in one place
+- Open projects in your editor over SSH when VK runs on a remote machine
 
-You can watch a video overview [here](https://youtu.be/TFT3KnZOOAk).
+## What's different in this fork
+
+- **A better classic UI.** Development happens in the classic Kanban UI; the
+  newer "Workspaces" beta UI is switched off. Additions include collapsible
+  conversation turns, "last active" times on turns and cards, scheduled send
+  (queue a prompt to go out after a quota reset), drag-to-reorder for projects
+  and cards, and fixes for tasks getting stuck "In Progress".
+- **Agents help maintain the board.** New MCP tools let an agent ask you
+  multiple-choice questions (shown as cards in the conversation), keep its own
+  card's status summary current, check and change its branch and target
+  branch, and see the same diff you see in the diff panel.
+- **Model lists come from the agent CLIs.** Settings → Agents → "Check for new
+  models" asks the installed Claude Code, Cursor, Codex and OpenCode CLIs which
+  models they offer, shows what changed, and applies it when you confirm — so
+  new model releases don't need a code change.
+- **Some features removed.** The "Create PR" button, setup/cleanup script
+  controls, and Sentry error reporting are gone.
+
+Design notes for the larger changes are in [`docs/design/`](docs/design/).
 
 ## Installation
 
-Make sure you have authenticated with your favourite coding agent. A full list of supported coding agents can be found in the [docs](https://vibekanban.com/docs). Then in your terminal run:
+There is no published package for this fork: `npx vibe-kanban` installs
+upstream's last release, not this code. Build from source instead.
 
-```bash
-npx vibe-kanban
-```
-
-## Documentation
-
-Please head to the [website](https://vibekanban.com/docs) for the latest documentation and user guides.
-
-## Support
-
-We use [GitHub Discussions](https://github.com/BloopAI/vibe-kanban/discussions) for feature requests. Please open a discussion to create a feature request. For bugs please open an issue on this repo.
-
-## Contributing
-
-We would prefer that ideas and changes are first raised with the core team via [GitHub Discussions](https://github.com/BloopAI/vibe-kanban/discussions) or [Discord](https://discord.gg/AC4nwVtJM3), where we can discuss implementation details and alignment with the existing roadmap. Please do not open PRs without first discussing your proposal with the team.
-
-## Development
+First, install and log in to the coding agents you want to use (for example
+`claude`, `cursor-agent`, `codex`, `opencode`).
 
 ### Prerequisites
 
@@ -62,10 +61,8 @@ We would prefer that ideas and changes are first raised with the core team via [
 - [Node.js](https://nodejs.org/) (>=18)
 - [pnpm](https://pnpm.io/) (>=8)
 
-#### System packages (Linux / Debian / Ubuntu)
-
-Building from source requires a C toolchain plus OpenSSL and libclang
-development headers (used by `openssl-sys` and `libsqlite3-sys`/`bindgen`):
+On Linux (Debian/Ubuntu), building needs a C toolchain plus OpenSSL and
+libclang headers:
 
 ```bash
 sudo apt-get update
@@ -73,78 +70,99 @@ sudo apt-get install -y build-essential pkg-config libssl-dev clang libclang-dev
 ```
 
 On macOS, the Xcode Command Line Tools (`xcode-select --install`) cover the
-equivalent toolchain; OpenSSL and libclang are provided by the system.
+same ground.
 
-#### Quick setup (Linux/macOS)
-
-After installing the system packages above, you can bootstrap everything else
-(nvm + Node LTS, pnpm, project deps, `cargo-watch`, `sqlx-cli`, and rustup if
-missing) with:
+### Build and run
 
 ```bash
-make install
+make install         # nvm + Node LTS, pnpm, project deps, cargo-watch, sqlx-cli (and rustup if missing)
+make release-server  # build and run on http://localhost:3333
 ```
 
-#### Manual setup
+`make release-server` rebuilds only what changed, and also builds the
+`mcp_task_server` binary that agents use to talk to VK. Without that binary
+next to the server, agents fall back to the published upstream package, which
+lacks this fork's MCP tools. Set the port with `make release-server PORT=4000`.
 
-Additional development tools:
-```bash
-cargo install cargo-watch
-cargo install sqlx-cli
-```
+Note that `release-server` listens on all interfaces (`HOST=0.0.0.0`) and
+disables automatic worktree cleanup (`DISABLE_WORKTREE_CLEANUP=1`). Edit the
+`Makefile` if you want different defaults.
 
-Install dependencies:
-```bash
-pnpm i
-```
+Run `make help` for the other targets.
+
+## Documentation
+
+- [`docs/`](docs/) — user documentation (the source of the original
+  vibekanban.com docs site; some pages describe upstream features that this
+  fork has removed or never used, such as the hosted cloud service)
+- [`docs/design/`](docs/design/) — design notes for this fork's changes
+
+The hosted/team features (`crates/remote`, `remote-frontend/`) depended on a
+server BloopAI operated. The code is still here but is not supported.
+
+## Support and contributing
+
+Bug reports and pull requests are welcome via GitHub issues and PRs on this
+repository. For anything large, open an issue first to discuss it.
+
+Agent-facing repository guidelines (structure, commands, testing rules) are in
+[`CLAUDE.md`](CLAUDE.md).
+
+## Development
 
 ### Running the dev server
 
 ```bash
-pnpm run dev
+pnpm i
+pnpm run dev       # or: make dev-server
 ```
 
-This will start the backend. A blank DB will be copied from the `dev_assets_seed` folder.
+This starts the frontend and backend with auto-assigned ports. A blank DB is
+copied from the `dev_assets_seed` folder.
 
-### Building the frontend
+### Checks and tests
 
-To build just the frontend:
+```bash
+pnpm run check          # frontend typecheck
+pnpm run backend:check  # cargo check
+pnpm run lint
+pnpm run test           # Vitest + cargo test --workspace
+```
+
+### Building the frontend only
 
 ```bash
 cd frontend
 pnpm build
 ```
 
-### Build from source (macOS)
-
-1. Run `./local-build.sh`
-2. Test with `cd npx-cli && node bin/cli.js`
-
-
-### Environment Variables
+### Environment variables
 
 The following environment variables can be configured at build time or runtime:
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `POSTHOG_API_KEY` | Build-time | Empty | PostHog analytics API key (disables analytics if empty) |
-| `POSTHOG_API_ENDPOINT` | Build-time | Empty | PostHog analytics endpoint (disables analytics if empty) |
+| `POSTHOG_API_KEY` | Build-time | Empty | PostHog analytics API key (analytics are disabled if empty) |
+| `POSTHOG_API_ENDPOINT` | Build-time | Empty | PostHog analytics endpoint (analytics are disabled if empty) |
 | `PORT` | Runtime | Auto-assign | **Production**: Server port. **Dev**: Frontend port (backend uses PORT+1) |
 | `BACKEND_PORT` | Runtime | `0` (auto-assign) | Backend server port (dev mode only, overrides PORT+1) |
 | `FRONTEND_PORT` | Runtime | `3000` | Frontend dev server port (dev mode only, overrides PORT) |
 | `HOST` | Runtime | `127.0.0.1` | Backend server host |
 | `MCP_HOST` | Runtime | Value of `HOST` | MCP server connection host (use `127.0.0.1` when `HOST=0.0.0.0` on Windows) |
 | `MCP_PORT` | Runtime | Value of `BACKEND_PORT` | MCP server connection port |
-| `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup (for debugging) |
-| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://my-vibekanban-frontend.com`) |
+| `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup |
+| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://vk.example.com`) |
 
-**Build-time variables** must be set when running `pnpm run build`. **Runtime variables** are read when the application starts.
+**Build-time variables** must be set when running `pnpm run build`. **Runtime
+variables** are read when the application starts. Analytics are off unless you
+build with the PostHog variables set.
 
-#### Self-Hosting with a Reverse Proxy or Custom Domain
+### Self-hosting behind a reverse proxy or custom domain
 
-When running Vibe Kanban behind a reverse proxy (e.g., nginx, Caddy, Traefik) or on a custom domain, you must set the `VK_ALLOWED_ORIGINS` environment variable. Without this, the browser's Origin header won't match the backend's expected host, and API requests will be rejected with a 403 Forbidden error.
-
-Set it to the full origin URL(s) where your frontend is accessible:
+When running Vibe Kanban behind a reverse proxy (e.g., nginx, Caddy, Traefik),
+on a custom domain, or over Tailscale, set `VK_ALLOWED_ORIGINS`. Without it,
+the browser's Origin header won't match the backend's expected host, and API
+requests will be rejected with a 403 Forbidden error.
 
 ```bash
 # Single origin
@@ -154,11 +172,12 @@ VK_ALLOWED_ORIGINS=https://vk.example.com
 VK_ALLOWED_ORIGINS=https://vk.example.com,https://vk-staging.example.com
 ```
 
-### Remote Deployment
+### Remote deployment
 
-When running Vibe Kanban on a remote server (e.g., via systemctl, Docker, or cloud hosting), you can configure your editor to open projects via SSH:
+When running Vibe Kanban on a remote server, you can configure your editor to
+open projects via SSH:
 
-1. **Access via tunnel**: Use Cloudflare Tunnel, ngrok, or similar to expose the web UI
+1. **Expose the web UI** with Tailscale, Cloudflare Tunnel, ngrok, or similar.
 2. **Configure remote SSH** in Settings → Editor Integration:
    - Set **Remote SSH Host** to your server hostname or IP
    - Set **Remote SSH User** to your SSH username (optional)
@@ -167,6 +186,11 @@ When running Vibe Kanban on a remote server (e.g., via systemctl, Docker, or clo
    - SSH keys configured (passwordless authentication)
    - VSCode Remote-SSH extension
 
-When configured, the "Open in VSCode" buttons will generate URLs like `vscode://vscode-remote/ssh-remote+user@host/path` that open your local editor and connect to the remote server.
+When configured, the "Open in VSCode" buttons generate URLs like
+`vscode://vscode-remote/ssh-remote+user@host/path` that open your local editor
+and connect to the remote server.
 
-See the [documentation](https://vibekanban.com/docs/configuration-customisation/global-settings#remote-ssh-configuration) for detailed setup instructions.
+## License
+
+Apache 2.0 — see [`LICENSE`](LICENSE). Originally developed by
+[BloopAI](https://github.com/BloopAI/vibe-kanban).
