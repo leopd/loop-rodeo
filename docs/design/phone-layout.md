@@ -14,10 +14,11 @@ which is "below 1280px, no room for side-by-side panels" and also covers
 tablets and narrow desktop windows. Phone-only changes must key off
 `useIsPhone`, not `isMobile`.
 
-Two CSS hooks complement it (both in the legacy Tailwind config / stylesheet):
+Two CSS hooks complement it (both in `src/styles/legacy/index.css`):
 
 - `touch:` variant — `@media (pointer: coarse)`. For tap-target sizes and
-  anything that otherwise depends on hover. Independent of width: a tablet is
+  anything that otherwise depends on hover (Tailwind 4's `hover:` applies
+  only where the device can hover, so it never shows on a phone). Independent of width: a tablet is
   `touch` but not a phone.
 - `--font-prose` / `font-prose` — running text. Chivo Mono on wide screens,
   the system proportional font under 640px. Applied to `.wysiwyg` content

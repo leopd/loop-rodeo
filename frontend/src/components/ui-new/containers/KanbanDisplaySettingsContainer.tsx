@@ -261,7 +261,7 @@ function StatusRow({
                 onKeyDown={handleNameKeyDown}
                 onBlur={handleNameBlur}
                 autoFocus
-                className="bg-transparent text-sm text-high outline-none border-b border-brand w-24"
+                className="bg-transparent text-sm text-high outline-hidden border-b border-brand w-24"
               />
             ) : (
               <span

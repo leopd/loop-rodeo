@@ -2,13 +2,13 @@
 
 > **⚠️ DOA — reference only.** The "new design" (Workspaces / `ui-new`) is
 > deprecated-on-arrival. We are focusing on the classic projects + Kanban UI, which
-> uses the legacy design system (`src/styles/legacy`, `tailwind.legacy.config.js`,
+> uses the legacy design system (`src/styles/legacy/index.css`,
 > scoped to `.legacy-design`), not the tokens below. Keep this page for reading existing `ui-new` code; don't build new
 > screens with it. See the "UI direction" section in the root `AGENTS.md`.
 
 ### CSS Variables & Tailwind Config
 
-The new design uses custom CSS variables defined in `src/styles/new/index.css` and configured in `tailwind.new.config.js`. All styles are scoped to the `.new-design` class.
+The new design uses custom CSS variables and a Tailwind theme, both defined in `src/styles/new/index.css`. All styles are scoped to the `.new-design` class.
 
 ### Colors
 
@@ -61,7 +61,7 @@ Focus rings use `ring-brand` (orange) and are inset by default.
 
 ```tsx
 // Input field
-className="px-base bg-secondary rounded border text-base text-normal placeholder:text-low focus:outline-none focus:ring-1 focus:ring-brand"
+className="px-base bg-secondary rounded border text-base text-normal placeholder:text-low focus:outline-hidden focus:ring-1 focus:ring-brand"
 
 // Button (icon)
 className="flex items-center justify-center bg-secondary rounded border text-low hover:text-normal"

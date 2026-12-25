@@ -18,7 +18,7 @@ export function SequenceIndicator() {
       <div
         className={cn(
           'flex items-center gap-1 rounded-sm border',
-          'backdrop-blur-sm px-base py-half shadow-lg',
+          'backdrop-blur-xs px-base py-half shadow-lg',
           isInvalid ? 'border-error bg-error/10' : 'border-border bg-panel/95'
         )}
       >

@@ -43,7 +43,7 @@ const ReleaseNotesDialogImpl = NiceModal.create<NoProps>(() => {
       className="h-[calc(100%-4rem)]"
     >
       <DialogContent className="flex flex-col w-full h-full max-w-7xl max-h-[calc(100dvh-1rem)] p-0">
-        <DialogHeader className="p-4 border-b flex-shrink-0">
+        <DialogHeader className="p-4 border-b shrink-0">
           <DialogTitle className="text-xl font-semibold">
             We've updated Vibe Kanban! Check out what's new...
           </DialogTitle>
@@ -89,7 +89,7 @@ const ReleaseNotesDialogImpl = NiceModal.create<NoProps>(() => {
           />
         )}
 
-        <DialogFooter className="p-4 border-t flex-shrink-0">
+        <DialogFooter className="p-4 border-t shrink-0">
           <Button variant="outline" onClick={handleOpenInBrowser}>
             <ExternalLink className="h-4 w-4 mr-2" />
             Open in Browser

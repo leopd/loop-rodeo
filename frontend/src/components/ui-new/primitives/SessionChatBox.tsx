@@ -566,7 +566,7 @@ export function SessionChatBox({
           key="review-comments"
           className="bg-accent/5 border-b px-double py-base flex items-center gap-base"
         >
-          <ChatCircleIcon className="h-4 w-4 text-brand flex-shrink-0" />
+          <ChatCircleIcon className="h-4 w-4 text-brand shrink-0" />
           <span className="text-sm text-normal flex-1">
             {t('conversation.reviewComments.count', {
               count: reviewComments.count,
@@ -665,7 +665,7 @@ export function SessionChatBox({
             <>
               {isRunning && inProgressTodo ? (
                 <span className="text-sm flex items-center gap-1 min-w-0">
-                  <SpinnerIcon className="size-icon-sm animate-spin flex-shrink-0" />
+                  <SpinnerIcon className="size-icon-sm animate-spin shrink-0" />
                   <span className="truncate">{inProgressTodo.content}</span>
                 </span>
               ) : (
@@ -675,7 +675,7 @@ export function SessionChatBox({
                       className="flex items-center gap-1 text-warning text-sm min-w-0"
                       title={t('conversation.approval.conflictWarning')}
                     >
-                      <WarningIcon className="size-icon-sm flex-shrink-0" />
+                      <WarningIcon className="size-icon-sm shrink-0" />
                       <span className="truncate">
                         {t('conversation.approval.conflicts', {
                           count: stats.conflictedFilesCount,

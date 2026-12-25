@@ -89,8 +89,8 @@ function CompactCard({
       tabIndex={0}
       title={`@${author}: ${body}\n\n${t('prComments.card.tooltip')}`}
     >
-      <Icon className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
-      <span className="text-xs font-medium flex-shrink-0">@{author}</span>
+      <Icon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+      <span className="text-xs font-medium shrink-0">@{author}</span>
       <span className="text-xs text-muted-foreground truncate">
         {truncateBody(displayText, 50)}
       </span>
@@ -132,7 +132,7 @@ function FullCard({
       {/* Header */}
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
-          <Icon className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+          <Icon className="w-4 h-4 text-muted-foreground shrink-0" />
           <span className="font-medium text-sm">@{author}</span>
           {isReview && (
             <span className="text-xs text-muted-foreground bg-secondary px-1.5 py-0.5 rounded">
@@ -140,7 +140,7 @@ function FullCard({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1 text-xs text-muted-foreground flex-shrink-0">
+        <div className="flex items-center gap-1 text-xs text-muted-foreground shrink-0">
           <span>{formatDate(createdAt)}</span>
           {url && (
             <button

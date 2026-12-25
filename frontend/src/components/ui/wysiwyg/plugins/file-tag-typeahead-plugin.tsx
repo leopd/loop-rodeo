@@ -290,7 +290,7 @@ export function FileTagTypeaheadPlugin({
                           onClick={() => selectOptionAndCleanUp(option)}
                         >
                           <div className="flex items-center gap-2 font-medium truncate">
-                            <FileText className="h-3.5 w-3.5 flex-shrink-0" />
+                            <FileText className="h-3.5 w-3.5 shrink-0" />
                             <span>{file.name}</span>
                           </div>
                           <div className="text-xs truncate">{file.path}</div>

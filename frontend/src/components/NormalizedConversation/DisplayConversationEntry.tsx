@@ -641,7 +641,7 @@ const ToolCallCard: React.FC<{
   );
 
   return (
-    <div className="inline-block w-full flex flex-col gap-4">
+    <div className="w-full flex flex-col gap-4">
       <HeaderWrapper {...headerProps} className={headerClassName}>
         <span className=" min-w-0 flex items-center gap-1.5">
           <span>

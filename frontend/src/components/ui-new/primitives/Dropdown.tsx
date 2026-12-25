@@ -39,7 +39,7 @@ const DropdownMenuTriggerButton = React.forwardRef<
     ref={ref}
     className={cn(
       'flex items-center gap-half bg-secondary border border-border rounded-sm px-base py-half',
-      'focus:outline-none focus-visible:ring-1 focus-visible:ring-brand',
+      'focus:outline-hidden focus-visible:ring-1 focus-visible:ring-brand',
       'disabled:opacity-50 disabled:cursor-not-allowed',
       'min-w-0',
       className
@@ -56,7 +56,7 @@ const DropdownMenuTriggerButton = React.forwardRef<
     )}
     {children}
     <CaretDownIcon
-      className="size-icon-2xs text-normal flex-shrink-0"
+      className="size-icon-2xs text-normal shrink-0"
       weight="bold"
     />
   </DropdownMenuPrimitive.Trigger>
@@ -71,7 +71,7 @@ const DropdownMenuSubTrigger = React.forwardRef<
     ref={ref}
     className={cn(
       'flex cursor-pointer select-none items-center gap-base px-base py-half mx-half rounded-sm',
-      'text-sm text-high outline-none',
+      'text-sm text-high outline-hidden',
       'focus:bg-secondary data-[state=open]:bg-secondary',
       '[&_svg]:pointer-events-none [&_svg]:size-icon-xs [&_svg]:shrink-0',
       className
@@ -102,7 +102,7 @@ const DropdownMenuSubContent = React.forwardRef<
           'data-[state=open]:zoom-in-95',
           'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
           'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          'origin-[--radix-dropdown-menu-content-transform-origin]',
+          'origin-(--radix-dropdown-menu-content-transform-origin)',
           className
         )}
         {...props}
@@ -132,7 +132,7 @@ const DropdownMenuContent = React.forwardRef<
           'data-[state=open]:zoom-in-95',
           'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2',
           'data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          'origin-[--radix-dropdown-menu-content-transform-origin]',
+          'origin-(--radix-dropdown-menu-content-transform-origin)',
           className
         )}
         {...props}
@@ -174,7 +174,7 @@ const DropdownMenuItem = React.forwardRef<
       ref={ref}
       className={cn(
         'relative flex cursor-pointer select-none items-center gap-base',
-        'px-base py-half mx-half rounded-sm outline-none transition-colors',
+        'px-base py-half mx-half rounded-sm outline-hidden transition-colors',
         'focus:bg-secondary',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         '[&_svg]:pointer-events-none [&_svg]:size-icon-xs [&_svg]:shrink-0',
@@ -217,7 +217,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
     className={cn(
       'relative flex cursor-pointer select-none items-center',
       'py-half px-base mx-half rounded-sm text-sm text-low',
-      'outline-none transition-colors focus:bg-secondary',
+      'outline-hidden transition-colors focus:bg-secondary',
       'data-[state=checked]:text-high',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
@@ -240,7 +240,7 @@ const DropdownMenuRadioItem = React.forwardRef<
     className={cn(
       'relative flex cursor-pointer select-none items-center',
       'py-half pl-double pr-base mx-half rounded-sm text-sm text-high',
-      'outline-none transition-colors focus:bg-secondary',
+      'outline-hidden transition-colors focus:bg-secondary',
       'data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
       className
     )}
@@ -319,7 +319,7 @@ const DropdownMenuSearchInput = React.forwardRef<
         type="text"
         className={cn(
           'flex-1 bg-transparent text-sm text-low placeholder:text-low',
-          'outline-none border-none',
+          'outline-hidden border-none',
           className
         )}
         onChange={handleChange}

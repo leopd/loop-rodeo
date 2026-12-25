@@ -131,7 +131,7 @@ export function ProcessListContainer() {
       )}
     >
       <TerminalIcon
-        className="size-icon-sm flex-shrink-0 text-low"
+        className="size-icon-sm shrink-0 text-low"
         weight="regular"
       />
       <span

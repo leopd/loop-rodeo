@@ -53,7 +53,7 @@ export const TextWidget = (props: WidgetProps) => {
       onFocus={handleFocus}
       className={cn(
         'w-full bg-secondary border border-border rounded-sm px-base py-half text-base text-high',
-        'placeholder:text-low placeholder:opacity-80 focus:outline-none focus:ring-1 focus:ring-brand',
+        'placeholder:text-low placeholder:opacity-80 focus:outline-hidden focus:ring-1 focus:ring-brand',
         (disabled || readonly) && 'opacity-50 cursor-not-allowed'
       )}
     />
@@ -192,7 +192,7 @@ export const TextareaWidget = (props: WidgetProps) => {
       rows={4}
       className={cn(
         'w-full bg-secondary border border-border rounded-sm px-base py-half text-base text-high',
-        'placeholder:text-low placeholder:opacity-80 focus:outline-none focus:ring-1 focus:ring-brand',
+        'placeholder:text-low placeholder:opacity-80 focus:outline-hidden focus:ring-1 focus:ring-brand',
         'resize-y',
         (disabled || readonly) && 'opacity-50 cursor-not-allowed'
       )}

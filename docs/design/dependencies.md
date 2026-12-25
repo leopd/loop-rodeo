@@ -81,15 +81,79 @@ protocol for ACP agents, so upgrading it is an integration change.
 
 ## Frontend
 
-**Tailwind 3** (with `tailwind-merge` 2, `tailwind-scrollbar` 3). Tailwind 4 is
-a migration, not a bump: the classic UI is scoped with `important:
-'.legacy-design'` (v4 has no selector form), the app builds two Tailwind
-configs side by side (`tailwind.legacy.config.js`, `tailwind.new.config.js`),
-v4 needs Safari 16.4+ / Chrome 111+ / Firefox 128+, and the official
-`@tailwindcss/upgrade` tool rewrote 121 files (`outline-none` →
-`outline-hidden`, ring/shadow/rounded scale shifts) before crashing on
-`tailwind-scrollbar` 3. The e2e suite checks behaviour, not looks, so it can't
-confirm the result.
+**`remote-frontend` stays on Tailwind 3.** It is deprecated with
+`crates/remote` (see `AGENTS.md`). `frontend` moved to Tailwind 4 in December
+2026; how, and what to watch for, is below.
+
+### Tailwind 4 in `frontend`
+
+Tailwind 4.3 with `@tailwindcss/vite` (no PostCSS config), `tailwind-merge` 3,
+`tailwind-scrollbar` 4 (Workspaces only), `tw-animate-css` in place of
+`tailwindcss-animate`; container queries are built in. There are no JS
+configs any more: each design's theme lives in its stylesheet,
+`src/styles/legacy/index.css` (classic) and `src/styles/new/index.css`
+(Workspaces). The goal was no visible change to the classic UI. The header
+comment of the legacy stylesheet says how it is built; in short:
+
+- **Scoping.** Tailwind 3's `important: '.legacy-design'` has no Tailwind 4
+  equivalent. The utilities are generated inside a `.legacy-design { }` rule
+  (`@tailwind utilities` nested), which gives the same `.legacy-design .p-4`
+  selectors and specificity.
+- **No cascade layers.** Tailwind 4 normally emits `@layer theme, base,
+  components, utilities`, and unlayered CSS beats layered CSS whatever the
+  specificity, so the diff viewer overrides, `@git-diff-view`, xterm and
+  CodeMirror would all have started winning over utilities. Both stylesheets
+  are unlayered, like Tailwind 3's output. Don't wrap rules in `@layer`.
+- **One preflight, two stylesheets.** Both stylesheets are always on the page
+  (`App.tsx` imports both scopes). Theme values are `@theme inline` (including
+  the default theme, `theme(inline)`), so neither can change the other through
+  `:root` variables. Only the classic stylesheet imports preflight.
+- **Tailwind 3 behaviour kept:** the v3 colour palette
+  (`src/styles/legacy/v3-palette.css`; v4's oklch colours look different), v3
+  sans/mono font stacks, ring width 3px and colour `--primary`, placeholder
+  colour gray-400, pointer cursor on buttons, 1px table-cell padding, and
+  `space-x/y-*` as margins on every child but the first. Tailwind 4 puts them on
+  every child but the last with a zero-specificity selector, which does nothing
+  under an inline `<label>` and loses to any later rule; see the comment above
+  the `@utility space-y-*` overrides. The three `divide-*` uses were written
+  out with Tailwind 3's selector instead.
+- **Accepted Tailwind 4 behaviour:** `hover:` applies only on devices that can
+  hover (no sticky hover after a tap; hover-only controls are shown on touch
+  screens by the `touch:` variant). Tailwind 4 needs Safari 16.4+, Chrome 111+,
+  Firefox 128+.
+- **Utility order changed.** Tailwind 4 sorts utilities differently, so when an
+  element carries two that set the same property (`flex-col` and `flex-row`),
+  the other one may win now. `cn()` doesn't merge classes (`twMerge` is off in
+  `src/lib/utils.ts`), so such conflicts reach the page. The migration found
+  four by comparing the order of every pair of utilities in the v3 and v4
+  output and looking for pairs used together, and kept the v3 result in each.
+  The other side of each looks like what was meant, so they are candidates for
+  a deliberate follow-up: `DisplayConversationEntry` (`inline-block` vs
+  `flex`), the task form's executor picker (`flex-row` lost to the
+  component's `flex-col`, so the selectors stack on phones), its description
+  placeholder (`overflow-auto` vs `truncate`), and `ImagePreviewDialog`'s
+  footer (`sm:justify-start` lost to `DialogFooter`'s `sm:justify-end`).
+- **Fixed by the upgrade, so visible:** in the Tailwind 3 production build
+  every non-inset `ring-*` drew nothing (the minifier emptied
+  `--tw-ring-inset`, which made the whole `box-shadow` invalid; focus rings
+  were unaffected because focused elements get `ring-inset`). These now
+  render: the current search match in raw logs (`ring-1 ring-yellow-500`), the
+  switch thumb's small shadow, and the keyboard-highlighted branch in the
+  branch picker (`ring-2 ring-accent`; invisible in practice, since `--accent`
+  is the background colour unless VS Code supplies `--vscode-focusBorder`).
+- **The upgrade tool's template rewrite** is mostly optional canonicalising
+  (`z-[10000]` → `z-10000`, `!x` → `x!`, `[&>*]:` → `*:`); only the renames v4
+  needs were kept (`outline-none` → `outline-hidden`, `flex-shrink-0` →
+  `shrink-0`, the shadow/blur scale shifts, `[--var]` → `(--var)`, stacked
+  variant order). It also renamed non-class strings: a Button variant
+  (`'outline'`), a `blur` event name and test names. Check its output by hand.
+
+To check a styling change: `pnpm run test:visual [ref]` screenshots the classic
+UI built from `ref` (default: where the branch left `main`) and from the
+working tree against the same
+sandboxed server, and writes a side-by-side report with pixel diffs; with
+`VISUAL_STYLES=1` it also saves every element's computed style for both builds.
+`e2e/tests/styles.spec.ts` checks the points above that are easy to undo.
 
 **TypeScript 6.0, not 7.** TypeScript 7 is the native (Go) compiler;
 typescript-eslint supports TypeScript below 6.1 only.

@@ -139,7 +139,7 @@ export function PreviewBrowser({
     >
       {/* Floating Toolbar */}
       <div className="p-double">
-        <div className="backdrop-blur-sm bg-primary/80 border border-brand/20 flex items-center gap-base p-base rounded-md shadow-md shrink-0">
+        <div className="backdrop-blur-xs bg-primary/80 border border-brand/20 flex items-center gap-base p-base rounded-md shadow-md shrink-0">
           {/* URL Input */}
           <div
             className={cn(
@@ -156,7 +156,7 @@ export function PreviewBrowser({
               placeholder={autoDetectedUrl ?? 'Enter URL...'}
               disabled={!isServerRunning}
               className={cn(
-                'flex-1 font-mono text-sm bg-transparent border-none outline-none min-w-0',
+                'flex-1 font-mono text-sm bg-transparent border-none outline-hidden min-w-0',
                 isUsingOverride
                   ? 'text-normal'
                   : 'text-low placeholder:text-low',

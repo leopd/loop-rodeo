@@ -84,7 +84,8 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   why none of it may connect to the live server.
   Read `docs/design/dependencies.md` before upgrading dependencies or the
   Rust toolchain: several are held back on purpose (the `remote` crate's
-  lockfile, codex, Tailwind 4), and it says why.
+  lockfile, codex), and it says why. It also explains how the frontend's
+  Tailwind 4 stylesheets are put together; read it before changing them.
   Read `docs/design/phone-layout.md` before changing how the classic UI lays
   out on phones (`useIsPhone`, the `touch:` variant, viewport height and the
   on-screen keyboard); it also lists what still needs checking on a real device.

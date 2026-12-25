@@ -18,6 +18,7 @@
     "backend:test:agents": "cargo test -p server --features qa-mode --test api",
     "test:npm": "./test-npm-package.sh",
     "test:e2e": "./scripts/e2e.sh",
+    "test:visual": "./scripts/visual-compare.sh",
     "coverage": "./scripts/coverage.sh",
     "frontend:lint": "cd frontend && pnpm run lint",
     "frontend:test": "cd frontend && pnpm run test",

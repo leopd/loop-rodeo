@@ -1,346 +1,574 @@
 @import url('https://fonts.googleapis.com/css2?family=Chivo+Mono:ital,wght@0,100..900;1,100..900&family=Noto+Emoji:wght@300..700&display=swap');
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/*
+ * The classic UI's Tailwind build.
+ *
+ * Scoping: every utility is emitted under `.legacy-design` (the wrapper in
+ * LegacyDesignScope), e.g. `.legacy-design .p-4`, by generating the utilities
+ * inside that selector at the end of this file. That is what Tailwind 3's
+ * `important: '.legacy-design'` produced, with the same specificity.
+ *
+ * No cascade layers: Tailwind 4 normally puts its output in @layer theme /
+ * base / components / utilities, and any unlayered CSS (the diff viewer
+ * overrides, @git-diff-view, xterm, CodeMirror) then beats every utility
+ * whatever its specificity. Tailwind 3's output was unlayered, so this file
+ * stays unlayered too and keeps its order: preflight, base, components,
+ * utilities. Don't wrap rules here in @layer.
+ *
+ * Theme: the Workspaces stylesheet (../new/index.css) is on the page too, and
+ * defines some of the same theme names (`--color-primary`, `--text-xs`, ...)
+ * differently. Theme variables live on :root, so everything this file adds to
+ * the theme is `@theme inline`: utilities get the value itself, not a
+ * variable the other stylesheet could overwrite.
+ *
+ * This file brings the page's only preflight; the Workspaces stylesheet
+ * leaves it out (see there). Tailwind 4's space-* and divide-* selectors have
+ * no specificity, so any later rule that sets margins or borders on every
+ * element would undo them.
+ *
+ * Tailwind 3 defaults kept on purpose where 4 changed them: the colour
+ * palette (v3-palette.css), the sans/mono font stacks, ring width (3px) and
+ * colour (--primary), placeholder colour (gray-400), the pointer cursor on
+ * buttons and table cell padding. Border colour is set by the base rule below.
+ */
+@import 'tailwindcss/theme.css' theme(inline);
+@import './v3-palette.css';
+@import 'tailwindcss/preflight.css';
+@import 'tw-animate-css';
 
-@layer base {
-  * {
-    font-variant-ligatures: none !important;
+@source '../../**/*.{ts,tsx}';
+@source '../../../node_modules/@rjsf/shadcn/src/**/*.{js,ts,jsx,tsx}';
+/* Built from class names assembled at runtime. */
+@source inline('xl:{hidden,relative,inset-auto,z-auto,h-full,w-[800px],flex,flex-1,min-w-0,overflow-y-auto,opacity-100,pointer-events-auto}');
+
+@custom-variant dark (&:where(.dark, .dark *));
+/* `touch:` — fingers rather than a mouse. Used to enlarge tap targets and to
+   show controls that otherwise only appear on hover (which, in Tailwind 4,
+   only applies on devices that can hover). */
+@custom-variant touch (@media (pointer: coarse));
+
+@theme inline {
+  --font-sans:
+    ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    'Segoe UI Symbol', 'Noto Color Emoji';
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
+  --font-chivo-mono: 'Chivo Mono', 'Noto Emoji', monospace;
+
+  /* One step smaller than Tailwind's. */
+  --text-xs: 0.625rem;
+  --text-xs--line-height: 0.875rem;
+  --text-sm: 0.75rem;
+  --text-sm--line-height: 1rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.125rem;
+  --text-xl--line-height: 1.75rem;
+
+  /* Bare `rounded`. Tailwind also writes this to :root, because the runtime
+     variable of the same name is read below; `.legacy-design` sets its own,
+     so nothing inside the classic UI sees it. */
+  --radius: 0.25rem;
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --default-ring-width: 3px;
+  --default-ring-color: hsl(var(--primary));
+
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-timestamp: hsl(var(--timestamp));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-neutral: hsl(var(--neutral));
+  --color-neutral-foreground: hsl(var(--neutral-foreground));
+  --color-status-init: hsl(var(--status-init));
+  --color-status-init-foreground: hsl(var(--status-init-foreground));
+  --color-status-running: hsl(var(--status-running));
+  --color-status-running-foreground: hsl(var(--status-running-foreground));
+  --color-status-complete: hsl(var(--status-complete));
+  --color-status-complete-foreground: hsl(var(--status-complete-foreground));
+  --color-status-failed: hsl(var(--status-failed));
+  --color-status-failed-foreground: hsl(var(--status-failed-foreground));
+  --color-status-paused: hsl(var(--status-paused));
+  --color-status-paused-foreground: hsl(var(--status-paused-foreground));
+  --color-console: hsl(var(--console-background));
+  --color-console-foreground: hsl(var(--console-foreground));
+  --color-console-success: hsl(var(--console-success));
+  --color-console-error: hsl(var(--console-error));
+
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+  --animate-pill: pill 2s ease-in-out forwards;
+
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--radix-accordion-content-height);
+    }
   }
+  @keyframes accordion-up {
+    from {
+      height: var(--radix-accordion-content-height);
+    }
+    to {
+      height: 0;
+    }
+  }
+  @keyframes pill {
+    0% {
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+/* Running text: monospace on wide screens, proportional on phones. The
+   variable is defined in the base styles below. */
+@utility font-prose {
+  font-family: var(--font-prose);
+}
+
+/* `container`, as Tailwind 3 was configured: centred, 2rem padding, and a
+   single max width at 1400px instead of one per breakpoint. */
+@utility container {
+  margin-inline: auto;
+  padding-inline: 2rem;
+  max-width: none;
+  @media (width >= 1400px) {
+    max-width: 1400px;
+  }
+}
+
+/* space-x-* and space-y-*, as in Tailwind 3: a margin on every child but the
+   first (`margin-top` / `margin-left`). Tailwind 4 instead puts a margin on
+   every child but the last (`margin-bottom` / `margin-right`), which does
+   nothing on an inline first child (a <label> above its field, all over the
+   forms) and loses to any later rule, since its selector has no specificity.
+   Tailwind's own rule is still generated for the same class; setting its
+   variable to `none` makes its margins invalid, so it adds nothing. */
+@utility space-y-* {
+  & > * {
+    --tw-space-y-reverse: none;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-top: calc(var(--spacing) * --value(number));
+    margin-top: --value([length]);
+    margin-bottom: 0;
+  }
+}
+@utility -space-y-* {
+  & > * {
+    --tw-space-y-reverse: none;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-top: calc(var(--spacing) * --value(number) * -1);
+    margin-top: calc(--value([length]) * -1);
+    margin-bottom: 0;
+  }
+}
+@utility space-x-* {
+  & > * {
+    --tw-space-x-reverse: none;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-left: calc(var(--spacing) * --value(number));
+    margin-left: --value([length]);
+    margin-right: 0;
+  }
+}
+@utility -space-x-* {
+  & > * {
+    --tw-space-x-reverse: none;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-left: calc(var(--spacing) * --value(number) * -1);
+    margin-left: calc(--value([length]) * -1);
+    margin-right: 0;
+  }
+}
+
+/* Tailwind 3 preflight defaults that 4 changed. Tailwind 4 also zeroes every
+   element's padding, where 3 left the browser's 1px on table cells (the diff
+   viewer's rows are 2px taller with it). */
+td,
+th {
+  padding: 1px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: #9ca3af;
+}
+button,
+[role='button'] {
+  cursor: pointer;
+}
+:disabled {
+  cursor: default;
+}
+
+* {
+  font-variant-ligatures: none !important;
 }
 
 /* 1) THEME TOKENS scoped to .legacy-design */
-@layer base {
-  /* Light defaults */
-  .legacy-design {
-    color-scheme: light;
-    --_background: 48 33% 97%;
-    --_foreground: 222.2 84% 4.9%;
-    --_primary: var(--_muted);
-    --_primary-foreground: var(--_muted-foreground);
-    --_secondary: var(--_muted);
-    --_secondary-foreground: 215.4 16.3% 70.9%;
-    /* As quiet as secondary text, but bluer, so times stand apart from it. */
-    --_timestamp: 215 35% 64%;
-    --_muted: 0 0% 100%;
-    --_muted-foreground: var(--_foreground);
-    --_accent: var(--_background);
-    --_accent-foreground: 222.2 84% 4.9%;
-    --_destructive: 0 84.2% 60.2%;
-    --_destructive-foreground: var(--_background);
-    --_border: 214.3 31.8% 91.4%;
-    --_input: var(--_border);
-    --_ring: 222.2 84% 4.9%;
-    --_radius: 0.5rem;
+/* Light defaults */
+.legacy-design {
+  color-scheme: light;
+  --_background: 48 33% 97%;
+  --_foreground: 222.2 84% 4.9%;
+  --_primary: var(--_muted);
+  --_primary-foreground: var(--_muted-foreground);
+  --_secondary: var(--_muted);
+  --_secondary-foreground: 215.4 16.3% 70.9%;
+  /* As quiet as secondary text, but bluer, so times stand apart from it. */
+  --_timestamp: 215 35% 64%;
+  --_muted: 0 0% 100%;
+  --_muted-foreground: var(--_foreground);
+  --_accent: var(--_background);
+  --_accent-foreground: 222.2 84% 4.9%;
+  --_destructive: 0 84.2% 60.2%;
+  --_destructive-foreground: var(--_background);
+  --_border: 214.3 31.8% 91.4%;
+  --_input: var(--_border);
+  --_ring: 222.2 84% 4.9%;
+  --_radius: 0.5rem;
 
-    /* Status (light) */
-    --_success: 142.1 76.2% 36.3%;
-    --_success-foreground: 142.1 76.2% 20%;
-    --_warning: 32.2 95% 44.1%;
-    --_warning-foreground: 26 83.3% 14.1%;
-    --_info: 217.2 91.2% 59.8%;
-    --_info-foreground: 222.2 84% 4.9%;
-    --_neutral: 210 40% 96%;
-    --_neutral-foreground: 222.2 84% 4.9%;
+  /* Status (light) */
+  --_success: 142.1 76.2% 36.3%;
+  --_success-foreground: 142.1 76.2% 20%;
+  --_warning: 32.2 95% 44.1%;
+  --_warning-foreground: 26 83.3% 14.1%;
+  --_info: 217.2 91.2% 59.8%;
+  --_info-foreground: 222.2 84% 4.9%;
+  --_neutral: 210 40% 96%;
+  --_neutral-foreground: 222.2 84% 4.9%;
 
-    /* Console (light) */
-    --_console-background: 0 0% 100%;
-    --_console-foreground: 222.2 84% 4.9%;
-    --_console-success: 138 69% 45%;
-    --_console-error: 5 100% 69%;
+  /* Console (light) */
+  --_console-background: 0 0% 100%;
+  --_console-foreground: 222.2 84% 4.9%;
+  --_console-success: 138 69% 45%;
+  --_console-error: 5 100% 69%;
 
-    /* Syntax highlighting (light - GitHub) */
-    --_syntax-keyword: #d73a49;
-    --_syntax-function: #6f42c1;
-    --_syntax-constant: #005cc5;
-    --_syntax-string: #032f62;
-    --_syntax-variable: #e36209;
-    --_syntax-comment: #6a737d;
-    --_syntax-tag: #22863a;
-    --_syntax-punctuation: #24292e;
-    --_syntax-deleted: #b31d28;
-  }
+  /* Syntax highlighting (light - GitHub) */
+  --_syntax-keyword: #d73a49;
+  --_syntax-function: #6f42c1;
+  --_syntax-constant: #005cc5;
+  --_syntax-string: #032f62;
+  --_syntax-variable: #e36209;
+  --_syntax-comment: #6a737d;
+  --_syntax-tag: #22863a;
+  --_syntax-punctuation: #24292e;
+  --_syntax-deleted: #b31d28;
+}
 
-  /* Dark mode - handles both .legacy-design.dark and .dark .legacy-design */
-  .legacy-design.dark,
-  .dark .legacy-design {
-    color-scheme: dark;
-    --_background: 48 4% 16%;
-    --_foreground: 48 7% 85%;
-    --_primary: var(--_muted);
-    --_primary-foreground: var(--_muted-foreground);
-    --_secondary: var(--_muted);
-    --_secondary-foreground: 48 2% 65%;
-    --_timestamp: 213 22% 62%;
-    --_muted: 60 2% 18%;
-    --_muted-foreground: var(--_foreground);
-    --_accent: var(--_background);
-    --_accent-foreground: 210 40% 98%;
-    --_destructive: 0 45% 55%;
-    --_destructive-foreground: var(--_background-foreground);
-    --_border: 60 2% 25%;
-    --_input: var(--_border);
-    --_ring: 212.7 26.8% 83.9%;
+/* Dark mode - handles both .legacy-design.dark and .dark .legacy-design */
+.legacy-design.dark,
+.dark .legacy-design {
+  color-scheme: dark;
+  --_background: 48 4% 16%;
+  --_foreground: 48 7% 85%;
+  --_primary: var(--_muted);
+  --_primary-foreground: var(--_muted-foreground);
+  --_secondary: var(--_muted);
+  --_secondary-foreground: 48 2% 65%;
+  --_timestamp: 213 22% 62%;
+  --_muted: 60 2% 18%;
+  --_muted-foreground: var(--_foreground);
+  --_accent: var(--_background);
+  --_accent-foreground: 210 40% 98%;
+  --_destructive: 0 45% 55%;
+  --_destructive-foreground: var(--_background-foreground);
+  --_border: 60 2% 25%;
+  --_input: var(--_border);
+  --_ring: 212.7 26.8% 83.9%;
 
-    /* Status (dark) */
-    --_success: 138.5 76.5% 47.7%;
-    --_success-foreground: 138.5 76.5% 96.7%;
-    --_warning: 32.2 95% 44.1%;
-    --_warning-foreground: 26 83.3% 14.1%;
-    --_info: 217.2 91.2% 59.8%;
-    --_info-foreground: 222.2 84% 4.9%;
-    --_neutral: 217.2 32.6% 17.5%;
-    --_neutral-foreground: 210 40% 98%;
+  /* Status (dark) */
+  --_success: 138.5 76.5% 47.7%;
+  --_success-foreground: 138.5 76.5% 96.7%;
+  --_warning: 32.2 95% 44.1%;
+  --_warning-foreground: 26 83.3% 14.1%;
+  --_info: 217.2 91.2% 59.8%;
+  --_info-foreground: 222.2 84% 4.9%;
+  --_neutral: 217.2 32.6% 17.5%;
+  --_neutral-foreground: 210 40% 98%;
 
-    /* Console (dark) */
-    --_console-background: 0 0% 0%;
-    --_console-foreground: 210 40% 98%;
-    --_console-success: 138.5 76.5% 47.7%;
-    --_console-error: 0 84.2% 60.2%;
+  /* Console (dark) */
+  --_console-background: 0 0% 0%;
+  --_console-foreground: 210 40% 98%;
+  --_console-success: 138.5 76.5% 47.7%;
+  --_console-error: 0 84.2% 60.2%;
 
-    /* Syntax highlighting (dark - GitHub Dark) */
-    --_syntax-keyword: #ff7b72;
-    --_syntax-function: #d2a8ff;
-    --_syntax-constant: #79c0ff;
-    --_syntax-string: #a5d6ff;
-    --_syntax-variable: #ffa657;
-    --_syntax-comment: #8b949e;
-    --_syntax-tag: #7ee787;
-    --_syntax-punctuation: #c9d1d9;
-    --_syntax-deleted: #ffdcd7;
-  }
+  /* Syntax highlighting (dark - GitHub Dark) */
+  --_syntax-keyword: #ff7b72;
+  --_syntax-function: #d2a8ff;
+  --_syntax-constant: #79c0ff;
+  --_syntax-string: #a5d6ff;
+  --_syntax-variable: #ffa657;
+  --_syntax-comment: #8b949e;
+  --_syntax-tag: #7ee787;
+  --_syntax-punctuation: #c9d1d9;
+  --_syntax-deleted: #ffdcd7;
 }
 
 /* 2) PUBLIC TOKENS scoped to .legacy-design */
-@layer base {
-  .legacy-design {
-    --background: var(--vscode-editor-background, var(--_background));
-    --foreground: var(--vscode-editor-foreground, var(--_foreground));
+.legacy-design {
+  --background: var(--vscode-editor-background, var(--_background));
+  --foreground: var(--vscode-editor-foreground, var(--_foreground));
 
-    --card: var(--muted);
-    --card-foreground: var(--muted-foreground);
-    --popover: var(--background);
-    --popover-foreground: var(--foreground);
+  --card: var(--muted);
+  --card-foreground: var(--muted-foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
 
-    --primary: var(--vscode-button-background, var(--_primary));
-    --primary-foreground: var(
-      --vscode-editor-foreground,
-      var(--_primary-foreground)
-    );
-    --secondary: var(--vscode-input-background, var(--_secondary));
-    --secondary-foreground: var(
-      --vscode-input-foreground,
-      var(--_secondary-foreground)
-    );
+  --primary: var(--vscode-button-background, var(--_primary));
+  --primary-foreground: var(
+    --vscode-editor-foreground,
+    var(--_primary-foreground)
+  );
+  --secondary: var(--vscode-input-background, var(--_secondary));
+  --secondary-foreground: var(
+    --vscode-input-foreground,
+    var(--_secondary-foreground)
+  );
 
-    --timestamp: var(--_timestamp);
+  --timestamp: var(--_timestamp);
 
-    --muted: var(--vscode-editor-background, var(--_muted));
-    --muted-foreground: var(
-      --vscode-descriptionForeground,
-      var(--_muted-foreground)
-    );
-    --accent: var(--vscode-focusBorder, var(--_accent));
-    --accent-foreground: var(
-      --vscode-editor-foreground,
-      var(--_accent-foreground)
-    );
+  --muted: var(--vscode-editor-background, var(--_muted));
+  --muted-foreground: var(
+    --vscode-descriptionForeground,
+    var(--_muted-foreground)
+  );
+  --accent: var(--vscode-focusBorder, var(--_accent));
+  --accent-foreground: var(
+    --vscode-editor-foreground,
+    var(--_accent-foreground)
+  );
 
-    --destructive: var(--vscode-errorForeground, var(--_destructive));
-    --destructive-foreground: var(
-      --vscode-button-foreground,
-      var(--_destructive-foreground)
-    );
+  --destructive: var(--vscode-errorForeground, var(--_destructive));
+  --destructive-foreground: var(
+    --vscode-button-foreground,
+    var(--_destructive-foreground)
+  );
 
-    --border: var(--vscode-input-background, var(--_border));
-    --input: var(--vscode-input-background, var(--_input));
-    --ring: var(--vscode-focusBorder, var(--_ring));
+  --border: var(--vscode-input-background, var(--_border));
+  --input: var(--vscode-input-background, var(--_input));
+  --ring: var(--vscode-focusBorder, var(--_ring));
 
-    --radius: var(--_radius);
+  --radius: var(--_radius);
 
-    /* Status */
-    --success: var(--vscode-testing-iconPassed, var(--_success));
-    --success-foreground: var(
-      --vscode-editor-foreground,
-      var(--_success-foreground)
-    );
-    --warning: var(--vscode-testing-iconQueued, var(--_warning));
-    --warning-foreground: var(
-      --vscode-descriptionForeground,
-      var(--_warning-foreground)
-    );
-    --info: var(--vscode-focusBorder, var(--_info));
-    --info-foreground: var(--vscode-editor-foreground, var(--_info-foreground));
-    --neutral: var(--vscode-input-background, var(--_neutral));
-    --neutral-foreground: var(
-      --vscode-editor-foreground,
-      var(--_neutral-foreground)
-    );
+  /* Status */
+  --success: var(--vscode-testing-iconPassed, var(--_success));
+  --success-foreground: var(
+    --vscode-editor-foreground,
+    var(--_success-foreground)
+  );
+  --warning: var(--vscode-testing-iconQueued, var(--_warning));
+  --warning-foreground: var(
+    --vscode-descriptionForeground,
+    var(--_warning-foreground)
+  );
+  --info: var(--vscode-focusBorder, var(--_info));
+  --info-foreground: var(--vscode-editor-foreground, var(--_info-foreground));
+  --neutral: var(--vscode-input-background, var(--_neutral));
+  --neutral-foreground: var(
+    --vscode-editor-foreground,
+    var(--_neutral-foreground)
+  );
 
-    /* Console/terminal */
-    --console-background: var(
-      --vscode-editor-background,
-      var(--_console-background)
-    );
-    --console-foreground: var(
-      --vscode-terminal-foreground,
-      var(--_console-foreground)
-    );
-    --console-success: var(
-      --vscode-testing-iconPassed,
-      var(--_console-success)
-    );
-    --console-error: var(--vscode-terminal-ansiRed, var(--_console-error));
+  /* Console/terminal */
+  --console-background: var(
+    --vscode-editor-background,
+    var(--_console-background)
+  );
+  --console-foreground: var(
+    --vscode-terminal-foreground,
+    var(--_console-foreground)
+  );
+  --console-success: var(--vscode-testing-iconPassed, var(--_console-success));
+  --console-error: var(--vscode-terminal-ansiRed, var(--_console-error));
 
-    /* Syntax highlighting */
-    --syntax-keyword: var(--_syntax-keyword);
-    --syntax-function: var(--_syntax-function);
-    --syntax-constant: var(--_syntax-constant);
-    --syntax-string: var(--_syntax-string);
-    --syntax-variable: var(--_syntax-variable);
-    --syntax-comment: var(--_syntax-comment);
-    --syntax-tag: var(--_syntax-tag);
-    --syntax-punctuation: var(--_syntax-punctuation);
-    --syntax-deleted: var(--_syntax-deleted);
-  }
+  /* Syntax highlighting */
+  --syntax-keyword: var(--_syntax-keyword);
+  --syntax-function: var(--_syntax-function);
+  --syntax-constant: var(--_syntax-constant);
+  --syntax-string: var(--_syntax-string);
+  --syntax-variable: var(--_syntax-variable);
+  --syntax-comment: var(--_syntax-comment);
+  --syntax-tag: var(--_syntax-tag);
+  --syntax-punctuation: var(--_syntax-punctuation);
+  --syntax-deleted: var(--_syntax-deleted);
 }
 
 /* 3) Base styles scoped to .legacy-design */
-@layer base {
-  .legacy-design *,
-  .legacy-design *::before,
-  .legacy-design *::after {
-    @apply border-border;
-  }
+.legacy-design *,
+.legacy-design *::before,
+.legacy-design *::after {
+  @apply border-border;
+}
 
-  html,
-  body,
-  #root {
-    @apply min-h-screen;
-  }
+html,
+body,
+#root {
+  @apply min-h-screen;
+}
 
+.legacy-design {
+  @apply bg-background text-foreground font-chivo-mono;
+}
+
+.legacy-design *:focus {
+  @apply ring-inset;
+}
+
+.legacy-design .logo {
+  @apply fill-foreground;
+}
+
+/* Running text (messages, descriptions, the composer). Monospace like the
+   rest of the UI on wide screens; on a phone it fits about a third fewer
+   characters per line than a proportional face, so prose switches to the
+   system font there. Code keeps its own monospace stack. */
+.legacy-design {
+  --font-prose: 'Chivo Mono', 'Noto Emoji', monospace;
+}
+
+@media (max-width: 639px) {
   .legacy-design {
-    @apply bg-background text-foreground font-chivo-mono;
+    --font-prose:
+      system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+      'Noto Emoji', sans-serif;
   }
+}
 
-  .legacy-design *:focus {
-    @apply ring-inset;
-  }
+.legacy-design .wysiwyg {
+  font-family: var(--font-prose);
+}
 
-  .legacy-design .logo {
-    @apply fill-foreground;
-  }
-
-  /* Running text (messages, descriptions, the composer). Monospace like the
-     rest of the UI on wide screens; on a phone it fits about a third fewer
-     characters per line than a proportional face, so prose switches to the
-     system font there. Code keeps its own monospace stack. */
-  .legacy-design {
-    --font-prose: 'Chivo Mono', 'Noto Emoji', monospace;
-  }
-
-  @media (max-width: 639px) {
-    .legacy-design {
-      --font-prose:
-        system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
-        'Noto Emoji', sans-serif;
-    }
-  }
-
-  .legacy-design .wysiwyg {
-    font-family: var(--font-prose);
-  }
-
-  /* iOS Safari zooms the page when a field with text under 16px takes focus,
-     and does not zoom back out. */
-  @media (pointer: coarse) {
-    .legacy-design input:not([type='checkbox']):not([type='radio']),
-    .legacy-design textarea,
-    .legacy-design select,
-    .legacy-design [contenteditable='true'] {
-      font-size: 16px !important;
-    }
+/* iOS Safari zooms the page when a field with text under 16px takes focus,
+   and does not zoom back out. */
+@media (pointer: coarse) {
+  .legacy-design input:not([type='checkbox']):not([type='radio']),
+  .legacy-design textarea,
+  .legacy-design select,
+  .legacy-design [contenteditable='true'] {
+    font-size: 16px !important;
   }
 }
 
 /* ANSI color classes for fancy-ansi */
-@layer components {
-  .ansi-red {
-    @apply text-red-500;
-  }
-
-  .ansi-green {
-    @apply text-green-500;
-  }
-
-  .ansi-yellow {
-    @apply text-yellow-500;
-  }
-
-  .ansi-blue {
-    @apply text-blue-500;
-  }
-
-  .ansi-magenta {
-    @apply text-purple-500;
-  }
-
-  .ansi-cyan {
-    @apply text-cyan-500;
-  }
-
-  .ansi-white {
-    @apply text-white;
-  }
-
-  .ansi-black {
-    @apply text-black;
-  }
-
-  .ansi-bright-red {
-    @apply text-red-400;
-  }
-
-  .ansi-bright-green {
-    @apply text-green-400;
-  }
-
-  .ansi-bright-yellow {
-    @apply text-yellow-400;
-  }
-
-  .ansi-bright-blue {
-    @apply text-blue-400;
-  }
-
-  .ansi-bright-magenta {
-    @apply text-purple-400;
-  }
-
-  .ansi-bright-cyan {
-    @apply text-cyan-400;
-  }
-
-  .ansi-bright-white {
-    @apply text-gray-200;
-  }
-
-  .ansi-bright-black {
-    @apply text-gray-700;
-  }
-
-  .ansi-bold {
-    @apply font-bold;
-  }
-
-  .ansi-italic {
-    @apply italic;
-  }
-
-  .ansi-underline {
-    @apply underline;
-  }
+.ansi-red {
+  @apply text-red-500;
 }
 
-@config '../../../tailwind.legacy.config.js';
+.ansi-green {
+  @apply text-green-500;
+}
+
+.ansi-yellow {
+  @apply text-yellow-500;
+}
+
+.ansi-blue {
+  @apply text-blue-500;
+}
+
+.ansi-magenta {
+  @apply text-purple-500;
+}
+
+.ansi-cyan {
+  @apply text-cyan-500;
+}
+
+.ansi-white {
+  @apply text-white;
+}
+
+.ansi-black {
+  @apply text-black;
+}
+
+.ansi-bright-red {
+  @apply text-red-400;
+}
+
+.ansi-bright-green {
+  @apply text-green-400;
+}
+
+.ansi-bright-yellow {
+  @apply text-yellow-400;
+}
+
+.ansi-bright-blue {
+  @apply text-blue-400;
+}
+
+.ansi-bright-magenta {
+  @apply text-purple-400;
+}
+
+.ansi-bright-cyan {
+  @apply text-cyan-400;
+}
+
+.ansi-bright-white {
+  @apply text-gray-200;
+}
+
+.ansi-bright-black {
+  @apply text-gray-700;
+}
+
+.ansi-bold {
+  @apply font-bold;
+}
+
+.ansi-italic {
+  @apply italic;
+}
+
+.ansi-underline {
+  @apply underline;
+}
+
+/* Every utility, scoped: `.legacy-design .p-4`, and so on. */
+.legacy-design {
+  @tailwind utilities source(none);
+}

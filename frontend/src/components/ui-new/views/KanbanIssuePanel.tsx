@@ -209,7 +209,7 @@ export function KanbanIssuePanel({
               onKeyDown={handleTitleKeyDown}
               className={cn(
                 'w-full bg-transparent text-high font-medium text-lg px-base',
-                'focus:outline-none',
+                'focus:outline-hidden',
                 isSubmitting && 'opacity-50 pointer-events-none'
               )}
             />

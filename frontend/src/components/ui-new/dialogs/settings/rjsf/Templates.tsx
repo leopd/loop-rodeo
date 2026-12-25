@@ -97,7 +97,7 @@ export const ArrayFieldTemplate = (props: ArrayFieldTemplateProps) => {
           className={cn(
             'w-full flex items-center justify-center gap-2 px-base py-half rounded-sm text-sm font-medium',
             'bg-secondary border border-border text-normal hover:bg-secondary/80',
-            'focus:outline-none focus:ring-1 focus:ring-brand',
+            'focus:outline-hidden focus:ring-1 focus:ring-brand',
             'disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
           )}
         >
@@ -125,7 +125,7 @@ export const ArrayFieldItemTemplate = (props: ArrayFieldItemTemplateProps) => {
           className={cn(
             'h-8 w-8 p-0 flex items-center justify-center shrink-0 rounded-sm',
             'text-low hover:text-error hover:bg-error/10',
-            'focus:outline-none focus:ring-1 focus:ring-brand',
+            'focus:outline-hidden focus:ring-1 focus:ring-brand',
             'disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
           )}
           title="Remove item"

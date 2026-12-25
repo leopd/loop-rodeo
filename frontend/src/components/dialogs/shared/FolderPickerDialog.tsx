@@ -172,7 +172,7 @@ const FolderPickerDialogImpl = NiceModal.create<FolderPickerDialogProps>(
                     onClick={handleManualPathSubmit}
                     variant="outline"
                     size="sm"
-                    className="flex-shrink-0"
+                    className="shrink-0"
                   >
                     {t('folderPicker.go')}
                   </Button>
@@ -201,7 +201,7 @@ const FolderPickerDialogImpl = NiceModal.create<FolderPickerDialogProps>(
                   onClick={handleHomeDirectory}
                   variant="outline"
                   size="sm"
-                  className="flex-shrink-0"
+                  className="shrink-0"
                 >
                   <Home className="h-4 w-4" />
                 </Button>
@@ -210,7 +210,7 @@ const FolderPickerDialogImpl = NiceModal.create<FolderPickerDialogProps>(
                   variant="outline"
                   size="sm"
                   disabled={!currentPath || currentPath === '/'}
-                  className="flex-shrink-0"
+                  className="shrink-0"
                 >
                   <ChevronUp className="h-4 w-4" />
                 </Button>
@@ -222,7 +222,7 @@ const FolderPickerDialogImpl = NiceModal.create<FolderPickerDialogProps>(
                   variant="outline"
                   size="sm"
                   disabled={!currentPath}
-                  className="flex-shrink-0"
+                  className="shrink-0"
                 >
                   {t('folderPicker.selectCurrent')}
                 </Button>
@@ -262,18 +262,18 @@ const FolderPickerDialogImpl = NiceModal.create<FolderPickerDialogProps>(
                       >
                         {entry.is_directory ? (
                           entry.is_git_repo ? (
-                            <FolderOpen className="h-4 w-4 text-success flex-shrink-0" />
+                            <FolderOpen className="h-4 w-4 text-success shrink-0" />
                           ) : (
-                            <Folder className="h-4 w-4 text-blue-600 flex-shrink-0" />
+                            <Folder className="h-4 w-4 text-blue-600 shrink-0" />
                           )
                         ) : (
-                          <File className="h-4 w-4 text-gray-400 flex-shrink-0" />
+                          <File className="h-4 w-4 text-gray-400 shrink-0" />
                         )}
                         <span className="text-sm flex-1 truncate min-w-0">
                           {entry.name}
                         </span>
                         {entry.is_git_repo && (
-                          <span className="text-xs text-success bg-green-100 px-2 py-1 rounded flex-shrink-0">
+                          <span className="text-xs text-success bg-green-100 px-2 py-1 rounded shrink-0">
                             {t('folderPicker.gitRepo')}
                           </span>
                         )}

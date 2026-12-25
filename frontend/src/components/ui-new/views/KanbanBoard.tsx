@@ -99,7 +99,7 @@ export const KanbanCard = ({
         return (
           <Card
             className={cn(
-              'p-base outline-none flex-col border -mt-[1px] -mx-[1px] bg-primary',
+              'p-base outline-hidden flex-col border -mt-[1px] -mx-[1px] bg-primary',
               snapshot.isDragging && 'cursor-grabbing shadow-lg',
               isOpen && 'ring-2 ring-secondary-foreground ring-inset',
               className

@@ -482,7 +482,7 @@ export function AgentSettings() {
                             {currentProfileVariant?.variant ||
                               t('settings.general.taskExecution.defaultLabel')}
                           </span>
-                          <ChevronDown className="h-4 w-4 ml-1 flex-shrink-0" />
+                          <ChevronDown className="h-4 w-4 ml-1 shrink-0" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>
@@ -742,7 +742,7 @@ export function AgentSettings() {
       </Card>
 
       {!useFormEditor && (
-        <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-sm border-t py-4">
+        <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-xs border-t py-4">
           <div className="flex justify-end">
             <Button
               onClick={handleSaveProfiles}

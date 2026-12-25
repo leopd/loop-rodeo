@@ -182,7 +182,7 @@ export function NextActionCard({
           <div
             className={`border-x border-t ${failed ? 'border-destructive' : 'border-foreground'} px-3 py-2 flex items-start gap-2`}
           >
-            <Settings className="h-4 w-4 mt-0.5 flex-shrink-0" />
+            <Settings className="h-4 w-4 mt-0.5 shrink-0" />
             <span className="text-sm">{setupHelpText}</span>
           </div>
         )}

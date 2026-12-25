@@ -349,7 +349,7 @@ const CreateWorkspaceFromPrDialogImpl =
                       href={selectedPr.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex-shrink-0 p-2 text-muted-foreground hover:text-foreground transition-colors"
+                      className="shrink-0 p-2 text-muted-foreground hover:text-foreground transition-colors"
                       title={t('createWorkspaceFromPr.openPrInBrowser')}
                     >
                       <ArrowSquareOut className="size-4" />

@@ -50,7 +50,7 @@ export function EmojiPicker({ onSelect, children }: EmojiPickerProps) {
             'data-[state=open]:zoom-in-95',
             'data-[side=bottom]:slide-in-from-top-2',
             'data-[side=top]:slide-in-from-bottom-2',
-            'origin-[--radix-popover-content-transform-origin]'
+            'origin-(--radix-popover-content-transform-origin)'
           )}
         >
           <div className="grid grid-cols-8 gap-half">

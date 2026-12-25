@@ -19,6 +19,7 @@ conventions for writing frontend tests.
 | API tests | `crates/server/tests/api/` | the real `server` binary, one per test, sandboxed | ~1.5 s for all | `cargo test -p server --test api` |
 | API tests with agent runs | `crates/server/tests/api/attempts.rs` | as above, `qa-mode` build (mock agent) | ~3 s | `pnpm run backend:test:agents` |
 | Browser tests | `e2e/tests/*.spec.ts` | Chromium + the real server, `qa-mode`, one per test | ~20 s, plus builds | `pnpm run test:e2e` |
+| Visual comparison (on demand) | `e2e/visual/` | as above, two frontend builds | ~2 min, plus builds | `pnpm run test:visual [ref]` |
 
 `pnpm run test` runs the first five. The browser tests are separate because
 they need a frontend build and a `qa-mode` server build first; run them when
@@ -112,6 +113,28 @@ Writing them:
 - In debug builds the server serves `frontend/dist` from disk at runtime
   (rust-embed), from the checkout it was built in. It doesn't follow a
   symlinked `dist`.
+
+## Visual comparison
+
+Not a test: a report for checking a styling change by eye. `pnpm run
+test:visual [ref]` builds the frontend from `ref` (default: where the branch
+left `main`, in a temporary git worktree) and from the working tree, then
+`e2e/visual/screens.spec.ts` seeds one sandboxed server per device (desktop
+and phone) and shoots each scene (board, task, diffs, dialogs, settings; light
+and dark) once per build. `page.route` serves the build's static files and
+passes `/api` through, so both shots of a scene see the same data, and the
+clock is frozen. Two runs of the same build come out pixel-identical, except
+that a relative time ("just now" / "1m ago") can tick over between two shots:
+the app measures its offset from the server clock on each load.
+`report.mjs` writes
+`index.html`: each scene side by side, hover to flip, a diff image, most
+changed first. With `VISUAL_STYLES=1` each shot also saves every element's
+computed style, for finding which element and property a difference comes
+from (elements match by DOM order, as the builds render the same DOM).
+
+Chromium is started with `LocalNetworkAccessChecks` off: a page served by
+`route.fulfill` counts as public, and its websockets to 127.0.0.1 are blocked
+otherwise.
 
 ## CI
 

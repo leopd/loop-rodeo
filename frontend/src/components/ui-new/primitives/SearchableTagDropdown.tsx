@@ -98,7 +98,7 @@ export function SearchableTagDropdown({
           // Color picker step
           <div
             ref={colorPickerRef}
-            className="p-base space-y-base outline-none"
+            className="p-base space-y-base outline-hidden"
             tabIndex={-1}
             onKeyDown={onKeyDown}
           >

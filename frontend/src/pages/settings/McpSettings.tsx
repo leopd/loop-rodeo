@@ -374,7 +374,7 @@ export function McpSettings() {
                                   type="button"
                                   onClick={() => addServer(key)}
                                   aria-label={`Add ${name} to config`}
-                                  className="group w-full text-left outline-none"
+                                  className="group w-full text-left outline-hidden"
                                 >
                                   <Card className="h-32 rounded-xl border hover:shadow-md transition">
                                     <CardHeader className="pb-0">
@@ -410,8 +410,8 @@ export function McpSettings() {
                           })}
                         </CarouselContent>
 
-                        <CarouselPrevious className="left-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full border bg-background/80 shadow-sm backdrop-blur hover:bg-background" />
-                        <CarouselNext className="right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full border bg-background/80 shadow-sm backdrop-blur hover:bg-background" />
+                        <CarouselPrevious className="left-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full border bg-background/80 shadow-xs backdrop-blur-sm hover:bg-background" />
+                        <CarouselNext className="right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full border bg-background/80 shadow-xs backdrop-blur-sm hover:bg-background" />
                       </Carousel>
                     </div>
                   </div>
@@ -422,7 +422,7 @@ export function McpSettings() {
       </Card>
 
       {/* Sticky Save Button */}
-      <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-sm border-t py-4">
+      <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-xs border-t py-4">
         <div className="flex justify-end">
           <Button
             onClick={handleApplyMcpServers}

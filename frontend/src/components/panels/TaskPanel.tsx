@@ -75,7 +75,7 @@ const TaskPanel = ({ task }: TaskPanelProps) => {
     <>
       <NewCardContent>
         <div className="p-6 flex flex-col h-full max-h-[calc(100vh-8rem)]">
-          <div className="space-y-3 overflow-y-auto flex-shrink min-h-0">
+          <div className="space-y-3 overflow-y-auto shrink min-h-0">
             <WYSIWYGEditor value={titleContent} disabled />
             {task.status_summary && (
               <div className="rounded-md border bg-muted/40 px-3 py-2">
@@ -90,7 +90,7 @@ const TaskPanel = ({ task }: TaskPanelProps) => {
             )}
           </div>
 
-          <div className="mt-6 flex-shrink-0 space-y-4">
+          <div className="mt-6 shrink-0 space-y-4">
             {task.parent_workspace_id && (
               <DataTable
                 data={parentAttempt ? [parentAttempt] : []}

@@ -301,7 +301,7 @@ export function SettingsInput({
       disabled={disabled}
       className={cn(
         'w-full bg-secondary border rounded-sm px-base py-half text-sm text-high',
-        'placeholder:text-low placeholder:opacity-80 focus:outline-none focus:ring-1 focus:ring-brand',
+        'placeholder:text-low placeholder:opacity-80 focus:outline-hidden focus:ring-1 focus:ring-brand',
         error ? 'border-error' : 'border-border',
         disabled && 'opacity-50 cursor-not-allowed'
       )}
@@ -334,7 +334,7 @@ export function SettingsTextarea({
       rows={rows}
       className={cn(
         'w-full bg-secondary border border-border rounded-sm px-base py-half text-sm text-high',
-        'placeholder:text-low placeholder:opacity-80 focus:outline-none focus:ring-1 focus:ring-brand',
+        'placeholder:text-low placeholder:opacity-80 focus:outline-hidden focus:ring-1 focus:ring-brand',
         'resize-y',
         monospace && 'font-mono',
         disabled && 'opacity-50 cursor-not-allowed'
@@ -365,7 +365,7 @@ export function SettingsSaveBar({
   }
 
   return (
-    <div className="sticky bottom-0 z-10 bg-panel/80 backdrop-blur-sm border-t border-border/50 py-4 -mx-6 px-6 -mb-6">
+    <div className="sticky bottom-0 z-10 bg-panel/80 backdrop-blur-xs border-t border-border/50 py-4 -mx-6 px-6 -mb-6">
       <div
         className={cn(
           'flex items-center',

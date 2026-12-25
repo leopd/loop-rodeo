@@ -21,12 +21,9 @@ export function IconListItem({
   const content = (
     <div className="text-normal hover:text-high flex items-center gap-base">
       {loading ? (
-        <SpinnerIcon className="size-icon-sm flex-shrink-0 animate-spin" />
+        <SpinnerIcon className="size-icon-sm shrink-0 animate-spin" />
       ) : (
-        <IconComponent
-          className="size-icon-base flex-shrink-0"
-          weight="regular"
-        />
+        <IconComponent className="size-icon-base shrink-0" weight="regular" />
       )}
       <span className="text-sm truncate block">{label}</span>
     </div>

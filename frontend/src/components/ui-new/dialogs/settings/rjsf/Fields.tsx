@@ -63,7 +63,7 @@ export function KeyValueField({
 
   const inputClassName = cn(
     'min-w-[50px] flex-1 bg-secondary border border-border rounded-sm px-base py-half text-base text-high font-mono text-sm',
-    'placeholder:text-low placeholder:opacity-80 focus:outline-none focus:ring-1 focus:ring-brand',
+    'placeholder:text-low placeholder:opacity-80 focus:outline-hidden focus:ring-1 focus:ring-brand',
     isDisabled && 'opacity-50 cursor-not-allowed'
   );
 
@@ -92,7 +92,7 @@ export function KeyValueField({
             className={cn(
               'h-8 w-8 p-0 flex items-center justify-center shrink-0 rounded-sm',
               'text-low hover:text-error hover:bg-error/10',
-              'focus:outline-none focus:ring-1 focus:ring-brand',
+              'focus:outline-hidden focus:ring-1 focus:ring-brand',
               'disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
             )}
             aria-label={`Remove ${key}`}
@@ -133,7 +133,7 @@ export function KeyValueField({
           className={cn(
             'h-8 w-8 p-0 flex items-center justify-center shrink-0 rounded-sm',
             'bg-secondary border border-border text-normal hover:bg-secondary/80',
-            'focus:outline-none focus:ring-1 focus:ring-brand',
+            'focus:outline-hidden focus:ring-1 focus:ring-brand',
             'disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
           )}
           aria-label="Add environment variable"

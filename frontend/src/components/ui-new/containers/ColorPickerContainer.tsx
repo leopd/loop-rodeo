@@ -69,7 +69,7 @@ export function ColorPicker({
       <DropdownMenuContent align={align} side={side}>
         <div
           ref={handlePickerRef}
-          className="p-base outline-none"
+          className="p-base outline-hidden"
           tabIndex={-1}
           onKeyDown={handleKeyDown}
         >

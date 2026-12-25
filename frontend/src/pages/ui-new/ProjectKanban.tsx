@@ -143,7 +143,7 @@ function ProjectKanbanInner({ projectId }: { projectId: string }) {
           {isPanelOpen && (
             <Separator
               id="kanban-separator"
-              className="w-1 bg-panel outline-none hover:bg-brand/50 transition-colors cursor-col-resize"
+              className="w-1 bg-panel outline-hidden hover:bg-brand/50 transition-colors cursor-col-resize"
             />
           )}
 

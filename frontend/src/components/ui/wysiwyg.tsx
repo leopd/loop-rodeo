@@ -252,7 +252,10 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         <div
           className={cn(
             'absolute top-0 left-0 text-base text-secondary-foreground text-low pointer-events-none truncate',
-            className
+            className,
+            // `truncate` has to beat an overflow-* in className (the task form
+            // passes overflow-auto for the editor itself).
+            '!overflow-hidden'
           )}
         >
           {placeholder}
@@ -280,7 +283,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                   <RichTextPlugin
                     contentEditable={
                       <ContentEditable
-                        className={cn('outline-none', className)}
+                        className={cn('outline-hidden', className)}
                         aria-label={
                           disabled ? 'Markdown content' : 'Markdown editor'
                         }

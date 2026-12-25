@@ -35,7 +35,7 @@ export function RepoCardSimple({
           <button
             type="button"
             onClick={onRemove}
-            className="text-low hover:text-normal flex-shrink-0"
+            className="text-low hover:text-normal shrink-0"
           >
             <XIcon className="size-icon-xs" weight="bold" />
           </button>

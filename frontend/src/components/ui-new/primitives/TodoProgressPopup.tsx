@@ -72,7 +72,7 @@ export function TodoProgressPopup({
             <button
               className={cn(
                 'flex items-center justify-center text-low hover:text-normal transition-colors',
-                'focus:outline-none focus-visible:ring-1 focus-visible:ring-brand',
+                'focus:outline-hidden focus-visible:ring-1 focus-visible:ring-brand',
                 className
               )}
               aria-label={t('todoPopup.title')}

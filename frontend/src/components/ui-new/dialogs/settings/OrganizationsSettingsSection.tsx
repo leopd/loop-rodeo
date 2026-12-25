@@ -373,7 +373,7 @@ export function OrganizationsSettingsSection() {
             <div className="bg-info/10 border border-info/50 rounded-sm p-4 mb-4">
               <div className="flex items-start gap-3">
                 <InfoIcon
-                  className="size-icon-sm text-info flex-shrink-0 mt-0.5"
+                  className="size-icon-sm text-info shrink-0 mt-0.5"
                   weight="bold"
                 />
                 <div className="flex-1">

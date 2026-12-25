@@ -195,7 +195,7 @@ export function Migration() {
                   Select all ({projects.length} projects)
                 </label>
               </div>
-              <div className="border rounded-md divide-y max-h-80 overflow-y-auto">
+              <div className="border rounded-md [&>:not([hidden])~:not([hidden])]:border-t max-h-80 overflow-y-auto">
                 {projects.map((project) => (
                   <div
                     key={project.id}

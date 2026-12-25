@@ -69,14 +69,14 @@ export function ProcessListItem({
       )}
     >
       <IconComponent
-        className="size-icon-sm flex-shrink-0 text-low"
+        className="size-icon-sm shrink-0 text-low"
         weight="regular"
       />
       {isRunning ? (
         <RunningDots />
       ) : (
         <span
-          className={cn('size-dot rounded-full flex-shrink-0', statusColor)}
+          className={cn('size-dot rounded-full shrink-0', statusColor)}
           title={status}
         />
       )}
@@ -88,7 +88,7 @@ export function ProcessListItem({
       >
         {label}
       </span>
-      <span className="text-xs text-low flex-shrink-0">
+      <span className="text-xs text-low shrink-0">
         {formatRelativeTime(startedAt)}
       </span>
     </button>

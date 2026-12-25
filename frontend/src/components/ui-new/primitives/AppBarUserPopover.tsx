@@ -66,7 +66,7 @@ export function AppBarUserPopover({
               'bg-panel text-normal font-medium text-sm',
               'transition-colors cursor-pointer',
               'hover:bg-panel/70',
-              'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand'
+              'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand'
             )}
             aria-label="Sign in"
           >
@@ -90,7 +90,7 @@ export function AppBarUserPopover({
           className={cn(
             'flex items-center justify-center w-10 h-10 rounded-lg',
             'transition-colors cursor-pointer overflow-hidden',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+            'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand',
             (!avatarUrl || avatarError) &&
               'bg-panel text-normal font-medium text-sm',
             (!avatarUrl || avatarError) && 'hover:bg-panel/70'

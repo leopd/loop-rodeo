@@ -111,7 +111,7 @@ function ImageComponent({
   if (isVibeImage && (hasLocalImage || hasContext)) {
     if (loading) {
       thumbnailContent = (
-        <div className="w-10 h-10 flex items-center justify-center bg-muted rounded flex-shrink-0">
+        <div className="w-10 h-10 flex items-center justify-center bg-muted rounded shrink-0">
           <Loader2 className="w-5 h-5 text-muted-foreground animate-spin" />
         </div>
       );
@@ -121,7 +121,7 @@ function ImageComponent({
         <img
           src={metadata.proxy_url}
           alt={altText}
-          className="w-10 h-10 object-cover rounded flex-shrink-0"
+          className="w-10 h-10 object-cover rounded shrink-0"
           draggable={false}
         />
       );
@@ -141,7 +141,7 @@ function ImageComponent({
     } else {
       // Vibe image but not found or error
       thumbnailContent = (
-        <div className="w-10 h-10 flex items-center justify-center bg-muted rounded flex-shrink-0">
+        <div className="w-10 h-10 flex items-center justify-center bg-muted rounded shrink-0">
           <HelpCircle className="w-5 h-5 text-muted-foreground" />
         </div>
       );
@@ -150,7 +150,7 @@ function ImageComponent({
   } else if (!isVibeImage) {
     // Non-vibe-image: show question mark and path
     thumbnailContent = (
-      <div className="w-10 h-10 flex items-center justify-center bg-muted rounded flex-shrink-0">
+      <div className="w-10 h-10 flex items-center justify-center bg-muted rounded shrink-0">
         <HelpCircle className="w-5 h-5 text-muted-foreground" />
       </div>
     );
@@ -158,7 +158,7 @@ function ImageComponent({
   } else {
     // isVibeImage but no context available - fallback to question mark
     thumbnailContent = (
-      <div className="w-10 h-10 flex items-center justify-center bg-muted rounded flex-shrink-0">
+      <div className="w-10 h-10 flex items-center justify-center bg-muted rounded shrink-0">
         <HelpCircle className="w-5 h-5 text-muted-foreground" />
       </div>
     );

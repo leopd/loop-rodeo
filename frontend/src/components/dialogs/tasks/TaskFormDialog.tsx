@@ -525,7 +525,7 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
                               isSubmitting || !autoStartField.state.value
                             }
                             showLabel={false}
-                            className="flex items-center gap-2 flex-row flex-[2] min-w-0"
+                            className="flex items-center gap-2 flex-[2] min-w-0"
                             itemClassName="flex-1 min-w-0"
                           />
                         )}

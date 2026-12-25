@@ -324,7 +324,7 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
                                 (acknowledgeUncommitted
                                   ? 'translate-x-5'
                                   : 'translate-x-1') +
-                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform'
+                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform'
                               }
                             />
                           </div>
@@ -382,7 +382,7 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
                                 (worktreeResetOn
                                   ? 'translate-x-5'
                                   : 'translate-x-1') +
-                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform'
+                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform'
                               }
                             />
                           </div>
@@ -488,7 +488,7 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
                                 (worktreeResetOn && forceReset
                                   ? 'translate-x-5'
                                   : 'translate-x-1') +
-                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform'
+                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform'
                               }
                             />
                           </div>
@@ -521,7 +521,7 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
                                 (forceReset
                                   ? 'translate-x-5'
                                   : 'translate-x-1') +
-                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform'
+                                ' pointer-events-none relative inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform'
                               }
                             />
                           </div>

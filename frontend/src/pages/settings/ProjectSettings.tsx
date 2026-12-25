@@ -560,7 +560,7 @@ export function ProjectSettings() {
 
           {/* Sticky Save Button for Project Name */}
           {hasUnsavedChanges && (
-            <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-sm border-t py-4">
+            <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-xs border-t py-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">
                   {t('settings.projects.save.unsavedChanges')}

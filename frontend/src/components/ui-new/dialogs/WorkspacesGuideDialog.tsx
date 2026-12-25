@@ -70,7 +70,7 @@ const WorkspacesGuideDialogImpl = NiceModal.create<NoProps>(() => {
         <div
           className={cn(
             'w-[800px] h-[600px] flex rounded-sm overflow-hidden',
-            'bg-panel/95 backdrop-blur-sm border border-border/50 shadow-lg',
+            'bg-panel/95 backdrop-blur-xs border border-border/50 shadow-lg',
             'animate-in fade-in-0 slide-in-from-bottom-4 duration-200'
           )}
         >
@@ -95,7 +95,7 @@ const WorkspacesGuideDialogImpl = NiceModal.create<NoProps>(() => {
           <div className="flex-1 p-6 flex flex-col relative overflow-y-auto">
             <button
               onClick={handleClose}
-              className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-panel transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2"
+              className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-panel transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-brand focus:ring-offset-2"
             >
               <XIcon className="h-4 w-4 text-normal" />
               <span className="sr-only">{t('close')}</span>

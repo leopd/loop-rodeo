@@ -48,7 +48,7 @@ export const InlineColorPicker = forwardRef<
         aria-label="Select a color"
         tabIndex={disabled ? -1 : 0}
         onKeyDown={handleKeyDown}
-        className={cn('flex flex-wrap gap-half outline-none', className)}
+        className={cn('flex flex-wrap gap-half outline-hidden', className)}
       >
         {colors.map((color) => (
           <button

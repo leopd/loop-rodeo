@@ -27,7 +27,7 @@ export function AppBarButton({
       className={cn(
         'flex items-center justify-center w-10 h-10 rounded-lg',
         'transition-colors cursor-pointer',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+        'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand',
         isActive
           ? 'bg-brand/20 text-brand'
           : 'bg-primary text-normal hover:bg-brand/10',

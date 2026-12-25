@@ -83,7 +83,7 @@ export function AppBar({
             className={cn(
               'flex items-center justify-center w-10 h-10 rounded-lg',
               'text-sm font-medium transition-colors cursor-pointer',
-              'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+              'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand',
               activeProjectId === project.id
                 ? ''
                 : 'bg-primary text-normal hover:opacity-80'
@@ -112,7 +112,7 @@ export function AppBar({
             className={cn(
               'flex items-center justify-center w-10 h-10 rounded-lg',
               'text-sm font-medium transition-colors cursor-pointer',
-              'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+              'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand',
               'bg-primary text-muted hover:text-normal hover:bg-tertiary'
             )}
             aria-label="Create project"
@@ -138,7 +138,7 @@ export function AppBar({
             className={cn(
               'relative flex items-center justify-center w-10 h-10 rounded-lg',
               'text-sm font-medium transition-colors cursor-pointer',
-              'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+              'focus:outline-hidden focus-visible:ring-2 focus-visible:ring-brand',
               'bg-primary text-normal hover:opacity-80'
             )}
             aria-label="Join our Discord"

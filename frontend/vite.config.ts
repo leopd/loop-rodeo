@@ -2,6 +2,7 @@
 import { createLogger, defineConfig, Plugin } from "vite";
 import babel from "@rolldown/plugin-babel";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import fs from "fs";
 import pkg from "./package.json" with { type: "json" };
@@ -93,6 +94,7 @@ export default defineConfig({
       ],
     }),
     executorSchemasPlugin(),
+    tailwindcss(),
   ],
   resolve: {
     alias: {

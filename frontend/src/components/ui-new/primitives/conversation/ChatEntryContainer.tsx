@@ -117,7 +117,7 @@ export function ChatEntryContainer({
 
       {/* Actions footer - optional */}
       {actions && (
-        <div className="bg-brand/20 backdrop-blur-sm flex items-center gap-base px-double py-base border-t sticky bottom-0 rounded-md">
+        <div className="bg-brand/20 backdrop-blur-xs flex items-center gap-base px-double py-base border-t sticky bottom-0 rounded-md">
           {actions}
         </div>
       )}

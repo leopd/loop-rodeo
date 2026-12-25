@@ -5,7 +5,7 @@
     "tsx": true,
     "outDir": "components/ui",
     "tailwind": {
-        "config": "tailwind.legacy.config.js",
+        "config": "",
         "css": "src/styles/legacy/index.css",
         "baseColor": "slate",
         "cssVariables": true,

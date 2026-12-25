@@ -193,7 +193,7 @@ export function SearchableDropdown<T>({
                       {getItemLabel(item)}
                     </span>
                     {badge && (
-                      <span className="text-xs text-muted-foreground flex-shrink-0">
+                      <span className="text-xs text-muted-foreground shrink-0">
                         {badge}
                       </span>
                     )}

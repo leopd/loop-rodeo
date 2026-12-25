@@ -68,7 +68,7 @@ function RepoSelector({
         className={isSelected ? 'bg-accent text-accent-foreground' : ''}
       >
         <div className="flex items-start gap-2 w-full min-w-0">
-          <FolderGit className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />
+          <FolderGit className="h-3.5 w-3.5 shrink-0 mt-0.5" />
           <div className="flex flex-col min-w-0">
             <span className="truncate">{repo.display_name}</span>
             {summary && <RepoSummaryLine summary={summary} />}
@@ -88,13 +88,13 @@ function RepoSelector({
           disabled={disabled}
         >
           <div className="flex items-center gap-1.5 w-full min-w-0">
-            <FolderGit className="h-3 w-3 flex-shrink-0" />
+            <FolderGit className="h-3 w-3 shrink-0" />
             <span className="truncate">
               {selectedRepo?.display_name || effectivePlaceholder}
             </span>
           </div>
           {repos.length > 1 && (
-            <ChevronsUpDown className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
+            <ChevronsUpDown className="h-3 w-3 shrink-0 text-muted-foreground" />
           )}
         </Button>
       </DropdownMenuTrigger>

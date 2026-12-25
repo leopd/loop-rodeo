@@ -761,7 +761,7 @@ export function TaskFollowUpSection({
       {/* Queued message indicator */}
       {isQueued && queuedMessage && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted p-3 rounded-md border">
-          <Clock className="h-4 w-4 flex-shrink-0" />
+          <Clock className="h-4 w-4 shrink-0" />
           <div className="font-medium flex-1">
             {t(
               'followUp.queuedMessage',

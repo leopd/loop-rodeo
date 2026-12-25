@@ -328,7 +328,7 @@ export function ReposSettings() {
                   }
                   placeholder={placeholders.dev}
                   maxRows={12}
-                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-none focus:ring-2 focus:ring-ring font-mono"
+                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring font-mono"
                 />
                 <p className="text-sm text-muted-foreground">
                   {t('settings.repos.scripts.devServer.helper')}
@@ -347,7 +347,7 @@ export function ReposSettings() {
                   )}
                   maxRows={6}
                   repoId={selectedRepo.id}
-                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-none focus:ring-2 focus:ring-ring font-mono"
+                  className="w-full px-3 py-2 border border-input bg-background text-foreground rounded-md focus:outline-hidden focus:ring-2 focus:ring-ring font-mono"
                 />
                 <p className="text-sm text-muted-foreground">
                   {t('settings.repos.scripts.copyFiles.helper')}

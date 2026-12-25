@@ -134,7 +134,7 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
                           <span className="text-xs truncate flex-1 text-left">
                             {profile.variant || 'DEFAULT'}
                           </span>
-                          <ChevronDown className="h-3 w-3 ml-1 flex-shrink-0" />
+                          <ChevronDown className="h-3 w-3 ml-1 shrink-0" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent>

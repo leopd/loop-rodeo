@@ -41,7 +41,7 @@ export function SplitButton<T extends string>({
           className={cn(
             'flex-1 bg-panel px-base py-half',
             'text-sm text-normal',
-            'focus:outline-none focus-visible:ring-1 focus-visible:ring-brand focus-visible:ring-inset',
+            'focus:outline-hidden focus-visible:ring-1 focus-visible:ring-brand focus-visible:ring-inset',
             'rounded-l-sm'
           )}
         >
@@ -53,7 +53,7 @@ export function SplitButton<T extends string>({
           <DropdownMenuPrimitive.Trigger
             className={cn(
               'flex items-center justify-center bg-panel px-base py-half',
-              'focus:outline-none focus-visible:ring-1 focus-visible:ring-brand focus-visible:ring-inset',
+              'focus:outline-hidden focus-visible:ring-1 focus-visible:ring-brand focus-visible:ring-inset',
               'rounded-r-sm'
             )}
           >

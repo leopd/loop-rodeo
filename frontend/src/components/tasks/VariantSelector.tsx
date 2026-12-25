@@ -117,11 +117,11 @@ const VariantSelectorInner = forwardRef<HTMLButtonElement, Props>(
             )}
             disabled={disabled}
           >
-            <Settings2 className="h-3 w-3 mr-1 flex-shrink-0" />
+            <Settings2 className="h-3 w-3 mr-1 shrink-0" />
             <span className="text-xs truncate flex-1 text-left">
               {selectedLabel}
             </span>
-            <ChevronDown className="h-3 w-3 ml-1 flex-shrink-0" />
+            <ChevronDown className="h-3 w-3 ml-1 shrink-0" />
           </Button>
         }
       />

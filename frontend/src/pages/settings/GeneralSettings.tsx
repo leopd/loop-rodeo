@@ -544,7 +544,7 @@ export function GeneralSettings() {
           <div className="space-y-2">
             <textarea
               id="pr-custom-prompt"
-              className={`flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+              className={`flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                 draft?.pr_auto_description_prompt == null
                   ? 'opacity-50 cursor-not-allowed'
                   : ''
@@ -776,7 +776,7 @@ export function GeneralSettings() {
       </Card>
 
       {/* Sticky Save Button */}
-      <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-sm border-t py-4">
+      <div className="sticky bottom-0 z-10 bg-background/80 backdrop-blur-xs border-t py-4">
         <div className="flex items-center justify-between">
           {hasUnsavedChanges ? (
             <span className="text-sm text-muted-foreground">

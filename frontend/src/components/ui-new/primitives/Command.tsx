@@ -59,7 +59,7 @@ const CommandInput = React.forwardRef<
     <CommandPrimitive.Input
       ref={ref}
       className={cn(
-        'flex h-10 w-full rounded-sm bg-transparent py-half text-base text-high outline-none',
+        'flex h-10 w-full rounded-sm bg-transparent py-half text-base text-high outline-hidden',
         'placeholder:text-low disabled:cursor-not-allowed disabled:opacity-50',
         className
       )}
@@ -129,7 +129,7 @@ const CommandItem = React.forwardRef<
   <CommandPrimitive.Item
     ref={ref}
     className={cn(
-      'relative flex cursor-pointer select-none items-center gap-base rounded-sm px-base py-half text-sm outline-none',
+      'relative flex cursor-pointer select-none items-center gap-base rounded-sm px-base py-half text-sm outline-hidden',
       'data-[selected=true]:bg-secondary data-[selected=true]:text-high',
       'data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50',
       className

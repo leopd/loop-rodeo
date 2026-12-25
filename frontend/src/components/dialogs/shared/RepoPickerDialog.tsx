@@ -198,7 +198,7 @@ const RepoPickerDialogImpl = NiceModal.create<RepoPickerDialogProps>(
                     onClick={() => setStage('existing')}
                   >
                     <div className="flex items-start gap-3">
-                      <FolderGit className="h-5 w-5 mt-0.5 flex-shrink-0 text-muted-foreground" />
+                      <FolderGit className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
                         <div className="font-medium text-foreground">
                           From Git Repository
@@ -215,7 +215,7 @@ const RepoPickerDialogImpl = NiceModal.create<RepoPickerDialogProps>(
                     onClick={() => setStage('new')}
                   >
                     <div className="flex items-start gap-3">
-                      <FolderPlus className="h-5 w-5 mt-0.5 flex-shrink-0 text-muted-foreground" />
+                      <FolderPlus className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
                         <div className="font-medium text-foreground">
                           Create New Repository
@@ -272,7 +272,7 @@ const RepoPickerDialogImpl = NiceModal.create<RepoPickerDialogProps>(
                             onClick={() => !isWorking && handleSelectRepo(repo)}
                           >
                             <div className="flex items-start gap-3">
-                              <FolderGit className="h-5 w-5 mt-0.5 flex-shrink-0 text-muted-foreground" />
+                              <FolderGit className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
                               <div className="min-w-0 flex-1">
                                 <div className="font-medium text-foreground">
                                   {repo.name}
@@ -311,7 +311,7 @@ const RepoPickerDialogImpl = NiceModal.create<RepoPickerDialogProps>(
                     !error && (
                       <div className="p-4 border rounded-lg bg-card">
                         <div className="flex items-start gap-3">
-                          <Folder className="h-5 w-5 mt-0.5 flex-shrink-0 text-muted-foreground" />
+                          <Folder className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
                           <div>
                             <div className="text-sm text-muted-foreground">
                               {t('repoSearch.noReposFound')}
@@ -329,7 +329,7 @@ const RepoPickerDialogImpl = NiceModal.create<RepoPickerDialogProps>(
                     onClick={() => !isWorking && handleBrowseForRepo()}
                   >
                     <div className="flex items-start gap-3">
-                      <Search className="h-5 w-5 mt-0.5 flex-shrink-0 text-muted-foreground" />
+                      <Search className="h-5 w-5 mt-0.5 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
                         <div className="font-medium text-foreground">
                           Browse for repository

@@ -131,7 +131,7 @@ function SettingsDialogContent({
         <div
           className={cn(
             'h-full w-full flex overflow-hidden',
-            'bg-panel/95 backdrop-blur-sm shadow-lg',
+            'bg-panel/95 backdrop-blur-xs shadow-lg',
             'animate-in fade-in-0 slide-in-from-bottom-4 duration-200',
             // Mobile: full screen, no rounded corners
             'rounded-none border-0',
