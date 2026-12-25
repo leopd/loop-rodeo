@@ -17,9 +17,10 @@ lint_count() {
   (
     set -eo pipefail
     cd "$dir/frontend"
-    # Lint current directory using ESLint from PR workspace
+    # Lint current directory using ESLint and the config from the PR
+    # workspace, so both trees are counted with the same rules.
     LINT_I18N=true npx --prefix "$REPO_ROOT/frontend" eslint . \
-      --ext ts,tsx \
+      --config "$REPO_ROOT/frontend/eslint.config.js" \
       --format json \
       --output-file "$tmp" \
       --no-error-on-unmatched-pattern \
@@ -211,7 +212,7 @@ if (( PR_COUNT > BASE_COUNT )); then
   echo "   After:  <Button>{t('buttons.save')}</Button>"
   echo ""
   echo "Files with new violations:"
-  (cd "$REPO_ROOT/frontend" && LINT_I18N=true npx eslint . --ext ts,tsx --rule "$RULE:error" -f codeframe 2>/dev/null || true)
+  (cd "$REPO_ROOT/frontend" && LINT_I18N=true npx eslint . --rule "$RULE:error" -f stylish 2>/dev/null || true)
   EXIT_STATUS=1
 elif (( PR_COUNT < BASE_COUNT )); then
   echo "🎉 Great job! PR removes $((BASE_COUNT - PR_COUNT)) hard-coded strings."

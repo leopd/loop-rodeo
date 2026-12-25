@@ -52,7 +52,7 @@ interface SearchableTagDropdownProps {
   onCancelCreate: () => void;
 
   // Ref for color picker container (for focus management)
-  colorPickerRef: RefObject<HTMLDivElement>;
+  colorPickerRef: RefObject<HTMLDivElement | null>;
 
   contentClassName?: string;
   disabled?: boolean;

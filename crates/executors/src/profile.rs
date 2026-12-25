@@ -24,7 +24,7 @@ pub fn canonical_variant_key<S: AsRef<str>>(raw: S) -> String {
         "DEFAULT".to_string()
     } else {
         // Convert to SCREAMING_SNAKE_CASE by first going to snake_case then uppercase
-        key.to_case(Case::Snake).to_case(Case::ScreamingSnake)
+        key.to_case(Case::Snake).to_case(Case::UpperSnake)
     }
 }
 

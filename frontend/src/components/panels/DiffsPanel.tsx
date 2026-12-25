@@ -1,6 +1,7 @@
 import { useDiffStream } from '@/hooks/useDiffStream';
 import { useMemo, useCallback, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Loader } from '@/components/ui/loader';
 import { Button } from '@/components/ui/button';
 import DiffViewSwitch from '@/components/DiffViewSwitch';
@@ -160,7 +161,7 @@ interface DiffsPanelContentProps {
   selectedAttempt: Workspace | null;
   gitOps?: GitOperationsInputs;
   loading: boolean;
-  t: (key: string, params?: Record<string, unknown>) => string;
+  t: TFunction<'tasks'>;
 }
 
 function DiffsPanelContent({

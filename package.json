@@ -42,8 +42,8 @@
     "remote:prepare-db:check": "cd crates/remote && bash scripts/prepare-db.sh --check"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2",
-    "vite": "^6.3.5"
+    "concurrently": "^10.1.0",
+    "vite": "^8.4.6"
   },
   "engines": {
     "node": ">=18",

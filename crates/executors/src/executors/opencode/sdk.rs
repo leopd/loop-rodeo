@@ -10,7 +10,7 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
-use rand::{Rng, distributions::Alphanumeric};
+use rand::{RngExt, distr::Alphanumeric};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,7 +103,7 @@ pub struct RunConfig {
 
 /// Generate a cryptographically secure random password for OpenCode server auth.
 pub fn generate_server_password() -> String {
-    rand::thread_rng()
+    rand::rng()
         .sample_iter(&Alphanumeric)
         .take(32)
         .map(char::from)
@@ -608,7 +608,7 @@ async fn describe_model_availability(
             "Provider '{}' is unknown to this OpenCode server (connected providers: {connected_list}).",
             model.provider_id
         )),
-        Some(provider) if !connected => Some(format!(
+        Some(_) if !connected => Some(format!(
             "Provider '{}' is not authenticated in this OpenCode server (connected providers: \
              {connected_list}). Run `opencode auth login` for it, or check that the credentials \
              OpenCode stores are readable by vibe-kanban.",

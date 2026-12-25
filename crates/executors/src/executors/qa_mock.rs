@@ -147,9 +147,9 @@ async fn perform_file_operations(dir: &Path) {
         .collect();
 
     if files.len() >= 2 {
-        // Pick random indices before any await points (thread_rng is not Send)
+        // Pick random indices before any await points (the thread-local rng is not Send)
         let (remove_idx, modify_idx) = {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let mut indices: Vec<usize> = (0..files.len()).collect();
             indices.shuffle(&mut rng);
             (indices.first().copied(), indices.get(1).copied())

@@ -8,7 +8,8 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { LogIn, Github, Loader2, Chrome } from 'lucide-react';
+import { LogIn, Loader2 } from 'lucide-react';
+import { siGithub, siGoogle, type SimpleIcon } from 'simple-icons';
 import NiceModal, { useModal } from '@ebay/nice-modal-react';
 import { useState, useRef, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,6 +20,20 @@ import { organizationKeys } from '@/hooks/organizationKeys';
 import type { ProfileResponse } from 'shared/types';
 import { useTranslation } from 'react-i18next';
 import { defineModal, type NoProps } from '@/lib/modals';
+
+// lucide-react 1.x dropped its brand icons.
+function BrandIcon({ icon }: { icon: SimpleIcon }) {
+  return (
+    <svg
+      className="h-5 w-5"
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d={icon.path} />
+    </svg>
+  );
+}
 
 type OAuthProvider = 'github' | 'google';
 
@@ -177,7 +192,7 @@ const OAuthDialogImpl = NiceModal.create<NoProps>(() => {
                 className="w-full h-12 flex items-center justify-center gap-3"
                 onClick={() => handleProviderSelect('github')}
               >
-                <Github className="h-5 w-5" />
+                <BrandIcon icon={siGithub} />
                 <span>{t('oauth.continueWithGitHub')}</span>
               </Button>
 
@@ -186,7 +201,7 @@ const OAuthDialogImpl = NiceModal.create<NoProps>(() => {
                 className="w-full h-12 flex items-center justify-center gap-3"
                 onClick={() => handleProviderSelect('google')}
               >
-                <Chrome className="h-5 w-5" />
+                <BrandIcon icon={siGoogle} />
                 <span>{t('oauth.continueWithGoogle')}</span>
               </Button>
             </div>

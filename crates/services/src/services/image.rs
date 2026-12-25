@@ -87,7 +87,7 @@ impl ImageService {
             return Err(ImageError::TooLarge(file_size, self.max_size_bytes));
         }
 
-        let hash = format!("{:x}", Sha256::digest(data));
+        let hash = content_hash(data);
 
         // Extract extension from original filename
         let extension = Path::new(original_filename)
@@ -266,5 +266,27 @@ impl ImageService {
         }
 
         Ok(())
+    }
+}
+
+/// Lowercase hex SHA-256 of an image. Names the cached file, so it must not
+/// change format.
+fn content_hash(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_hash_is_lowercase_hex_sha256() {
+        assert_eq!(
+            content_hash(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 }

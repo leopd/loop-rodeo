@@ -115,8 +115,8 @@ export type TaskWithAttemptStatus = { has_in_progress_attempt: boolean, last_att
  */
 has_scheduled_follow_up: boolean, executor: string, 
 /**
- * When a coding agent last started or finished a run on any of the
- * task's attempts. None if no agent has ever run.
+ * When the task's most recent coding agent run finished, or started if
+ * it is still going. None if no agent has ever run.
  */
 last_activity_at: string | null, id: string, project_id: string, title: string, description: string | null, status: TaskStatus, parent_workspace_id: string | null, 
 /**

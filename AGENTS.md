@@ -55,6 +55,9 @@ Rules of thumb for agents working in this repo:
   API/browser test harnesses: it describes the sandbox (`VK_ASSET_DIR`,
   `VK_TEMP_DIR`, `VK_CACHE_DIR`), why agents there are always the QA mock, and
   why none of it may connect to the live server.
+  Read `docs/design/dependencies.md` before upgrading dependencies or the
+  Rust toolchain: several are held back on purpose (the `remote` crate's
+  lockfile, codex, Tailwind 4), and it says why.
   Read `docs/design/phone-layout.md` before changing how the classic UI lays
   out on phones (`useIsPhone`, the `touch:` variant, viewport height and the
   on-screen keyboard); it also lists what still needs checking on a real device.

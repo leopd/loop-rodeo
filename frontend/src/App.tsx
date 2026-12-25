@@ -162,7 +162,7 @@ function AppContent() {
                 path="/local-projects/:projectId/tasks"
                 element={<ProjectTasks />}
               />
-              <Route path="/settings/*" element={<SettingsLayout />}>
+              <Route path="/settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="general" replace />} />
                 <Route path="general" element={<GeneralSettings />} />
                 <Route path="projects" element={<ProjectSettings />} />

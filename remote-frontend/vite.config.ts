@@ -1,24 +1,17 @@
-import path from 'path'
 import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import babel from '@rolldown/plugin-babel'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [
-    react({
-      babel: {
-        plugins: [
-          [
-            'babel-plugin-react-compiler',
-            {
-              target: '18',
-              sources: [path.resolve(__dirname, 'src')],
-              environment: {
-                enableResetCacheOnSourceFileChanges: true,
-              },
-            },
-          ],
-        ],
-      },
+    react(),
+    babel({
+      presets: [
+        reactCompilerPreset({
+          target: '19',
+          environment: { enableResetCacheOnSourceFileChanges: true },
+        }),
+      ],
     }),
   ],
   server: {

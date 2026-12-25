@@ -72,7 +72,11 @@ pub async fn read_agent_config(
             if file_content.trim().is_empty() {
                 return Ok(serde_json::json!({}));
             }
-            match jsonc_parser::parse_to_serde_value(&file_content, &ParseOptions::default()) {
+            // Option: a file holding only comments parses as `None`.
+            match jsonc_parser::parse_to_serde_value::<Option<Value>>(
+                &file_content,
+                &ParseOptions::default(),
+            ) {
                 Ok(Some(value)) => Ok(value),
                 Ok(None) => Ok(serde_json::json!({})),
                 Err(_) => Ok(serde_json::from_str(&file_content)?),
@@ -961,9 +965,8 @@ mod vk_server_tests {
   "//": "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.",
   "mcp": { "vibe_kanban": { "type": "local" } }
 }"#;
-        let mut config = jsonc_parser::parse_to_serde_value(existing, &ParseOptions::default())
-            .unwrap()
-            .unwrap();
+        let mut config: Value =
+            jsonc_parser::parse_to_serde_value(existing, &ParseOptions::default()).unwrap();
         assert!(sync_note(&mut config, false));
 
         let written = update_jsonc_content(existing, &config);

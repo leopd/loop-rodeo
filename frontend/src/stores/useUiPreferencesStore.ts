@@ -503,12 +503,15 @@ export function useExpandedAll() {
   return { expanded, setExpanded, setExpandedAll };
 }
 
+// Stable fallback: a fresh `[]` from a selector is a new value every render.
+const NO_PATHS: string[] = [];
+
 // Hook for persisted file tree collapsed paths (per workspace)
 export function usePersistedCollapsedPaths(
   workspaceId: string | undefined
 ): [Set<string>, (paths: Set<string>) => void] {
   const key = workspaceId ? `file-tree:${workspaceId}` : '';
-  const paths = useUiPreferencesStore((s) => s.collapsedPaths[key] ?? []);
+  const paths = useUiPreferencesStore((s) => s.collapsedPaths[key] ?? NO_PATHS);
   const setPaths = useUiPreferencesStore((s) => s.setCollapsedPaths);
 
   const pathSet = useMemo(() => new Set(paths), [paths]);

@@ -1,4 +1,4 @@
-use std::{future::Future, str::FromStr};
+use std::str::FromStr;
 
 use db::models::{
     project::Project,
@@ -11,9 +11,10 @@ use executors::{executors::BaseCodingAgent, profile::ExecutorProfileId};
 use regex::Regex;
 use rmcp::{
     ErrorData, ServerHandler,
-    handler::server::tool::{Parameters, ToolRouter},
+    handler::server::{tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, Content, Implementation, ProtocolVersion, ServerCapabilities, ServerInfo,
+        CallToolResult, ContentBlock, Implementation, ProtocolVersion, ServerCapabilities,
+        ServerConfig,
     },
     schemars, tool, tool_handler, tool_router,
 };
@@ -665,6 +666,9 @@ impl TaskServer {
     /// Re-fetches the workspace context. The target branches and workspace branch
     /// can change after startup (from the UI or from this agent's own tool calls),
     /// so workspace tools use this rather than the copy cached by `init`.
+    // The error is the tool result handed back to the agent; its size (rmcp 3's
+    // CallToolResult is ~200 bytes) is irrelevant next to the HTTP call.
+    #[allow(clippy::result_large_err)]
     async fn current_context(&self) -> Result<McpContext, CallToolResult> {
         self.fetch_context(std::time::Duration::from_secs(5))
             .await
@@ -776,14 +780,14 @@ struct ApiResponseEnvelope<T> {
 
 impl TaskServer {
     fn success<T: Serialize>(data: &T) -> Result<CallToolResult, ErrorData> {
-        Ok(CallToolResult::success(vec![Content::text(
+        Ok(CallToolResult::success(vec![ContentBlock::text(
             serde_json::to_string_pretty(data)
                 .unwrap_or_else(|_| "Failed to serialize response".to_string()),
         )]))
     }
 
     fn err_value(v: serde_json::Value) -> Result<CallToolResult, ErrorData> {
-        Ok(CallToolResult::error(vec![Content::text(
+        Ok(CallToolResult::error(vec![ContentBlock::text(
             serde_json::to_string_pretty(&v)
                 .unwrap_or_else(|_| "Failed to serialize error".to_string()),
         )]))
@@ -797,6 +801,7 @@ impl TaskServer {
         Self::err_value(v)
     }
 
+    #[allow(clippy::result_large_err)]
     async fn send_json<T: DeserializeOwned>(
         &self,
         rb: reqwest::RequestBuilder,
@@ -836,6 +841,7 @@ impl TaskServer {
             .ok_or_else(|| Self::err("VK API response missing data field", None).unwrap())
     }
 
+    #[allow(clippy::result_large_err)]
     async fn send_empty_json(&self, rb: reqwest::RequestBuilder) -> Result<(), CallToolResult> {
         let resp = rb
             .send()
@@ -1645,24 +1651,21 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 }
 
-#[tool_handler]
+// rmcp 3 defaults to a fresh `Self::tool_router()` per request; use this
+// instance's router, which `init` trims when there is no workspace context.
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for TaskServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let mut instruction = "A task and project management server. If you need to create or update tickets or tasks then use these tools. Most of them absolutely require that you pass the `project_id` of the project that you are currently working on. You can get project ids by using `list projects`. Call `list_tasks` to fetch the `task_ids` of all the tasks in a project. TOOLS: 'list_projects', 'list_tasks', 'create_task', 'start_workspace_session', 'get_task', 'update_task', 'delete_task', 'list_repos', 'get_repo', 'update_setup_script', 'update_cleanup_script', 'update_dev_server_script'. Make sure to pass `project_id`, `task_id`, or `repo_id` where required. You can use list tools to get the available ids.".to_string();
         if self.context.is_some() {
             let context_instruction = "You are running inside a Vibe Kanban workspace. Use 'get_context' to fetch project/task/workspace metadata for it. Git tools for this workspace (no IDs needed): 'get_branch_status', 'get_diff' (the diff exactly as the user sees it), 'list_branches', 'set_target_branch', 'rename_branch'. Keep this task's kanban card current with 'set_status_summary' (markdown; link any PR you open).";
             instruction = format!("{} {}", context_instruction, instruction);
         }
 
-        ServerInfo {
-            protocol_version: ProtocolVersion::V_2025_03_26,
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            server_info: Implementation {
-                name: "vibe-kanban".to_string(),
-                version: "1.0.0".to_string(),
-            },
-            instructions: Some(instruction),
-        }
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_protocol_version(ProtocolVersion::V_2025_03_26)
+            .with_server_info(Implementation::new("vibe-kanban", "1.0.0"))
+            .with_instructions(instruction)
     }
 }
 

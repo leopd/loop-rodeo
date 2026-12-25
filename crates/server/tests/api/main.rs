@@ -10,6 +10,7 @@
 mod support;
 
 mod config;
+mod mcp;
 mod projects;
 mod streams;
 mod tasks;

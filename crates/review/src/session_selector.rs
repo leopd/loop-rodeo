@@ -67,7 +67,7 @@ pub fn select_session(pr_branch: &str) -> Result<SessionSelection, ReviewError> 
 
         let selection = Select::with_theme(&ColorfulTheme::default())
             .with_prompt("Use this project to improve review quality?")
-            .items(&[
+            .items([
                 "Yes, use this project",
                 "No, choose a different project",
                 "Skip (generate review from just code changes)",

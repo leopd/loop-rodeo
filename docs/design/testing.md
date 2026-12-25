@@ -160,5 +160,7 @@ These are real behaviours found while writing the suite, left as `it.skip` /
   stream does): `streams.rs`, `tasks_stream_resyncs_after_lagging`.
 - Diff stream: dropping content from a diff without line counts reports a
   phantom +1/-1 (`diff_stream.rs`).
+- Editor: a markdown table round-trips with its separator row doubled
+  (`components/ui/wysiwyg/editor-config.test.ts`).
 - Log normalizers: see the `#[ignore]` tests in
   `crates/executors/src/executors/{codex,droid,acp}/normalize_logs.rs`.

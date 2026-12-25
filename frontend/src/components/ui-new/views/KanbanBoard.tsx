@@ -91,9 +91,8 @@ export const KanbanCard = ({
           if (typeof forwardedRef === 'function') {
             forwardedRef(node);
           } else if (forwardedRef && typeof forwardedRef === 'object') {
-            (
-              forwardedRef as React.MutableRefObject<HTMLDivElement | null>
-            ).current = node;
+            (forwardedRef as React.RefObject<HTMLDivElement | null>).current =
+              node;
           }
         };
 

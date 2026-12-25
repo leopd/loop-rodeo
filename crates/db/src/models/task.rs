@@ -216,7 +216,7 @@ pub fn normalize_status_summary(text: &str) -> Result<Option<&str>, String> {
 impl Task {
     pub fn to_prompt(&self) -> String {
         if let Some(description) = self.description.as_ref().filter(|d| !d.trim().is_empty()) {
-            format!("{}\n\n{}", &self.title, description)
+            format!("{}\n\n{}", self.title, description)
         } else {
             self.title.clone()
         }

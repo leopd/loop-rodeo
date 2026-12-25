@@ -1,9 +1,10 @@
 // vite.config.ts
 import { createLogger, defineConfig, Plugin } from "vite";
-import react from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import path from "path";
 import fs from "fs";
-import pkg from "./package.json";
+import pkg from "./package.json" with { type: "json" };
 
 function createFilteredLogger() {
   const logger = createLogger();
@@ -45,7 +46,7 @@ function executorSchemasPlugin(): Plugin {
     load(id) {
       if (id !== RESOLVED_VIRTUAL_ID) return null;
 
-      const schemasDir = path.resolve(__dirname, '../shared/schemas');
+      const schemasDir = path.resolve(import.meta.dirname, '../shared/schemas');
       const files = fs.existsSync(schemasDir)
         ? fs.readdirSync(schemasDir).filter((f) => f.endsWith('.json'))
         : [];
@@ -82,28 +83,21 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   plugins: [
-    react({
-      babel: {
-        plugins: [
-          [
-            'babel-plugin-react-compiler',
-            {
-              target: '18',
-              sources: [path.resolve(__dirname, 'src')],
-              environment: {
-                enableResetCacheOnSourceFileChanges: true,
-              },
-            },
-          ],
-        ],
-      },
+    react(),
+    babel({
+      presets: [
+        reactCompilerPreset({
+          target: '19',
+          environment: { enableResetCacheOnSourceFileChanges: true },
+        }),
+      ],
     }),
     executorSchemasPlugin(),
   ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
-      shared: path.resolve(__dirname, '../shared'),
+      '@': path.resolve(import.meta.dirname, './src'),
+      shared: path.resolve(import.meta.dirname, '../shared'),
     },
   },
   server: {
@@ -117,7 +111,7 @@ export default defineConfig({
       },
     },
     fs: {
-      allow: [path.resolve(__dirname, '.'), path.resolve(__dirname, '..')],
+      allow: [path.resolve(import.meta.dirname, '.'), path.resolve(import.meta.dirname, '..')],
     },
     open: process.env.VITE_OPEN === 'true',
     allowedHosts: [
@@ -130,7 +124,7 @@ export default defineConfig({
   },
   build: {
     sourcemap: true,
-    rollupOptions: {
+    rolldownOptions: {
       onwarn(warning, defaultHandler) {
         // Silence Vite's "dynamic import will not move module into another
         // chunk" notice. It fires for modules that are dynamically imported in

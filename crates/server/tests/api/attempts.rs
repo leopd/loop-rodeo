@@ -10,7 +10,7 @@ use std::{path::PathBuf, time::Duration};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::support::{Fixture, PatchStream, TestServer, eventually};
+use crate::support::{Fixture, McpClient, PatchStream, TestServer, eventually};
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -444,4 +444,93 @@ async fn deleting_a_task_removes_its_worktree() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     // The user's repository and its main branch survive.
     assert!(fx.repo_path.join("README").exists());
+}
+
+#[tokio::test]
+async fn inside_a_worktree_the_mcp_server_knows_its_task() {
+    let server = TestServer::start().await;
+    let fx = server
+        .project_with_repo("demo", &[("README", "hello\n")])
+        .await;
+    let attempt = Attempt::start(&server, &fx, "Wire up MCP").await;
+    attempt.wait_until_in_review(&server, &fx).await;
+    let checkout = attempt.checkout(&server, &fx).await;
+
+    // VK knows which task an agent works on from the directory it runs in.
+    let (mut mcp, init) = McpClient::start(&server, &checkout);
+    assert!(
+        init["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("inside a Vibe Kanban workspace"),
+        "{init}"
+    );
+    let tools = mcp.tool_names();
+    for tool in [
+        "get_context",
+        "set_status_summary",
+        "get_diff",
+        "get_branch_status",
+    ] {
+        assert!(
+            tools.contains(&tool.to_string()),
+            "{tool} missing: {tools:?}"
+        );
+    }
+
+    let ctx = mcp.call("get_context", json!({}));
+    assert_eq!(ctx["task_id"], attempt.task_id.as_str());
+    assert_eq!(ctx["task_title"], "Wire up MCP");
+    assert_eq!(ctx["workspace_id"], attempt.workspace_id.as_str());
+    assert_eq!(ctx["project_id"], fx.project_id.as_str());
+
+    mcp.call(
+        "set_status_summary",
+        json!({ "status_summary": "Halfway there" }),
+    );
+    let task = attempt.task(&server).await;
+    assert_eq!(task["status_summary"], "Halfway there");
+}
+
+#[tokio::test]
+async fn the_workspace_terminal_runs_a_shell_in_the_checkout() {
+    use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+    let server = TestServer::start().await;
+    let fx = server
+        .project_with_repo("demo", &[("README", "hello\n")])
+        .await;
+    let attempt = Attempt::start(&server, &fx, "Use the terminal").await;
+    attempt.wait_until_in_review(&server, &fx).await;
+    let checkout = attempt.checkout(&server, &fx).await;
+
+    let (mut ws, _) = connect_async(server.ws_url(&format!(
+        "/terminal/ws?workspace_id={}",
+        attempt.workspace_id
+    )))
+    .await
+    .expect("terminal ws connect");
+    // `$((40+2))` so the echoed keystrokes alone can't satisfy the check.
+    let input = json!({ "type": "input", "data": BASE64.encode("echo vk-$((40+2)); pwd\n") });
+    ws.send(Message::Text(input.to_string().into()))
+        .await
+        .unwrap();
+
+    let mut output = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !(output.contains("vk-42") && output.contains(checkout.to_str().unwrap())) {
+        let msg = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .unwrap_or_else(|_| panic!("no shell output in time; got {output:?}"))
+            .expect("terminal closed")
+            .unwrap();
+        if let Message::Text(text) = msg {
+            let msg: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(msg["type"], "output", "{msg}");
+            let bytes = BASE64.decode(msg["data"].as_str().unwrap()).unwrap();
+            output.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    }
 }

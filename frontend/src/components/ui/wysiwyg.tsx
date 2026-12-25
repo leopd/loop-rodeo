@@ -14,14 +14,7 @@ import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { AutoFocusPlugin } from '@lexical/react/LexicalAutoFocusPlugin';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { MarkdownShortcutPlugin } from '@lexical/react/LexicalMarkdownShortcutPlugin';
-import { TRANSFORMERS, CODE, type Transformer } from '@lexical/markdown';
-import { ImageNode, IMAGE_TRANSFORMER } from './wysiwyg/nodes/image-node';
-import {
-  PrCommentNode,
-  PR_COMMENT_TRANSFORMER,
-  PR_COMMENT_EXPORT_TRANSFORMER,
-} from './wysiwyg/nodes/pr-comment-node';
-import { TABLE_TRANSFORMER } from './wysiwyg/transformers/table-transformer';
+import { EDITOR_NODES, EDITOR_TRANSFORMERS } from './wysiwyg/editor-config';
 import {
   TaskAttemptContext,
   TaskContext,
@@ -42,14 +35,10 @@ import { CodeBlockShortcutPlugin } from './wysiwyg/plugins/code-block-shortcut-p
 import { PasteMarkdownPlugin } from './wysiwyg/plugins/paste-markdown-plugin';
 import { MarkdownSyncPlugin } from './wysiwyg/plugins/markdown-sync-plugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
-import { HeadingNode, QuoteNode } from '@lexical/rich-text';
-import { ListNode, ListItemNode } from '@lexical/list';
 import { ListPlugin } from '@lexical/react/LexicalListPlugin';
-import { CodeNode, CodeHighlightNode } from '@lexical/code';
+import { CheckListPlugin } from '@lexical/react/LexicalCheckListPlugin';
 import { CodeHighlightPlugin } from './wysiwyg/plugins/code-highlight-plugin';
 import { CODE_HIGHLIGHT_CLASSES } from './wysiwyg/lib/code-highlight-theme';
-import { LinkNode } from '@lexical/link';
-import { TableNode, TableRowNode, TableCellNode } from '@lexical/table';
 import { TablePlugin } from '@lexical/react/LexicalTablePlugin';
 import { EditorState, type LexicalEditor } from 'lexical';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
@@ -205,7 +194,12 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           list: {
             ul: 'my-1 list-disc list-inside',
             ol: 'my-1 list-decimal list-inside',
+            checklist: 'my-1 list-none',
             listitem: '',
+            listitemUnchecked:
+              "relative pl-6 before:absolute before:left-0 before:content-['☐']",
+            listitemChecked:
+              "relative pl-6 line-through text-muted-foreground before:absolute before:left-0 before:content-['☑']",
             nested: {
               listitem: 'pl-4',
             },
@@ -226,36 +220,12 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
           tableCellHeader:
             'bg-muted font-semibold border border-low px-3 py-2 text-left align-top',
         },
-        nodes: [
-          HeadingNode,
-          QuoteNode,
-          ListNode,
-          ListItemNode,
-          CodeNode,
-          CodeHighlightNode,
-          LinkNode,
-          ImageNode,
-          PrCommentNode,
-          TableNode,
-          TableRowNode,
-          TableCellNode,
-        ],
+        nodes: EDITOR_NODES,
       }),
       []
     );
 
-    // Extended transformers with image, PR comment, and code block support (memoized to prevent unnecessary re-renders)
-    const extendedTransformers: Transformer[] = useMemo(
-      () => [
-        TABLE_TRANSFORMER,
-        IMAGE_TRANSFORMER,
-        PR_COMMENT_EXPORT_TRANSFORMER, // Export transformer for DecoratorNode (must be before import transformer)
-        PR_COMMENT_TRANSFORMER, // Import transformer for fenced code block
-        CODE,
-        ...TRANSFORMERS,
-      ],
-      []
-    );
+    const extendedTransformers = EDITOR_TRANSFORMERS;
 
     // Memoized handlers for ContentEditable to prevent re-renders
     const handlePaste = useCallback(
@@ -327,6 +297,7 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                 )}
 
                 <ListPlugin />
+                <CheckListPlugin />
                 <TablePlugin />
                 <CodeHighlightPlugin />
                 {/* Only include editing plugins when not in read-only mode */}

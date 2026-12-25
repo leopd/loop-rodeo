@@ -27,7 +27,7 @@ interface WorkspacesMainProps {
   onSelectSession: (sessionId: string) => void;
   isLoading: boolean;
   containerRef: RefObject<HTMLElement | null>;
-  conversationListRef: RefObject<ConversationListHandle>;
+  conversationListRef: RefObject<ConversationListHandle | null>;
   projectId?: string;
   /** Whether user is creating a new session */
   isNewSessionMode?: boolean;

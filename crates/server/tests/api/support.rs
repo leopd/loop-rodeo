@@ -457,3 +457,138 @@ impl PatchStream {
         let _ = self.ws.close(None).await;
     }
 }
+
+/// The real `mcp_task_server` binary, as an agent runs it: JSON-RPC over
+/// stdio, one message per line, pointed at a [`TestServer`].
+pub struct McpClient {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    lines: std::sync::mpsc::Receiver<String>,
+    next_id: u64,
+}
+
+const MCP_TIMEOUT: Duration = Duration::from_secs(15);
+
+impl McpClient {
+    /// Start the MCP server in `cwd` (inside an attempt's worktree it
+    /// exposes that workspace's tools) and complete the initialize handshake.
+    /// Returns the client and the server's `initialize` result.
+    pub fn start(server: &TestServer, cwd: &Path) -> (Self, Value) {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcp_task_server"));
+        cmd.current_dir(cwd)
+            .env("VIBE_BACKEND_URL", &server.base)
+            .env("HOME", server.root().join("home"))
+            .env("RUST_LOG", "debug")
+            .env_remove("MCP_HOST")
+            .env_remove("MCP_PORT")
+            .env_remove("BACKEND_PORT")
+            .env_remove("PORT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        for (key, _) in std::env::vars() {
+            if key.starts_with("VK_") {
+                cmd.env_remove(key);
+            }
+        }
+        let mut child = cmd.spawn().expect("spawn mcp_task_server");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self {
+            child,
+            stdin,
+            lines,
+            next_id: 0,
+        };
+        let init = client.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "vk-api-test", "version": "0" },
+            }),
+        );
+        let init = init.expect("initialize failed");
+        client.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        (client, init)
+    }
+
+    fn send(&mut self, message: Value) {
+        use std::io::Write;
+        writeln!(self.stdin, "{message}").expect("write to mcp_task_server");
+        self.stdin.flush().unwrap();
+    }
+
+    /// Send a request and wait for its response: `Ok(result)` or
+    /// `Err(error)`.
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let deadline = Instant::now() + MCP_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let line = self
+                .lines
+                .recv_timeout(remaining)
+                .unwrap_or_else(|_| panic!("no response to {method} within {MCP_TIMEOUT:?}"));
+            let message: Value = serde_json::from_str(&line)
+                .unwrap_or_else(|e| panic!("mcp_task_server wrote non-JSON {line:?}: {e}"));
+            if message["id"] != json!(id) {
+                continue; // a notification, or a reply to something else
+            }
+            return match message.get("error") {
+                Some(error) => Err(error.clone()),
+                None => Ok(message["result"].clone()),
+            };
+        }
+    }
+
+    pub fn tool_names(&mut self) -> Vec<String> {
+        let tools = self.request("tools/list", json!({})).expect("tools/list");
+        let mut names: Vec<String> = tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Call a tool that is expected to succeed and return its JSON output.
+    pub fn call(&mut self, tool: &str, arguments: Value) -> Value {
+        let result = self
+            .request(
+                "tools/call",
+                json!({ "name": tool, "arguments": arguments }),
+            )
+            .unwrap_or_else(|e| panic!("{tool} failed: {e}"));
+        assert_ne!(
+            result["isError"],
+            json!(true),
+            "{tool} returned an error: {result}"
+        );
+        let text = result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{tool} returned no text content: {result}"));
+        serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_string()))
+    }
+}
+
+impl Drop for McpClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

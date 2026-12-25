@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useScratch } from './useScratch';
 import { useDebouncedCallback } from './useDebouncedCallback';
 import {
@@ -112,18 +113,21 @@ export function useUiPreferencesScratch() {
   // Track whether we're currently applying server data to prevent save loops
   const isApplyingServerDataRef = useRef(false);
 
-  // Get current store state
-  const storeState = useUiPreferencesStore((state) => ({
-    repoActions: state.repoActions,
-    expanded: state.expanded,
-    contextBarPosition: state.contextBarPosition,
-    paneSizes: state.paneSizes,
-    collapsedPaths: state.collapsedPaths,
-    isLeftSidebarVisible: state.isLeftSidebarVisible,
-    isRightSidebarVisible: state.isRightSidebarVisible,
-    isTerminalVisible: state.isTerminalVisible,
-    workspacePanelStates: state.workspacePanelStates,
-  }));
+  // Get current store state. useShallow: a selector that builds a new object
+  // must not count as a change on every call, or zustand 5 re-renders forever.
+  const storeState = useUiPreferencesStore(
+    useShallow((state) => ({
+      repoActions: state.repoActions,
+      expanded: state.expanded,
+      contextBarPosition: state.contextBarPosition,
+      paneSizes: state.paneSizes,
+      collapsedPaths: state.collapsedPaths,
+      isLeftSidebarVisible: state.isLeftSidebarVisible,
+      isRightSidebarVisible: state.isRightSidebarVisible,
+      isTerminalVisible: state.isTerminalVisible,
+      workspacePanelStates: state.workspacePanelStates,
+    }))
+  );
 
   // Extract scratch data
   const payload = scratch?.payload as ScratchPayload | undefined;

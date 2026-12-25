@@ -35,7 +35,7 @@ interface PreviewBrowserProps {
   url?: string;
   autoDetectedUrl?: string;
   urlInputValue: string;
-  urlInputRef: RefObject<HTMLInputElement>;
+  urlInputRef: RefObject<HTMLInputElement | null>;
   isUsingOverride?: boolean;
   onUrlInputChange: (value: string) => void;
   onUrlSubmit: () => void;
@@ -57,7 +57,7 @@ interface PreviewBrowserProps {
     direction: 'right' | 'bottom' | 'corner'
   ) => (e: React.MouseEvent | React.TouchEvent) => void;
   isResizing: boolean;
-  containerRef: RefObject<HTMLDivElement>;
+  containerRef: RefObject<HTMLDivElement | null>;
   repos: Repo[];
   handleEditDevScript: () => void;
   handleFixDevScript?: () => void;

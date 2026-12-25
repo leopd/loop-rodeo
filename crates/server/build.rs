@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 fn main() {
-    dotenv::dotenv().ok();
+    dotenvy::dotenv().ok();
 
     if let Ok(api_key) = std::env::var("POSTHOG_API_KEY") {
         println!("cargo:rustc-env=POSTHOG_API_KEY={}", api_key);
