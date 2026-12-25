@@ -1,3 +1,6 @@
+# group_imports and imports_granularity are unstable, so formatting needs a
+# nightly rustfmt even though builds use stable: `pnpm run format`, or
+# `cargo +nightly-2026-12-23 fmt --all`. See docs/design/dependencies.md.
 reorder_imports = true
 group_imports = "StdExternalCrate"
 imports_granularity = "Crate"

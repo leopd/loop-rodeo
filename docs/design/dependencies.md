@@ -44,13 +44,30 @@ Cargo can't even load its manifest without BloopAI's private
 the workspace, and `remote`'s lockfile (and possibly its build) is left stale.
 That is deliberate; don't hold `utils` back for it.
 
-**Toolchain `nightly-2026-08-15`, `allocative` 0.3.4, and the codex crates.**
-Nightly is only needed for the unstable `rustfmt.toml` options. From
-`nightly-2026-09-01` on, `Infallible` is `!`, and `allocative` 0.3.4 no longer
-compiles (two impls for the same type). `allocative` 0.3.7 fixes that but drops
-what `starlark_map` 0.13 needs, and `starlark` comes in through
-`codex-execpolicy`. So `cargo update` must be followed by `cargo update -p
-allocative --precise 0.3.4`, and a newer toolchain needs a newer codex. The
+**Toolchain: stable 1.101.0 for builds, a pinned nightly for rustfmt only.**
+`rust-toolchain.toml` pins stable. Nothing in the workspace uses unstable
+language features; the only nightly-only thing is two `rustfmt.toml` options
+(`group_imports`, `imports_granularity`). Stable rustfmt ignores them with a
+warning and would stop enforcing the import layout, so formatting goes through
+`nightly-2026-12-23` (`pnpm run format`, and the fmt check in
+`.github/workflows/test.yml`; the date appears in both, keep them in step).
+Install it with `rustup toolchain install nightly-2026-12-23 --profile minimal
+--component rustfmt`. Moving the rustfmt nightly is safe whenever
+`cargo +nightly-<date> fmt --all --check` is clean.
+
+Until December 2026 the whole build was pinned to `nightly-2026-08-15`, inherited
+from upstream (BloopAI moved 1.89.0 → nightly in December 2025 for the same
+rustfmt options) and then held because nightlies from `nightly-2026-09-01` on
+make `Infallible` be `!`, which breaks `allocative` 0.3.4 (two impls for the
+same type). That change is nightly-only so far: stable 1.99.0 and 1.101.0 both
+pass `cargo check`/`clippy -D warnings`/`cargo test` on the workspace (the only
+noise is a future-incompat warning for `starlark` 0.13). Before bumping stable,
+run the checks above; if a stable release ships the `!` change, `allocative`
+0.3.4 breaks and the fix is a newer codex (below), not going back to nightly.
+`allocative` 0.3.7 fixes that but drops what `starlark_map` 0.13 needs, and
+`starlark` comes in through `codex-execpolicy`. So `cargo update` must be followed by `cargo update -p
+allocative --precise 0.3.4`, and a toolchain with the `!` change needs a
+newer codex. The
 codex crates (`codex-core`, `codex-protocol`, `codex-app-server-protocol`,
 `mcp-types`) are pinned at `rust-v0.86.0`; upstream is past 0.180. Upgrading
 them is an integration change (the JSON-RPC types VK speaks to the Codex CLI),

@@ -54,8 +54,14 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: nightly-2026-08-15
-          components: rustfmt, clippy
+          toolchain: 1.101.0
+          components: clippy
+
+      # Builds use stable (rust-toolchain.toml). Only rustfmt comes from
+      # nightly, for the unstable import options in rustfmt.toml. Keep this
+      # date in step with the `format` script in package.json.
+      - name: Install nightly rustfmt
+        run: rustup toolchain install nightly-2026-12-23 --profile minimal --component rustfmt
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -78,7 +84,7 @@ jobs:
 
       - name: Rust checks
         run: |
-          cargo fmt --all -- --check
+          cargo +nightly-2026-12-23 fmt --all -- --check
           pnpm run generate-types:check
           pnpm run prepare-db:check
           cargo clippy --all --all-targets -- -D warnings
@@ -106,7 +112,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: nightly-2026-08-15
+          toolchain: 1.101.0
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

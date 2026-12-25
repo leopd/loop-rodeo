@@ -109,7 +109,7 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 - Local NPX build: `pnpm run build:npx` then `pnpm pack` in `npx-cli/`
 
 ## Coding Style & Naming Conventions
-- Rust: `rustfmt` enforced (`rustfmt.toml`); group imports by crate; snake_case modules, PascalCase types.
+- Rust: `rustfmt` enforced (`rustfmt.toml`, run with the pinned nightly via `pnpm run format`; builds use stable); group imports by crate; snake_case modules, PascalCase types.
 - TypeScript/React: ESLint + Prettier (2 spaces, single quotes, 80 cols). PascalCase components, camelCase vars/functions, kebab-case file names where practical.
 - Keep functions small, add `Debug`/`Serialize`/`Deserialize` where useful.
 
