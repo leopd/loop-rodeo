@@ -378,7 +378,7 @@ impl ModelDiscovery {
 }
 
 /// Result communicated through the exit signal
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutorExitResult {
     /// Process completed successfully (exit code 0)
     Success,

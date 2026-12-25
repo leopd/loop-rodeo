@@ -356,6 +356,30 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_0_180_fixture() {
+        use crate::model_discovery::fixtures::CODEX_MODEL_LIST_0_180_0;
+
+        let models = parse(CODEX_MODEL_LIST_0_180_0);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"]
+        );
+        assert!(models[0].is_default);
+        assert_eq!(
+            models[0].effort_levels,
+            [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent"
+            ]
+        );
+    }
+
+    #[test]
     fn unknown_fields_are_ignored_rather_than_fatal() {
         let models = parse(
             r#"{"data":[{"id":"gpt-6","pricing":{"in":1},"modalities":["text"]}],

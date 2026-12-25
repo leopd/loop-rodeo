@@ -1,28 +1,14 @@
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
-};
+//! Turns the Codex app-server's v2 notifications (`item/*`, `turn/*`) into
+//! VK conversation entries.
+//!
+//! The log holds the JSON lines Codex writes, plus lines VK writes itself:
+//! [`Error`], [`Approval`] and [`StaticReply`]. Entries are keyed by Codex's
+//! item id: an item is created on `item/started`, grows with its deltas and is
+//! settled on `item/completed`.
 
-use codex_app_server_protocol::{
-    JSONRPCNotification, JSONRPCResponse, NewConversationResponse, ServerNotification,
-};
-use codex_mcp_types::ContentBlock;
-use codex_protocol::{
-    openai_models::ReasoningEffort,
-    plan_tool::{StepStatus, UpdatePlanArgs},
-    protocol::{
-        AgentMessageDeltaEvent, AgentMessageEvent, AgentReasoningDeltaEvent, AgentReasoningEvent,
-        AgentReasoningSectionBreakEvent, ApplyPatchApprovalRequestEvent, BackgroundEventEvent,
-        ErrorEvent, EventMsg, ExecApprovalRequestEvent, ExecCommandBeginEvent, ExecCommandEndEvent,
-        ExecCommandOutputDeltaEvent, ExecOutputStream, FileChange as CodexProtoFileChange,
-        McpInvocation, McpToolCallBeginEvent, McpToolCallEndEvent, PatchApplyBeginEvent,
-        PatchApplyEndEvent, StreamErrorEvent, ViewImageToolCallEvent, WarningEvent,
-        WebSearchBeginEvent, WebSearchEndEvent,
-    },
-};
+use std::{collections::HashMap, path::Path, sync::Arc};
+
 use futures::StreamExt;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use workspace_utils::{
@@ -30,9 +16,16 @@ use workspace_utils::{
     path::make_path_relative,
 };
 
+use super::protocol::{
+    DeltaNotification, ErrorNotification, FileUpdateChange, ItemNotification, ItemStatus,
+    JSONRPCMessage, JSONRPCNotification, JSONRPCRequest, McpToolCallError, McpToolCallResult,
+    PatchChangeKind, PlanStepStatus, PlanUpdatedNotification, ThreadItem, ThreadResponse,
+    TokenUsageNotification, TurnCompletedNotification, TurnStatus, UserInputParams,
+    WarningNotification, notification, server_request,
+};
 use crate::{
     approvals::ToolCallMetadata,
-    executors::codex::session::SessionHandler,
+    executors::codex::client::question_specs,
     logs::{
         ActionType, CommandExitStatus, CommandRunResult, FileChange, NormalizedEntry,
         NormalizedEntryError, NormalizedEntryType, TodoItem, ToolResult, ToolResultValueType,
@@ -53,1105 +46,859 @@ trait ToNormalizedEntryOpt {
     fn to_normalized_entry_opt(&self) -> Option<NormalizedEntry>;
 }
 
-#[derive(Debug, Deserialize)]
-struct CodexNotificationParams {
-    #[serde(rename = "msg")]
-    msg: EventMsg,
+fn entry(entry_type: NormalizedEntryType, content: impl Into<String>) -> NormalizedEntry {
+    NormalizedEntry {
+        timestamp: None,
+        entry_type,
+        content: content.into(),
+        metadata: None,
+    }
 }
 
-#[derive(Default)]
-struct StreamingText {
-    index: usize,
-    content: String,
+fn tool_metadata(item_id: &str) -> Option<Value> {
+    serde_json::to_value(ToolCallMetadata {
+        tool_call_id: item_id.to_string(),
+    })
+    .ok()
 }
 
-#[derive(Default)]
-struct CommandState {
+fn error_entry(content: impl Into<String>) -> NormalizedEntry {
+    entry(
+        NormalizedEntryType::ErrorMessage {
+            error_type: NormalizedEntryError::Other,
+        },
+        content,
+    )
+}
+
+/// Streamed text (an agent message or reasoning) for one item.
+struct TextState {
     index: Option<usize>,
+    kind: TextKind,
+    /// Reasoning summaries, shown in preference to raw reasoning.
+    text: String,
+    raw: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextKind {
+    Assistant,
+    Thinking,
+}
+
+impl TextState {
+    fn new(kind: TextKind) -> Self {
+        Self {
+            index: None,
+            kind,
+            text: String::new(),
+            raw: String::new(),
+        }
+    }
+
+    fn shown(&self) -> &str {
+        if self.text.trim().is_empty() {
+            &self.raw
+        } else {
+            &self.text
+        }
+    }
+
+    /// Add or update the entry. Text that is still empty is not shown.
+    fn publish(&mut self, msg_store: &Arc<MsgStore>, entry_index: &EntryIndexProvider) {
+        if self.shown().trim().is_empty() {
+            return;
+        }
+        let normalized = entry(
+            match self.kind {
+                TextKind::Assistant => NormalizedEntryType::AssistantMessage,
+                TextKind::Thinking => NormalizedEntryType::Thinking,
+            },
+            self.shown().to_string(),
+        );
+        match self.index {
+            Some(index) => upsert_normalized_entry(msg_store, index, normalized, false),
+            None => self.index = Some(add_normalized_entry(msg_store, entry_index, normalized)),
+        }
+    }
+}
+
+struct CommandState {
+    index: usize,
+    item_id: String,
     command: String,
-    stdout: String,
-    stderr: String,
-    formatted_output: Option<String>,
-    status: ToolStatus,
+    output: String,
     exit_code: Option<i32>,
-    awaiting_approval: bool,
-    call_id: String,
+    status: ToolStatus,
 }
 
 impl ToNormalizedEntry for CommandState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
-        let content = self.command.to_string();
-
+        let output = self.output.trim();
         NormalizedEntry {
-            timestamp: None,
-            entry_type: NormalizedEntryType::ToolUse {
-                tool_name: "bash".to_string(),
-                action_type: ActionType::CommandRun {
-                    command: self.command.clone(),
-                    result: Some(CommandRunResult {
-                        exit_status: self
-                            .exit_code
-                            .map(|code| CommandExitStatus::ExitCode { code }),
-                        output: if self.formatted_output.is_some() {
-                            self.formatted_output.clone()
-                        } else {
-                            build_command_output(Some(&self.stdout), Some(&self.stderr))
-                        },
-                    }),
+            metadata: tool_metadata(&self.item_id),
+            ..entry(
+                NormalizedEntryType::ToolUse {
+                    tool_name: "bash".to_string(),
+                    action_type: ActionType::CommandRun {
+                        command: self.command.clone(),
+                        result: Some(CommandRunResult {
+                            exit_status: self
+                                .exit_code
+                                .map(|code| CommandExitStatus::ExitCode { code }),
+                            output: (!output.is_empty()).then(|| output.to_string()),
+                        }),
+                    },
+                    status: self.status.clone(),
                 },
-                status: self.status.clone(),
-            },
-            content,
-            metadata: serde_json::to_value(ToolCallMetadata {
-                tool_call_id: self.call_id.clone(),
-            })
-            .ok(),
+                self.command.clone(),
+            )
+        }
+    }
+}
+
+struct PatchEntry {
+    index: usize,
+    item_id: String,
+    path: String,
+    changes: Vec<FileChange>,
+    status: ToolStatus,
+}
+
+impl ToNormalizedEntry for PatchEntry {
+    fn to_normalized_entry(&self) -> NormalizedEntry {
+        NormalizedEntry {
+            metadata: tool_metadata(&self.item_id),
+            ..entry(
+                NormalizedEntryType::ToolUse {
+                    tool_name: "edit".to_string(),
+                    action_type: ActionType::FileEdit {
+                        path: self.path.clone(),
+                        changes: self.changes.clone(),
+                    },
+                    status: self.status.clone(),
+                },
+                self.path.clone(),
+            )
         }
     }
 }
 
 struct McpToolState {
-    index: Option<usize>,
-    invocation: McpInvocation,
+    index: usize,
+    server: String,
+    tool: String,
+    arguments: Value,
     result: Option<ToolResult>,
     status: ToolStatus,
 }
 
 impl ToNormalizedEntry for McpToolState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
-        let tool_name = format!("mcp:{}:{}", self.invocation.server, self.invocation.tool);
-        NormalizedEntry {
-            timestamp: None,
-            entry_type: NormalizedEntryType::ToolUse {
+        let tool_name = format!("mcp:{}:{}", self.server, self.tool);
+        entry(
+            NormalizedEntryType::ToolUse {
                 tool_name: tool_name.clone(),
                 action_type: ActionType::Tool {
                     tool_name,
-                    arguments: self.invocation.arguments.clone(),
+                    arguments: Some(self.arguments.clone()),
                     result: self.result.clone(),
                 },
                 status: self.status.clone(),
             },
-            content: self.invocation.tool.clone(),
-            metadata: None,
-        }
+            self.tool.clone(),
+        )
     }
 }
 
-#[derive(Default)]
 struct WebSearchState {
-    index: Option<usize>,
-    query: Option<String>,
+    index: usize,
+    query: String,
     status: ToolStatus,
-}
-
-impl WebSearchState {
-    fn new() -> Self {
-        Default::default()
-    }
 }
 
 impl ToNormalizedEntry for WebSearchState {
     fn to_normalized_entry(&self) -> NormalizedEntry {
-        NormalizedEntry {
-            timestamp: None,
-            entry_type: NormalizedEntryType::ToolUse {
+        let query = self.query.trim();
+        entry(
+            NormalizedEntryType::ToolUse {
                 tool_name: "web_search".to_string(),
                 action_type: ActionType::WebFetch {
-                    url: self.query.clone().unwrap_or_else(|| "...".to_string()),
+                    url: if query.is_empty() { "..." } else { query }.to_string(),
                 },
                 status: self.status.clone(),
             },
-            content: self
-                .query
-                .clone()
-                .unwrap_or_else(|| "Web search".to_string()),
-            metadata: None,
-        }
-    }
-}
-
-#[derive(Default)]
-struct PatchState {
-    entries: Vec<PatchEntry>,
-}
-
-struct PatchEntry {
-    index: Option<usize>,
-    path: String,
-    changes: Vec<FileChange>,
-    status: ToolStatus,
-    awaiting_approval: bool,
-    call_id: String,
-}
-
-impl ToNormalizedEntry for PatchEntry {
-    fn to_normalized_entry(&self) -> NormalizedEntry {
-        let content = self.path.clone();
-
-        NormalizedEntry {
-            timestamp: None,
-            entry_type: NormalizedEntryType::ToolUse {
-                tool_name: "edit".to_string(),
-                action_type: ActionType::FileEdit {
-                    path: self.path.clone(),
-                    changes: self.changes.clone(),
-                },
-                status: self.status.clone(),
+            if query.is_empty() {
+                "Web search"
+            } else {
+                query
             },
-            content,
-            metadata: serde_json::to_value(ToolCallMetadata {
-                tool_call_id: self.call_id.clone(),
-            })
-            .ok(),
-        }
+        )
     }
 }
 
 struct LogState {
+    msg_store: Arc<MsgStore>,
     entry_index: EntryIndexProvider,
-    assistant: Option<StreamingText>,
-    thinking: Option<StreamingText>,
+    worktree_path: String,
+    texts: HashMap<String, TextState>,
     commands: HashMap<String, CommandState>,
+    patches: HashMap<String, Vec<PatchEntry>>,
     mcp_tools: HashMap<String, McpToolState>,
-    patches: HashMap<String, PatchState>,
     web_searches: HashMap<String, WebSearchState>,
-}
-
-enum StreamingTextKind {
-    Assistant,
-    Thinking,
-}
-
-impl LogState {
-    fn new(entry_index: EntryIndexProvider) -> Self {
-        Self {
-            entry_index,
-            assistant: None,
-            thinking: None,
-            commands: HashMap::new(),
-            mcp_tools: HashMap::new(),
-            patches: HashMap::new(),
-            web_searches: HashMap::new(),
-        }
-    }
-
-    fn streaming_text_update(
-        &mut self,
-        content: String,
-        type_: StreamingTextKind,
-        mode: UpdateMode,
-    ) -> (NormalizedEntry, usize, bool) {
-        let index_provider = &self.entry_index;
-        let entry = match type_ {
-            StreamingTextKind::Assistant => &mut self.assistant,
-            StreamingTextKind::Thinking => &mut self.thinking,
-        };
-        let is_new = entry.is_none();
-        let (content, index) = if entry.is_none() {
-            let index = index_provider.next();
-            *entry = Some(StreamingText { index, content });
-            (&entry.as_ref().unwrap().content, index)
-        } else {
-            let streaming_state = entry.as_mut().unwrap();
-            match mode {
-                UpdateMode::Append => streaming_state.content.push_str(&content),
-                UpdateMode::Set => streaming_state.content = content,
-            }
-            (&streaming_state.content, streaming_state.index)
-        };
-        let normalized_entry = NormalizedEntry {
-            timestamp: None,
-            entry_type: match type_ {
-                StreamingTextKind::Assistant => NormalizedEntryType::AssistantMessage,
-                StreamingTextKind::Thinking => NormalizedEntryType::Thinking,
-            },
-            content: content.clone(),
-            metadata: None,
-        };
-        (normalized_entry, index, is_new)
-    }
-
-    fn streaming_text_append(
-        &mut self,
-        content: String,
-        type_: StreamingTextKind,
-    ) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_update(content, type_, UpdateMode::Append)
-    }
-
-    fn streaming_text_set(
-        &mut self,
-        content: String,
-        type_: StreamingTextKind,
-    ) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_update(content, type_, UpdateMode::Set)
-    }
-
-    fn assistant_message_append(&mut self, content: String) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_append(content, StreamingTextKind::Assistant)
-    }
-
-    fn thinking_append(&mut self, content: String) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_append(content, StreamingTextKind::Thinking)
-    }
-
-    fn assistant_message(&mut self, content: String) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_set(content, StreamingTextKind::Assistant)
-    }
-
-    fn thinking(&mut self, content: String) -> (NormalizedEntry, usize, bool) {
-        self.streaming_text_set(content, StreamingTextKind::Thinking)
-    }
-}
-
-enum UpdateMode {
-    Append,
-    Set,
-}
-
-fn normalize_file_changes(
-    worktree_path: &str,
-    changes: &HashMap<PathBuf, CodexProtoFileChange>,
-) -> Vec<(String, Vec<FileChange>)> {
-    changes
-        .iter()
-        .map(|(path, change)| {
-            let path_str = path.to_string_lossy();
-            let relative = make_path_relative(path_str.as_ref(), worktree_path);
-            let file_changes = match change {
-                CodexProtoFileChange::Add { content } => vec![FileChange::Write {
-                    content: content.clone(),
-                }],
-                CodexProtoFileChange::Delete { .. } => vec![FileChange::Delete],
-                CodexProtoFileChange::Update {
-                    unified_diff,
-                    move_path,
-                } => {
-                    let mut edits = Vec::new();
-                    if let Some(dest) = move_path {
-                        let dest_rel =
-                            make_path_relative(dest.to_string_lossy().as_ref(), worktree_path);
-                        edits.push(FileChange::Rename { new_path: dest_rel });
-                    }
-                    let diff = normalize_unified_diff(&relative, unified_diff);
-                    edits.push(FileChange::Edit {
-                        unified_diff: diff,
-                        has_line_numbers: true,
-                    });
-                    edits
-                }
-            };
-            (relative, file_changes)
-        })
-        .collect()
-}
-
-fn format_todo_status(status: &StepStatus) -> String {
-    match status {
-        StepStatus::Pending => "pending",
-        StepStatus::InProgress => "in_progress",
-        StepStatus::Completed => "completed",
-    }
-    .to_string()
+    /// The last error shown, so a failed turn doesn't repeat it.
+    last_error: Option<String>,
+    /// The last assistant message, so a review's result isn't shown twice.
+    last_assistant: Option<String>,
 }
 
 pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
     let entry_index = EntryIndexProvider::start_from(&msg_store);
-
-    let worktree_path_str = worktree_path.to_string_lossy().to_string();
+    let worktree_path = worktree_path.to_string_lossy().to_string();
     tokio::spawn(async move {
-        let mut state = LogState::new(entry_index.clone());
         let mut stdout_lines = stdout_lines_with_inline_stderr(
             msg_store.clone(),
             stderr_log_processor(entry_index.clone()),
         );
-
+        let mut state = LogState {
+            msg_store,
+            entry_index,
+            worktree_path,
+            texts: HashMap::new(),
+            commands: HashMap::new(),
+            patches: HashMap::new(),
+            mcp_tools: HashMap::new(),
+            web_searches: HashMap::new(),
+            last_error: None,
+            last_assistant: None,
+        };
         while let Some(Ok(line)) = stdout_lines.next().await {
-            if let Ok(error) = serde_json::from_str::<Error>(&line) {
-                add_normalized_entry(&msg_store, &entry_index, error.to_normalized_entry());
-                continue;
-            }
-
-            if let Ok(approval) = serde_json::from_str::<Approval>(&line) {
-                if let Some(entry) = approval.to_normalized_entry_opt() {
-                    add_normalized_entry(&msg_store, &entry_index, entry);
-                }
-                continue;
-            }
-
-            if let Ok(response) = serde_json::from_str::<JSONRPCResponse>(&line) {
-                handle_jsonrpc_response(response, &msg_store, &entry_index);
-                continue;
-            }
-
-            if let Ok(server_notification) = serde_json::from_str::<ServerNotification>(&line) {
-                if let ServerNotification::SessionConfigured(session_configured) =
-                    server_notification
-                {
-                    msg_store.push_session_id(session_configured.session_id.to_string());
-                    handle_model_params(
-                        session_configured.model,
-                        session_configured.reasoning_effort,
-                        &msg_store,
-                        &entry_index,
-                    );
-                };
-                continue;
-            } else if let Some(session_id) = line
-                .strip_prefix(r#"{"method":"sessionConfigured","params":{"sessionId":""#)
-                .and_then(|suffix| SESSION_ID.captures(suffix).and_then(|caps| caps.get(1)))
-            {
-                // Best-effort extraction of session ID from logs in case the JSON parsing fails.
-                // This could happen if the line is truncated due to size limits because it includes the full session history.
-                msg_store.push_session_id(session_id.as_str().to_string());
-                continue;
-            }
-
-            let notification: JSONRPCNotification = match serde_json::from_str(&line) {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-
-            if !notification.method.starts_with("codex/event") {
-                continue;
-            }
-
-            let Some(params) = notification
-                .params
-                .and_then(|p| serde_json::from_value::<CodexNotificationParams>(p).ok())
-            else {
-                continue;
-            };
-
-            let event = params.msg;
-            match event {
-                EventMsg::SessionConfigured(payload) => {
-                    msg_store.push_session_id(payload.session_id.to_string());
-                    handle_model_params(
-                        payload.model,
-                        payload.reasoning_effort,
-                        &msg_store,
-                        &entry_index,
-                    );
-                }
-                EventMsg::AgentMessageDelta(AgentMessageDeltaEvent { delta }) => {
-                    state.thinking = None;
-                    let (entry, index, is_new) = state.assistant_message_append(delta);
-                    upsert_normalized_entry(&msg_store, index, entry, is_new);
-                }
-                EventMsg::AgentReasoningDelta(AgentReasoningDeltaEvent { delta }) => {
-                    state.assistant = None;
-                    let (entry, index, is_new) = state.thinking_append(delta);
-                    upsert_normalized_entry(&msg_store, index, entry, is_new);
-                }
-                EventMsg::AgentMessage(AgentMessageEvent { message }) => {
-                    state.thinking = None;
-                    let (entry, index, is_new) = state.assistant_message(message);
-                    upsert_normalized_entry(&msg_store, index, entry, is_new);
-                    state.assistant = None;
-                }
-                EventMsg::AgentReasoning(AgentReasoningEvent { text }) => {
-                    state.assistant = None;
-                    let (entry, index, is_new) = state.thinking(text);
-                    upsert_normalized_entry(&msg_store, index, entry, is_new);
-                    state.thinking = None;
-                }
-                EventMsg::AgentReasoningSectionBreak(AgentReasoningSectionBreakEvent {
-                    item_id: _,
-                    summary_index: _,
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                }
-                EventMsg::ExecApprovalRequest(ExecApprovalRequestEvent {
-                    call_id,
-                    turn_id: _,
-                    command,
-                    cwd: _,
-                    reason,
-                    parsed_cmd: _,
-                    proposed_execpolicy_amendment: _,
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-
-                    let command_text = if command.is_empty() {
-                        reason
-                            .filter(|r| !r.is_empty())
-                            .unwrap_or_else(|| "command execution".to_string())
-                    } else {
-                        command.join(" ")
-                    };
-
-                    let command_state = state.commands.entry(call_id.clone()).or_default();
-
-                    if command_state.command.is_empty() {
-                        command_state.command = command_text;
-                    }
-                    command_state.awaiting_approval = true;
-                    if let Some(index) = command_state.index {
-                        replace_normalized_entry(
-                            &msg_store,
-                            index,
-                            command_state.to_normalized_entry(),
-                        );
-                    } else {
-                        let index = add_normalized_entry(
-                            &msg_store,
-                            &entry_index,
-                            command_state.to_normalized_entry(),
-                        );
-                        command_state.index = Some(index);
-                    }
-                }
-                EventMsg::ApplyPatchApprovalRequest(ApplyPatchApprovalRequestEvent {
-                    call_id,
-                    turn_id: _,
-                    changes,
-                    reason: _,
-                    grant_root: _,
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-
-                    let normalized = normalize_file_changes(&worktree_path_str, &changes);
-                    let patch_state = state.patches.entry(call_id.clone()).or_default();
-
-                    // Update existing entries in place to keep them in MsgStore
-                    let normalized_len = normalized.len();
-                    let mut iter = normalized.into_iter();
-                    for entry in &mut patch_state.entries {
-                        if let Some((path, file_changes)) = iter.next() {
-                            entry.path = path;
-                            entry.changes = file_changes;
-                            entry.awaiting_approval = true;
-                            if let Some(index) = entry.index {
-                                replace_normalized_entry(
-                                    &msg_store,
-                                    index,
-                                    entry.to_normalized_entry(),
-                                );
-                            } else {
-                                let index = add_normalized_entry(
-                                    &msg_store,
-                                    &entry_index,
-                                    entry.to_normalized_entry(),
-                                );
-                                entry.index = Some(index);
-                            }
-                        }
-                    }
-
-                    // Remove stale entries if new changes have fewer files
-                    if normalized_len < patch_state.entries.len() {
-                        for entry in patch_state.entries.drain(normalized_len..) {
-                            if let Some(index) = entry.index {
-                                msg_store.push_patch(ConversationPatch::remove(index));
-                            }
-                        }
-                    }
-
-                    // Add new entries if changes have more files
-                    for (path, file_changes) in iter {
-                        let mut entry = PatchEntry {
-                            index: None,
-                            path,
-                            changes: file_changes,
-                            status: ToolStatus::Created,
-                            awaiting_approval: true,
-                            call_id: call_id.clone(),
-                        };
-                        let index = add_normalized_entry(
-                            &msg_store,
-                            &entry_index,
-                            entry.to_normalized_entry(),
-                        );
-                        entry.index = Some(index);
-                        patch_state.entries.push(entry);
-                    }
-                }
-                EventMsg::ExecCommandBegin(ExecCommandBeginEvent {
-                    call_id,
-                    turn_id: _,
-                    command,
-                    cwd: _,
-                    parsed_cmd: _,
-                    source: _,
-                    interaction_input: _,
-                    process_id: _,
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    let command_text = command.join(" ");
-                    if command_text.is_empty() {
-                        continue;
-                    }
-                    state.commands.insert(
-                        call_id.clone(),
-                        CommandState {
-                            index: None,
-                            command: command_text,
-                            stdout: String::new(),
-                            stderr: String::new(),
-                            formatted_output: None,
-                            status: ToolStatus::Created,
-                            exit_code: None,
-                            awaiting_approval: false,
-                            call_id: call_id.clone(),
-                        },
-                    );
-                    let command_state = state.commands.get_mut(&call_id).unwrap();
-                    let index = add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        command_state.to_normalized_entry(),
-                    );
-                    command_state.index = Some(index)
-                }
-                EventMsg::ExecCommandOutputDelta(ExecCommandOutputDeltaEvent {
-                    call_id,
-                    stream,
-                    chunk,
-                }) => {
-                    if let Some(command_state) = state.commands.get_mut(&call_id) {
-                        let chunk = String::from_utf8_lossy(&chunk);
-                        if chunk.is_empty() {
-                            continue;
-                        }
-                        match stream {
-                            ExecOutputStream::Stdout => command_state.stdout.push_str(&chunk),
-                            ExecOutputStream::Stderr => command_state.stderr.push_str(&chunk),
-                        }
-                        let Some(index) = command_state.index else {
-                            tracing::error!("missing entry index for existing command state");
-                            continue;
-                        };
-                        replace_normalized_entry(
-                            &msg_store,
-                            index,
-                            command_state.to_normalized_entry(),
-                        );
-                    }
-                }
-                EventMsg::ExecCommandEnd(ExecCommandEndEvent {
-                    call_id,
-                    turn_id: _,
-                    command: _,
-                    cwd: _,
-                    parsed_cmd: _,
-                    source: _,
-                    interaction_input: _,
-                    stdout: _,
-                    stderr: _,
-                    aggregated_output: _,
-                    exit_code,
-                    duration: _,
-                    formatted_output,
-                    process_id: _,
-                }) => {
-                    if let Some(mut command_state) = state.commands.remove(&call_id) {
-                        command_state.formatted_output = Some(formatted_output);
-                        command_state.exit_code = Some(exit_code);
-                        command_state.awaiting_approval = false;
-                        command_state.status = if exit_code == 0 {
-                            ToolStatus::Success
-                        } else {
-                            ToolStatus::Failed
-                        };
-                        let Some(index) = command_state.index else {
-                            tracing::error!("missing entry index for existing command state");
-                            continue;
-                        };
-                        replace_normalized_entry(
-                            &msg_store,
-                            index,
-                            command_state.to_normalized_entry(),
-                        );
-                    }
-                }
-                EventMsg::BackgroundEvent(BackgroundEventEvent { message }) => {
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::SystemMessage,
-                            content: format!("Background event: {message}"),
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::StreamError(StreamErrorEvent {
-                    message,
-                    codex_error_info,
-                    ..
-                }) => {
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::ErrorMessage {
-                                error_type: NormalizedEntryError::Other,
-                            },
-                            content: format!("Stream error: {message} {codex_error_info:?}"),
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::McpToolCallBegin(McpToolCallBeginEvent {
-                    call_id,
-                    invocation,
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    state.mcp_tools.insert(
-                        call_id.clone(),
-                        McpToolState {
-                            index: None,
-                            invocation,
-                            result: None,
-                            status: ToolStatus::Created,
-                        },
-                    );
-                    let mcp_tool_state = state.mcp_tools.get_mut(&call_id).unwrap();
-                    let index = add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        mcp_tool_state.to_normalized_entry(),
-                    );
-                    mcp_tool_state.index = Some(index);
-                }
-                EventMsg::McpToolCallEnd(McpToolCallEndEvent {
-                    call_id, result, ..
-                }) => {
-                    if let Some(mut mcp_tool_state) = state.mcp_tools.remove(&call_id) {
-                        match result {
-                            Ok(value) => {
-                                mcp_tool_state.status = if value.is_error.unwrap_or(false) {
-                                    ToolStatus::Failed
-                                } else {
-                                    ToolStatus::Success
-                                };
-                                if value
-                                    .content
-                                    .iter()
-                                    .all(|block| matches!(block, ContentBlock::TextContent(_)))
-                                {
-                                    mcp_tool_state.result = Some(ToolResult {
-                                        r#type: ToolResultValueType::Markdown,
-                                        value: Value::String(
-                                            value
-                                                .content
-                                                .iter()
-                                                .map(|block| {
-                                                    if let ContentBlock::TextContent(content) =
-                                                        block
-                                                    {
-                                                        content.text.clone()
-                                                    } else {
-                                                        unreachable!()
-                                                    }
-                                                })
-                                                .collect::<Vec<String>>()
-                                                .join("\n"),
-                                        ),
-                                    });
-                                } else {
-                                    mcp_tool_state.result = Some(ToolResult {
-                                        r#type: ToolResultValueType::Json,
-                                        value: value.structured_content.unwrap_or_else(|| {
-                                            serde_json::to_value(value.content).unwrap_or_default()
-                                        }),
-                                    });
-                                }
-                            }
-                            Err(err) => {
-                                mcp_tool_state.status = ToolStatus::Failed;
-                                mcp_tool_state.result = Some(ToolResult {
-                                    r#type: ToolResultValueType::Markdown,
-                                    value: Value::String(err),
-                                });
-                            }
-                        };
-                        let Some(index) = mcp_tool_state.index else {
-                            tracing::error!("missing entry index for existing mcp tool state");
-                            continue;
-                        };
-                        replace_normalized_entry(
-                            &msg_store,
-                            index,
-                            mcp_tool_state.to_normalized_entry(),
-                        );
-                    }
-                }
-                EventMsg::PatchApplyBegin(PatchApplyBeginEvent {
-                    call_id, changes, ..
-                }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    let normalized = normalize_file_changes(&worktree_path_str, &changes);
-                    if let Some(patch_state) = state.patches.get_mut(&call_id) {
-                        let mut iter = normalized.into_iter();
-                        for entry in &mut patch_state.entries {
-                            if let Some((path, file_changes)) = iter.next() {
-                                entry.path = path;
-                                entry.changes = file_changes;
-                            }
-                            entry.status = ToolStatus::Created;
-                            entry.awaiting_approval = false;
-                            if let Some(index) = entry.index {
-                                replace_normalized_entry(
-                                    &msg_store,
-                                    index,
-                                    entry.to_normalized_entry(),
-                                );
-                            } else {
-                                let index = add_normalized_entry(
-                                    &msg_store,
-                                    &entry_index,
-                                    entry.to_normalized_entry(),
-                                );
-                                entry.index = Some(index);
-                            }
-                        }
-                        for (path, file_changes) in iter {
-                            let mut entry = PatchEntry {
-                                index: None,
-                                path,
-                                changes: file_changes,
-                                status: ToolStatus::Created,
-                                awaiting_approval: false,
-                                call_id: call_id.clone(),
-                            };
-                            let index = add_normalized_entry(
-                                &msg_store,
-                                &entry_index,
-                                entry.to_normalized_entry(),
-                            );
-                            entry.index = Some(index);
-                            patch_state.entries.push(entry);
-                        }
-                    } else {
-                        let mut patch_state = PatchState::default();
-                        for (path, file_changes) in normalized {
-                            patch_state.entries.push(PatchEntry {
-                                index: None,
-                                path,
-                                changes: file_changes,
-                                status: ToolStatus::Created,
-                                awaiting_approval: false,
-                                call_id: call_id.clone(),
-                            });
-                            let patch_entry = patch_state.entries.last_mut().unwrap();
-                            let index = add_normalized_entry(
-                                &msg_store,
-                                &entry_index,
-                                patch_entry.to_normalized_entry(),
-                            );
-                            patch_entry.index = Some(index);
-                        }
-                        state.patches.insert(call_id, patch_state);
-                    }
-                }
-                EventMsg::PatchApplyEnd(PatchApplyEndEvent {
-                    call_id,
-                    stdout: _,
-                    stderr: _,
-                    success,
-                    ..
-                }) => {
-                    if let Some(patch_state) = state.patches.remove(&call_id) {
-                        let status = if success {
-                            ToolStatus::Success
-                        } else {
-                            ToolStatus::Failed
-                        };
-                        for mut entry in patch_state.entries {
-                            entry.status = status.clone();
-                            let Some(index) = entry.index else {
-                                tracing::error!("missing entry index for existing patch entry");
-                                continue;
-                            };
-                            replace_normalized_entry(
-                                &msg_store,
-                                index,
-                                entry.to_normalized_entry(),
-                            );
-                        }
-                    }
-                }
-                EventMsg::WebSearchBegin(WebSearchBeginEvent { call_id }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    state
-                        .web_searches
-                        .insert(call_id.clone(), WebSearchState::new());
-                    let web_search_state = state.web_searches.get_mut(&call_id).unwrap();
-                    let normalized_entry = web_search_state.to_normalized_entry();
-                    let index = add_normalized_entry(&msg_store, &entry_index, normalized_entry);
-                    web_search_state.index = Some(index);
-                }
-                EventMsg::WebSearchEnd(WebSearchEndEvent { call_id, query }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    if let Some(mut entry) = state.web_searches.remove(&call_id) {
-                        entry.status = ToolStatus::Success;
-                        entry.query = Some(query.clone());
-                        let normalized_entry = entry.to_normalized_entry();
-                        let Some(index) = entry.index else {
-                            tracing::error!("missing entry index for existing websearch entry");
-                            continue;
-                        };
-                        replace_normalized_entry(&msg_store, index, normalized_entry);
-                    }
-                }
-                EventMsg::ViewImageToolCall(ViewImageToolCallEvent { call_id: _, path }) => {
-                    state.assistant = None;
-                    state.thinking = None;
-                    let path_str = path.to_string_lossy().to_string();
-                    let relative_path = make_path_relative(&path_str, &worktree_path_str);
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::ToolUse {
-                                tool_name: "view_image".to_string(),
-                                action_type: ActionType::FileRead {
-                                    path: relative_path.clone(),
-                                },
-                                status: ToolStatus::Success,
-                            },
-                            content: relative_path.to_string(),
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::PlanUpdate(UpdatePlanArgs { plan, explanation }) => {
-                    let todos: Vec<TodoItem> = plan
-                        .iter()
-                        .map(|item| TodoItem {
-                            content: item.step.clone(),
-                            status: format_todo_status(&item.status),
-                            priority: None,
-                        })
-                        .collect();
-                    let explanation = explanation
-                        .as_ref()
-                        .map(|text| text.trim())
-                        .filter(|text| !text.is_empty())
-                        .map(|text| text.to_string());
-                    let content = explanation.clone().unwrap_or_else(|| {
-                        if todos.is_empty() {
-                            "Plan updated".to_string()
-                        } else {
-                            format!("Plan updated ({} steps)", todos.len())
-                        }
-                    });
-
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::ToolUse {
-                                tool_name: "plan".to_string(),
-                                action_type: ActionType::TodoManagement {
-                                    todos,
-                                    operation: "update".to_string(),
-                                },
-                                status: ToolStatus::Success,
-                            },
-                            content,
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::Warning(WarningEvent { message }) => {
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::ErrorMessage {
-                                error_type: NormalizedEntryError::Other,
-                            },
-                            content: message,
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::Error(ErrorEvent {
-                    message,
-                    codex_error_info,
-                }) => {
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::ErrorMessage {
-                                error_type: NormalizedEntryError::Other,
-                            },
-                            content: format!("Error: {message} {codex_error_info:?}"),
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::TokenCount(payload) => {
-                    if let Some(info) = payload.info {
-                        add_normalized_entry(
-                            &msg_store,
-                            &entry_index,
-                            NormalizedEntry {
-                                timestamp: None,
-                                entry_type: NormalizedEntryType::TokenUsageInfo(
-                                    crate::logs::TokenUsageInfo {
-                                        total_tokens: info.last_token_usage.total_tokens as u32,
-                                        model_context_window: info
-                                            .model_context_window
-                                            .unwrap_or_default()
-                                            as u32,
-                                    },
-                                ),
-                                content: format!(
-                                    "Tokens used: {} / Context window: {}",
-                                    info.last_token_usage.total_tokens,
-                                    info.model_context_window.unwrap_or_default()
-                                ),
-                                metadata: None,
-                            },
-                        );
-                    }
-                }
-                EventMsg::ContextCompacted(..) => {
-                    add_normalized_entry(
-                        &msg_store,
-                        &entry_index,
-                        NormalizedEntry {
-                            timestamp: None,
-                            entry_type: NormalizedEntryType::SystemMessage,
-                            content: "Context compacted".to_string(),
-                            metadata: None,
-                        },
-                    );
-                }
-                EventMsg::AgentReasoningRawContent(..)
-                | EventMsg::AgentReasoningRawContentDelta(..)
-                | EventMsg::ThreadRolledBack(..)
-                | EventMsg::TurnStarted(..)
-                | EventMsg::UserMessage(..)
-                | EventMsg::TurnDiff(..)
-                | EventMsg::GetHistoryEntryResponse(..)
-                | EventMsg::McpListToolsResponse(..)
-                | EventMsg::McpStartupComplete(..)
-                | EventMsg::McpStartupUpdate(..)
-                | EventMsg::DeprecationNotice(..)
-                | EventMsg::UndoCompleted(..)
-                | EventMsg::UndoStarted(..)
-                | EventMsg::RawResponseItem(..)
-                | EventMsg::ItemStarted(..)
-                | EventMsg::ItemCompleted(..)
-                | EventMsg::AgentMessageContentDelta(..)
-                | EventMsg::ReasoningContentDelta(..)
-                | EventMsg::ReasoningRawContentDelta(..)
-                | EventMsg::ListCustomPromptsResponse(..)
-                | EventMsg::ListSkillsResponse(..)
-                | EventMsg::SkillsUpdateAvailable
-                | EventMsg::TurnAborted(..)
-                | EventMsg::ShutdownComplete
-                | EventMsg::EnteredReviewMode(..)
-                | EventMsg::ExitedReviewMode(..)
-                | EventMsg::TerminalInteraction(..)
-                | EventMsg::ElicitationRequest(..)
-                | EventMsg::TurnComplete(..)
-                | EventMsg::CollabAgentSpawnBegin(..)
-                | EventMsg::CollabAgentSpawnEnd(..)
-                | EventMsg::CollabAgentInteractionBegin(..)
-                | EventMsg::CollabAgentInteractionEnd(..)
-                | EventMsg::CollabWaitingBegin(..)
-                | EventMsg::CollabWaitingEnd(..)
-                | EventMsg::CollabCloseBegin(..)
-                | EventMsg::CollabCloseEnd(..) => {}
-            }
+            state.handle_line(&line);
         }
     });
 }
 
-fn handle_jsonrpc_response(
-    response: JSONRPCResponse,
-    msg_store: &Arc<MsgStore>,
-    entry_index: &EntryIndexProvider,
-) {
-    let Ok(response) = serde_json::from_value::<NewConversationResponse>(response.result.clone())
-    else {
-        return;
-    };
-
-    match SessionHandler::extract_session_id_from_rollout_path(response.rollout_path) {
-        Ok(session_id) => msg_store.push_session_id(session_id),
-        Err(err) => tracing::error!("failed to extract session id: {err}"),
+impl LogState {
+    fn add(&self, normalized: NormalizedEntry) -> usize {
+        add_normalized_entry(&self.msg_store, &self.entry_index, normalized)
     }
 
-    handle_model_params(
-        response.model,
-        response.reasoning_effort,
-        msg_store,
-        entry_index,
-    );
+    fn replace(&self, index: usize, normalized: NormalizedEntry) {
+        replace_normalized_entry(&self.msg_store, index, normalized);
+    }
+
+    fn relative(&self, path: &str) -> String {
+        make_path_relative(path, &self.worktree_path)
+    }
+
+    fn add_error(&mut self, message: String) {
+        self.last_error = Some(message.clone());
+        self.add(error_entry(message));
+    }
+
+    fn handle_line(&mut self, line: &str) {
+        if let Ok(error) = serde_json::from_str::<Error>(line) {
+            self.add(error.to_normalized_entry());
+            return;
+        }
+        if let Ok(reply) = serde_json::from_str::<StaticReply>(line) {
+            self.add(reply.to_normalized_entry());
+            return;
+        }
+        if let Ok(approval) = serde_json::from_str::<Approval>(line) {
+            if let Some(normalized) = approval.to_normalized_entry_opt() {
+                self.add(normalized);
+            }
+            return;
+        }
+        match serde_json::from_str::<JSONRPCMessage>(line) {
+            Ok(JSONRPCMessage::Response(response)) => {
+                if let Ok(thread) = serde_json::from_value::<ThreadResponse>(response.result) {
+                    self.on_thread(thread);
+                }
+            }
+            Ok(JSONRPCMessage::Request(request)) => self.on_server_request(request),
+            Ok(JSONRPCMessage::Notification(notification)) => self.on_notification(notification),
+            Ok(JSONRPCMessage::Error(_)) | Err(_) => {}
+        }
+    }
+
+    /// A thread was started or forked: this run's session, and its model.
+    fn on_thread(&mut self, thread: ThreadResponse) {
+        self.msg_store.push_session_id(thread.thread.id);
+        let Some(model) = thread.model else {
+            return;
+        };
+        let mut params = vec![format!("model: {model}")];
+        if let Some(effort) = thread.reasoning_effort {
+            params.push(format!("reasoning effort: {effort}"));
+        }
+        self.add(entry(NormalizedEntryType::SystemMessage, params.join("  ")));
+    }
+
+    /// Codex asking the user questions has no item of its own, so the question
+    /// card is created here, under the id the answer is requested with.
+    fn on_server_request(&mut self, request: JSONRPCRequest) {
+        if request.method != server_request::USER_INPUT {
+            return;
+        }
+        let Some(params) = request
+            .params
+            .and_then(|p| serde_json::from_value::<UserInputParams>(p).ok())
+        else {
+            return;
+        };
+        let questions = question_specs(&params.questions);
+        let Some(first) = questions.first() else {
+            return;
+        };
+        let content = first.question.clone();
+        self.add(NormalizedEntry {
+            metadata: tool_metadata(&params.item_id),
+            ..entry(
+                NormalizedEntryType::ToolUse {
+                    tool_name: "question".to_string(),
+                    action_type: ActionType::UserQuestion { questions },
+                    status: ToolStatus::Created,
+                },
+                content,
+            )
+        });
+    }
+
+    fn on_notification(&mut self, notification: JSONRPCNotification) {
+        let params = notification.params.unwrap_or(Value::Null);
+        match notification.method.as_str() {
+            notification::ITEM_STARTED => {
+                if let Ok(n) = serde_json::from_value::<ItemNotification>(params) {
+                    self.on_item(n.item, false);
+                }
+            }
+            notification::ITEM_COMPLETED => {
+                if let Ok(n) = serde_json::from_value::<ItemNotification>(params) {
+                    self.on_item(n.item, true);
+                }
+            }
+            notification::AGENT_MESSAGE_DELTA => {
+                self.on_text_delta(params, TextKind::Assistant, false);
+            }
+            notification::REASONING_SUMMARY_DELTA => {
+                self.on_text_delta(params, TextKind::Thinking, false);
+            }
+            notification::REASONING_TEXT_DELTA => {
+                self.on_text_delta(params, TextKind::Thinking, true);
+            }
+            notification::REASONING_SUMMARY_PART_ADDED => {
+                if let Some(item_id) = params.get("itemId").and_then(Value::as_str)
+                    && let Some(text) = self.texts.get_mut(item_id)
+                    && !text.text.is_empty()
+                {
+                    text.text.push_str("\n\n");
+                }
+            }
+            notification::COMMAND_OUTPUT_DELTA => {
+                if let Ok(delta) = serde_json::from_value::<DeltaNotification>(params)
+                    && let Some(command) = self.commands.get_mut(&delta.item_id)
+                {
+                    command.output.push_str(&delta.delta);
+                    let normalized = command.to_normalized_entry();
+                    let index = command.index;
+                    self.replace(index, normalized);
+                }
+            }
+            notification::PLAN_UPDATED => {
+                if let Ok(plan) = serde_json::from_value::<PlanUpdatedNotification>(params) {
+                    self.on_plan(plan);
+                }
+            }
+            notification::TOKEN_USAGE_UPDATED => {
+                if let Ok(usage) = serde_json::from_value::<TokenUsageNotification>(params) {
+                    let usage = usage.token_usage;
+                    let window = usage.model_context_window.unwrap_or_default();
+                    self.add(entry(
+                        NormalizedEntryType::TokenUsageInfo(crate::logs::TokenUsageInfo {
+                            total_tokens: usage.last.total_tokens as u32,
+                            model_context_window: window as u32,
+                        }),
+                        format!(
+                            "Tokens used: {} / Context window: {window}",
+                            usage.last.total_tokens
+                        ),
+                    ));
+                }
+            }
+            notification::ERROR => {
+                if let Ok(error) = serde_json::from_value::<ErrorNotification>(params) {
+                    let mut message = error.error.message;
+                    if let Some(details) = error.error.additional_details.filter(|d| !d.is_empty())
+                    {
+                        message = format!("{message}\n{details}");
+                    }
+                    if error.will_retry {
+                        self.add(error_entry(format!("Stream error (retrying): {message}")));
+                    } else {
+                        self.add_error(format!("Error: {message}"));
+                    }
+                }
+            }
+            notification::WARNING => {
+                if let Ok(warning) = serde_json::from_value::<WarningNotification>(params) {
+                    self.add(error_entry(warning.message));
+                }
+            }
+            notification::TURN_COMPLETED => {
+                if let Ok(completed) = serde_json::from_value::<TurnCompletedNotification>(params)
+                    && completed.turn.status == Some(TurnStatus::Failed)
+                    && let Some(error) = completed.turn.error
+                {
+                    let message = format!("Error: {}", error.message);
+                    if self.last_error.as_deref() != Some(message.as_str()) {
+                        self.add_error(message);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_text_delta(&mut self, params: Value, kind: TextKind, raw: bool) {
+        let Ok(delta) = serde_json::from_value::<DeltaNotification>(params) else {
+            return;
+        };
+        let text = self
+            .texts
+            .entry(delta.item_id)
+            .or_insert_with(|| TextState::new(kind));
+        if raw {
+            text.raw.push_str(&delta.delta);
+        } else {
+            text.text.push_str(&delta.delta);
+        }
+        text.publish(&self.msg_store, &self.entry_index);
+    }
+
+    /// Settle an item's text with its final version (empty text is never
+    /// shown).
+    fn settle_text(&mut self, item_id: &str, kind: TextKind, final_text: String) {
+        let mut text = self
+            .texts
+            .remove(item_id)
+            .unwrap_or_else(|| TextState::new(kind));
+        if !final_text.trim().is_empty() {
+            text.text = final_text;
+        }
+        text.publish(&self.msg_store, &self.entry_index);
+        if kind == TextKind::Assistant && !text.shown().trim().is_empty() {
+            self.last_assistant = Some(text.shown().trim().to_string());
+        }
+    }
+
+    fn on_item(&mut self, item: ThreadItem, completed: bool) {
+        match item {
+            ThreadItem::AgentMessage { id, text } => {
+                if completed {
+                    self.settle_text(&id, TextKind::Assistant, text);
+                }
+            }
+            ThreadItem::Reasoning {
+                id,
+                summary,
+                content,
+            } => {
+                if completed {
+                    let summary = summary.join("\n\n");
+                    let text = if summary.trim().is_empty() {
+                        content.join("\n\n")
+                    } else {
+                        summary
+                    };
+                    self.settle_text(&id, TextKind::Thinking, text);
+                }
+            }
+            ThreadItem::Plan { text, .. } => {
+                if completed && !text.trim().is_empty() {
+                    self.add(entry(
+                        NormalizedEntryType::ToolUse {
+                            tool_name: "plan".to_string(),
+                            action_type: ActionType::PlanPresentation { plan: text.clone() },
+                            status: ToolStatus::Success,
+                        },
+                        text,
+                    ));
+                }
+            }
+            ThreadItem::CommandExecution {
+                id,
+                command,
+                command_actions,
+                status,
+                aggregated_output,
+                exit_code,
+            } => {
+                let display = display_command(&command, &command_actions);
+                self.on_command(id, display, status, aggregated_output, exit_code, completed);
+            }
+            ThreadItem::FileChange {
+                id,
+                changes,
+                status,
+            } => self.on_file_change(id, changes, status, completed),
+            ThreadItem::McpToolCall {
+                id,
+                server,
+                tool,
+                arguments,
+                status,
+                result,
+                error,
+            } => self.on_mcp_tool(
+                id, server, tool, arguments, status, result, error, completed,
+            ),
+            ThreadItem::WebSearch { id, query } => {
+                let status = if completed {
+                    ToolStatus::Success
+                } else {
+                    ToolStatus::Created
+                };
+                match self.web_searches.remove(&id) {
+                    Some(mut search) => {
+                        if !query.trim().is_empty() {
+                            search.query = query;
+                        }
+                        search.status = status;
+                        self.replace(search.index, search.to_normalized_entry());
+                        if !completed {
+                            self.web_searches.insert(id, search);
+                        }
+                    }
+                    None => {
+                        let mut search = WebSearchState {
+                            index: 0,
+                            query,
+                            status,
+                        };
+                        search.index = self.add(search.to_normalized_entry());
+                        if !completed {
+                            self.web_searches.insert(id, search);
+                        }
+                    }
+                }
+            }
+            ThreadItem::ImageView { path, .. } => {
+                if completed {
+                    let path = self.relative(&path);
+                    self.add(entry(
+                        NormalizedEntryType::ToolUse {
+                            tool_name: "view_image".to_string(),
+                            action_type: ActionType::FileRead { path: path.clone() },
+                            status: ToolStatus::Success,
+                        },
+                        path,
+                    ));
+                }
+            }
+            ThreadItem::ExitedReviewMode { review, .. } => {
+                // Codex also sends the review as an agent message; show it
+                // here only if that didn't happen.
+                if completed
+                    && !review.trim().is_empty()
+                    && self.last_assistant.as_deref() != Some(review.trim())
+                {
+                    self.add(entry(NormalizedEntryType::AssistantMessage, review));
+                }
+            }
+            ThreadItem::ContextCompaction { .. } => {
+                if completed {
+                    self.add(entry(
+                        NormalizedEntryType::SystemMessage,
+                        "Context compacted",
+                    ));
+                }
+            }
+            ThreadItem::Unknown => {}
+        }
+    }
+
+    fn on_command(
+        &mut self,
+        id: String,
+        command: String,
+        status: ItemStatus,
+        aggregated_output: Option<String>,
+        exit_code: Option<i32>,
+        completed: bool,
+    ) {
+        let mut state = match self.commands.remove(&id) {
+            Some(state) => state,
+            None => {
+                let mut state = CommandState {
+                    index: 0,
+                    item_id: id.clone(),
+                    command,
+                    output: String::new(),
+                    exit_code: None,
+                    status: ToolStatus::Created,
+                };
+                state.index = self.add(state.to_normalized_entry());
+                state
+            }
+        };
+        if completed {
+            if let Some(output) = aggregated_output {
+                state.output = output;
+            }
+            state.exit_code = exit_code;
+            state.status = match status {
+                ItemStatus::Completed if exit_code.unwrap_or(0) == 0 => ToolStatus::Success,
+                ItemStatus::Declined => ToolStatus::Denied { reason: None },
+                _ => ToolStatus::Failed,
+            };
+            self.replace(state.index, state.to_normalized_entry());
+        } else {
+            self.commands.insert(id, state);
+        }
+    }
+
+    fn on_file_change(
+        &mut self,
+        id: String,
+        changes: Vec<FileUpdateChange>,
+        status: ItemStatus,
+        completed: bool,
+    ) {
+        let entry_status = if !completed {
+            ToolStatus::Created
+        } else {
+            match status {
+                ItemStatus::Completed => ToolStatus::Success,
+                ItemStatus::Declined => ToolStatus::Denied { reason: None },
+                _ => ToolStatus::Failed,
+            }
+        };
+        let files: Vec<(String, Vec<FileChange>)> = changes
+            .iter()
+            .filter_map(|change| self.normalize_file_change(change))
+            .collect();
+
+        let mut entries = self.patches.remove(&id).unwrap_or_default();
+        // Update the entries already shown in place; add any new files and
+        // drop files that are no longer part of the change.
+        for (i, (path, file_changes)) in files.into_iter().enumerate() {
+            match entries.get_mut(i) {
+                Some(existing) => {
+                    existing.path = path;
+                    existing.changes = file_changes;
+                    existing.status = entry_status.clone();
+                    self.replace(existing.index, existing.to_normalized_entry());
+                }
+                None => {
+                    let mut new_entry = PatchEntry {
+                        index: 0,
+                        item_id: id.clone(),
+                        path,
+                        changes: file_changes,
+                        status: entry_status.clone(),
+                    };
+                    new_entry.index = self.add(new_entry.to_normalized_entry());
+                    entries.push(new_entry);
+                }
+            }
+        }
+        let kept = changes.len().min(entries.len());
+        for stale in entries.drain(kept..) {
+            self.msg_store
+                .push_patch(ConversationPatch::remove(stale.index));
+        }
+        if !completed {
+            self.patches.insert(id, entries);
+        }
+    }
+
+    fn normalize_file_change(
+        &self,
+        change: &FileUpdateChange,
+    ) -> Option<(String, Vec<FileChange>)> {
+        let path = self.relative(&change.path);
+        let file_changes = match &change.kind {
+            PatchChangeKind::Add => vec![FileChange::Write {
+                content: change.diff.clone(),
+            }],
+            PatchChangeKind::Delete => vec![FileChange::Delete],
+            PatchChangeKind::Update { move_path } => {
+                let mut edits = Vec::new();
+                if let Some(dest) = move_path {
+                    edits.push(FileChange::Rename {
+                        new_path: self.relative(dest),
+                    });
+                }
+                if !change.diff.trim().is_empty() {
+                    edits.push(FileChange::Edit {
+                        unified_diff: normalize_unified_diff(&path, &change.diff),
+                        has_line_numbers: true,
+                    });
+                }
+                edits
+            }
+            PatchChangeKind::Unknown => return None,
+        };
+        Some((path, file_changes))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn on_mcp_tool(
+        &mut self,
+        id: String,
+        server: String,
+        tool: String,
+        arguments: Value,
+        status: ItemStatus,
+        result: Option<McpToolCallResult>,
+        error: Option<McpToolCallError>,
+        completed: bool,
+    ) {
+        let mut state = match self.mcp_tools.remove(&id) {
+            Some(state) => state,
+            None => {
+                let mut state = McpToolState {
+                    index: 0,
+                    server,
+                    tool,
+                    arguments,
+                    result: None,
+                    status: ToolStatus::Created,
+                };
+                state.index = self.add(state.to_normalized_entry());
+                state
+            }
+        };
+        if !completed {
+            self.mcp_tools.insert(id, state);
+            return;
+        }
+        if let Some(error) = error {
+            state.status = ToolStatus::Failed;
+            state.result = Some(ToolResult {
+                r#type: ToolResultValueType::Markdown,
+                value: Value::String(error.message),
+            });
+        } else {
+            state.status = if status == ItemStatus::Failed {
+                ToolStatus::Failed
+            } else {
+                ToolStatus::Success
+            };
+            state.result = result.map(mcp_result);
+        }
+        self.replace(state.index, state.to_normalized_entry());
+    }
+
+    fn on_plan(&mut self, plan: PlanUpdatedNotification) {
+        let todos: Vec<TodoItem> = plan
+            .plan
+            .iter()
+            .map(|step| TodoItem {
+                content: step.step.clone(),
+                status: match step.status {
+                    PlanStepStatus::Pending | PlanStepStatus::Unknown => "pending",
+                    PlanStepStatus::InProgress => "in_progress",
+                    PlanStepStatus::Completed => "completed",
+                }
+                .to_string(),
+                priority: None,
+            })
+            .collect();
+        let content = plan
+            .explanation
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| {
+                if todos.is_empty() {
+                    "Plan updated".to_string()
+                } else {
+                    format!("Plan updated ({} steps)", todos.len())
+                }
+            });
+        self.add(entry(
+            NormalizedEntryType::ToolUse {
+                tool_name: "plan".to_string(),
+                action_type: ActionType::TodoManagement {
+                    todos,
+                    operation: "update".to_string(),
+                },
+                status: ToolStatus::Success,
+            },
+            content,
+        ));
+    }
 }
 
-fn handle_model_params(
-    model: String,
-    reasoning_effort: Option<ReasoningEffort>,
-    msg_store: &Arc<MsgStore>,
-    entry_index: &EntryIndexProvider,
-) {
-    let mut params = vec![];
-    params.push(format!("model: {model}"));
-    if let Some(reasoning_effort) = reasoning_effort {
-        params.push(format!("reasoning effort: {reasoning_effort}"));
+/// The command as the user would type it. Codex reports commands wrapped in a
+/// login shell (`/bin/bash -lc "…"`); its parsed actions carry the script.
+fn display_command(command: &str, actions: &[super::protocol::CommandAction]) -> String {
+    if let [action] = actions
+        && let Some(script) = action.command.as_deref().filter(|c| !c.trim().is_empty())
+    {
+        return script.to_string();
     }
+    if let Some(words) = shlex::split(command)
+        && let [shell, flag, script] = words.as_slice()
+        && shell.ends_with("sh")
+        && flag.starts_with('-')
+        && flag.ends_with('c')
+    {
+        return script.clone();
+    }
+    command.to_string()
+}
 
-    add_normalized_entry(
-        msg_store,
-        entry_index,
-        NormalizedEntry {
-            timestamp: None,
-            entry_type: NormalizedEntryType::SystemMessage,
-            content: params.join("  ").to_string(),
-            metadata: None,
+/// An MCP tool's result: text content as Markdown, anything else as JSON.
+fn mcp_result(result: McpToolCallResult) -> ToolResult {
+    let texts: Option<Vec<&str>> = result
+        .content
+        .iter()
+        .map(|block| {
+            (block.get("type").and_then(Value::as_str) == Some("text"))
+                .then(|| block.get("text").and_then(Value::as_str))
+                .flatten()
+        })
+        .collect();
+    match texts {
+        Some(texts) if !texts.is_empty() => ToolResult {
+            r#type: ToolResultValueType::Markdown,
+            value: Value::String(texts.join("\n")),
         },
-    );
-}
-
-fn build_command_output(stdout: Option<&str>, stderr: Option<&str>) -> Option<String> {
-    let mut sections = Vec::new();
-    if let Some(out) = stdout {
-        let cleaned = out.trim();
-        if !cleaned.is_empty() {
-            sections.push(format!("stdout:\n{cleaned}"));
-        }
-    }
-    if let Some(err) = stderr {
-        let cleaned = err.trim();
-        if !cleaned.is_empty() {
-            sections.push(format!("stderr:\n{cleaned}"));
-        }
-    }
-
-    if sections.is_empty() {
-        None
-    } else {
-        Some(sections.join("\n\n"))
+        _ => ToolResult {
+            r#type: ToolResultValueType::Json,
+            value: result
+                .structured_content
+                .unwrap_or(Value::Array(result.content)),
+        },
     }
 }
 
-static SESSION_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"#)
-        .expect("valid regex")
-});
+/// A reply VK produces itself, without Codex (e.g. `/status`).
+#[derive(Serialize, Deserialize, Debug)]
+pub enum StaticReply {
+    Message { message: String },
+    Failure { message: String },
+}
+
+impl StaticReply {
+    pub fn raw(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+}
+
+impl ToNormalizedEntry for StaticReply {
+    fn to_normalized_entry(&self) -> NormalizedEntry {
+        match self {
+            StaticReply::Message { message } => {
+                entry(NormalizedEntryType::AssistantMessage, message.clone())
+            }
+            StaticReply::Failure { message } => error_entry(message.clone()),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Error {
@@ -1279,923 +1026,464 @@ impl ToNormalizedEntryOpt for Approval {
 
 #[cfg(test)]
 mod tests {
-    //! Fixtures are the JSON lines the Codex app server writes to stdout
-    //! (`codex/event/*` notifications, JSON-RPC responses) plus the lines VK
-    //! itself writes into the same log (`Error`, `Approval`). They are
-    //! synthetic, shaped after `codex_protocol`'s serde types.
+    //! `fixtures/*.jsonl` are real Codex 0.180 app-server sessions (VK's own
+    //! requests removed, paths and account details scrubbed). The synthetic
+    //! lines below follow the same shapes for what those runs did not cover.
 
     use serde_json::json;
 
     use super::*;
-    use crate::logs::{
-        CommandExitStatus,
-        utils::test_support::{NormalizedRun, entry_kind, run_normalizer},
-    };
+    use crate::logs::utils::test_support::{NormalizedRun, entry_kind, run_normalizer};
 
     const WT: &str = "/tmp/wt";
 
-    async fn run(lines: &[String]) -> NormalizedRun {
+    async fn run<S: AsRef<str>>(lines: &[S]) -> NormalizedRun {
         run_normalizer(lines, |store| normalize_logs(store, Path::new(WT))).await
     }
 
-    /// A `codex/event/<type>` notification carrying `msg`, as the app server
-    /// sends it.
-    fn ev(msg: Value) -> String {
-        let kind = msg["type"].as_str().unwrap_or_default().to_string();
-        json!({ "method": format!("codex/event/{kind}"), "params": { "msg": msg } }).to_string()
+    fn fixture(name: &str) -> Vec<String> {
+        let text = match name {
+            "command" => include_str!("fixtures/command_with_approval.jsonl"),
+            "files" => include_str!("fixtures/file_changes_with_approval.jsonl"),
+            _ => unreachable!(),
+        };
+        text.lines().map(str::to_string).collect()
     }
 
-    fn duration() -> Value {
-        json!({ "secs": 0, "nanos": 5_000_000 })
+    fn notification(method: &str, params: Value) -> String {
+        json!({ "method": method, "params": params }).to_string()
     }
 
-    fn exec_begin(call_id: &str, command: &[&str]) -> String {
-        ev(json!({
-            "type": "exec_command_begin",
-            "call_id": call_id,
-            "turn_id": "t1",
-            "command": command,
-            "cwd": WT,
-            "parsed_cmd": [],
-        }))
+    fn item(method: &str, item: Value) -> String {
+        notification(
+            method,
+            json!({ "threadId": "t", "turnId": "u", "item": item }),
+        )
     }
 
-    fn exec_end(call_id: &str, exit_code: i32, formatted_output: &str) -> String {
-        ev(json!({
-            "type": "exec_command_end",
-            "call_id": call_id,
-            "turn_id": "t1",
-            "command": ["bash", "-lc", "ls"],
-            "cwd": WT,
-            "parsed_cmd": [],
-            "stdout": "",
-            "stderr": "",
-            "aggregated_output": formatted_output,
-            "exit_code": exit_code,
-            "duration": duration(),
-            "formatted_output": formatted_output,
-        }))
+    fn started(value: Value) -> String {
+        item("item/started", value)
     }
 
-    fn mcp_begin(call_id: &str) -> String {
-        ev(json!({
-            "type": "mcp_tool_call_begin",
-            "call_id": call_id,
-            "invocation": {
-                "server": "vibe_kanban",
-                "tool": "list_tasks",
-                "arguments": { "project_id": "p1" }
-            }
-        }))
+    fn completed(value: Value) -> String {
+        item("item/completed", value)
     }
 
-    fn mcp_end(call_id: &str, result: Value) -> String {
-        ev(json!({
-            "type": "mcp_tool_call_end",
-            "call_id": call_id,
-            "invocation": {
-                "server": "vibe_kanban",
-                "tool": "list_tasks",
-                "arguments": { "project_id": "p1" }
-            },
-            "duration": duration(),
-            "result": result,
-        }))
+    fn delta(method: &str, item_id: &str, text: &str) -> String {
+        notification(
+            method,
+            json!({ "threadId": "t", "turnId": "u", "itemId": item_id, "delta": text }),
+        )
     }
 
-    fn tool_use(entry: &NormalizedEntry) -> (&str, &ActionType, &ToolStatus) {
+    fn tool_status(entry: &NormalizedEntry) -> ToolStatus {
         match &entry.entry_type {
-            NormalizedEntryType::ToolUse {
-                tool_name,
-                action_type,
-                status,
-            } => (tool_name, action_type, status),
-            other => panic!("expected a tool use, got {other:?}"),
+            NormalizedEntryType::ToolUse { status, .. } => status.clone(),
+            other => panic!("not a tool use: {other:?}"),
         }
     }
 
-    fn status_name(status: &ToolStatus) -> String {
-        serde_json::to_value(status).unwrap()["status"]
-            .as_str()
+    fn call_id(entry: &NormalizedEntry) -> String {
+        serde_json::from_value::<ToolCallMetadata>(entry.metadata.clone().unwrap())
             .unwrap()
-            .to_string()
-    }
-
-    fn tool_call_id(entry: &NormalizedEntry) -> Option<String> {
-        entry
-            .metadata
-            .as_ref()
-            .and_then(|m| m.get("tool_call_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string)
+            .tool_call_id
     }
 
     #[tokio::test]
-    async fn streamed_message_deltas_build_one_assistant_entry() {
-        let run = run(&[
-            ev(json!({ "type": "agent_message_delta", "delta": "Hel" })),
-            ev(json!({ "type": "agent_message_delta", "delta": "lo" })),
-            ev(json!({ "type": "agent_message", "message": "Hello!" })),
-            ev(json!({ "type": "agent_message_delta", "delta": "Second" })),
-        ])
-        .await;
+    async fn a_real_command_run_with_approval() {
+        let run = run(&fixture("command")).await;
+        assert_eq!(run.session_ids, ["01a2aeed-c28f-7452-9291-a4f3c2cf7477"]);
 
-        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
-        assert_eq!(contents, vec!["Hello!", "Second"]);
-        assert!(
-            run.entries
-                .iter()
-                .all(|e| matches!(e.entry_type, NormalizedEntryType::AssistantMessage))
-        );
-        // The first entry grew through the deltas before the final message set it.
-        let first: Vec<_> = run.versions[&0]
-            .iter()
-            .map(|e| e.content.as_str())
-            .collect();
-        assert_eq!(first, vec!["Hel", "Hello", "Hello!"]);
-    }
-
-    #[tokio::test]
-    async fn reasoning_becomes_thinking_and_is_split_by_section_breaks() {
-        let run = run(&[
-            ev(json!({ "type": "agent_reasoning_delta", "delta": "Look at " })),
-            ev(json!({ "type": "agent_reasoning_delta", "delta": "the code" })),
-            ev(json!({ "type": "agent_reasoning_section_break", "item_id": "", "summary_index": 0 })),
-            ev(json!({ "type": "agent_reasoning", "text": "Then fix it" })),
-            ev(json!({ "type": "agent_message_delta", "delta": "Done" })),
-        ])
-        .await;
-
-        let kinds: Vec<_> = run
+        let kinds: Vec<String> = run
             .entries
             .iter()
-            .map(|e| (entry_kind(e), e.content.as_str()))
+            .map(entry_kind)
+            .filter(|k| k != "token_usage_info")
             .collect();
+        assert_eq!(kinds, ["system_message", "tool_use", "assistant_message"]);
+        assert_eq!(run.entries[0].content, "model: gpt-6-luna");
+
+        let command = run.of_type("tool_use")[0];
+        // Shown as typed, not wrapped in `/bin/bash -lc "…"`.
+        assert_eq!(command.content, "printf 'hi' > hello.txt && cat hello.txt");
+        assert_eq!(tool_status(command), ToolStatus::Success);
         assert_eq!(
-            kinds,
-            vec![
-                ("thinking".to_string(), "Look at the code"),
-                ("thinking".to_string(), "Then fix it"),
-                ("assistant_message".to_string(), "Done"),
-            ]
+            call_id(command),
+            "exec-6bc28b29-8947-485a-b284-d117b9b1fbca"
         );
-    }
-
-    #[tokio::test]
-    async fn exec_command_goes_from_created_to_success_with_output() {
-        let run = run(&[
-            exec_begin("call_1", &["bash", "-lc", "echo hi"]),
-            ev(json!({
-                "type": "exec_command_output_delta",
-                "call_id": "call_1",
-                "stream": "stdout",
-                "chunk": "aGkK", // base64("hi\n")
-            })),
-            ev(json!({
-                "type": "exec_command_output_delta",
-                "call_id": "call_1",
-                "stream": "stderr",
-                "chunk": "d2Fybgo=", // base64("warn\n")
-            })),
-            exec_end("call_1", 0, "hi\nwarn"),
-        ])
-        .await;
-
-        assert_eq!(run.entries.len(), 1);
-        let versions = &run.versions[&0];
-        let statuses: Vec<_> = versions
-            .iter()
-            .map(|e| status_name(tool_use(e).2))
-            .collect();
-        assert_eq!(statuses, vec!["created", "created", "created", "success"]);
-
-        // Live output is assembled from the deltas while running...
-        let ActionType::CommandRun { result, .. } = tool_use(&versions[2]).1 else {
-            panic!("expected command run");
+        let NormalizedEntryType::ToolUse {
+            action_type: ActionType::CommandRun { result, .. },
+            ..
+        } = &command.entry_type
+        else {
+            panic!("not a command");
         };
-        assert_eq!(
-            result.as_ref().unwrap().output.as_deref(),
-            Some("stdout:\nhi\n\nstderr:\nwarn")
-        );
-
-        // ...and replaced by Codex's formatted output when it ends.
-        let last = &run.entries[0];
-        let (tool_name, action, _) = tool_use(last);
-        assert_eq!(tool_name, "bash");
-        assert_eq!(last.content, "bash -lc echo hi");
-        assert_eq!(tool_call_id(last).as_deref(), Some("call_1"));
-        let ActionType::CommandRun { command, result } = action else {
-            panic!("expected command run, got {action:?}");
-        };
-        assert_eq!(command, "bash -lc echo hi");
         let result = result.as_ref().unwrap();
-        assert_eq!(result.output.as_deref(), Some("hi\nwarn"));
+        assert_eq!(result.output.as_deref(), Some("hi"));
         assert!(matches!(
             result.exit_status,
             Some(CommandExitStatus::ExitCode { code: 0 })
         ));
-    }
 
-    #[tokio::test]
-    async fn exec_command_with_nonzero_exit_fails() {
-        let run = run(&[exec_begin("call_1", &["false"]), exec_end("call_1", 2, "")]).await;
-        let (_, action, status) = tool_use(&run.entries[0]);
-        assert!(matches!(status, ToolStatus::Failed));
-        let ActionType::CommandRun { result, .. } = action else {
-            panic!("expected command run");
+        assert_eq!(run.of_type("assistant_message")[0].content, "done");
+        let usage = run.of_type("token_usage_info");
+        assert_eq!(usage.len(), 2);
+        let NormalizedEntryType::TokenUsageInfo(info) = &usage[1].entry_type else {
+            unreachable!()
         };
-        assert!(matches!(
-            result.as_ref().unwrap().exit_status,
-            Some(CommandExitStatus::ExitCode { code: 2 })
-        ));
+        assert!(info.total_tokens > 0 && info.model_context_window > 0);
     }
 
     #[tokio::test]
-    async fn exec_end_without_begin_and_empty_command_are_ignored() {
-        let run = run(&[exec_end("nope", 0, "x"), exec_begin("call_2", &[])]).await;
-        assert!(run.entries.is_empty(), "{:?}", run.entries);
-    }
-
-    #[tokio::test]
-    async fn exec_approval_request_adds_an_awaiting_command_entry() {
-        let run = run(&[ev(json!({
-            "type": "exec_approval_request",
-            "call_id": "call_9",
-            "turn_id": "t1",
-            "command": ["rm", "-rf", "build"],
-            "cwd": WT,
-            "reason": "needs write access",
-            "parsed_cmd": [],
-        }))])
-        .await;
-        assert_eq!(run.entries.len(), 1);
-        let entry = &run.entries[0];
-        assert_eq!(entry.content, "rm -rf build");
-        assert!(matches!(tool_use(entry).2, ToolStatus::Created));
-    }
-
-    /// Suspected bug: the entry created for `exec_approval_request` comes from
-    /// `CommandState::default()`, so its `tool_call_id` metadata is `""`. The
-    /// approvals service (`find_matching_tool_use` in
-    /// `crates/services/src/services/approvals.rs`) matches the pending
-    /// approval to an entry by that id, so it cannot find this one.
-    #[tokio::test]
-    #[ignore = "suspected bug: approval entry has an empty tool_call_id"]
-    async fn exec_approval_request_entry_carries_the_call_id() {
-        let run = run(&[ev(json!({
-            "type": "exec_approval_request",
-            "call_id": "call_9",
-            "turn_id": "t1",
-            "command": ["rm", "-rf", "build"],
-            "cwd": WT,
-            "parsed_cmd": [],
-        }))])
-        .await;
-        assert_eq!(tool_call_id(&run.entries[0]).as_deref(), Some("call_9"));
-    }
-
-    #[tokio::test]
-    async fn exec_approval_request_without_command_uses_reason() {
-        let run = run(&[ev(json!({
-            "type": "exec_approval_request",
-            "call_id": "call_9",
-            "turn_id": "t1",
-            "command": [],
-            "cwd": WT,
-            "reason": "network access",
-            "parsed_cmd": [],
-        }))])
-        .await;
-        assert_eq!(run.entries[0].content, "network access");
-    }
-
-    /// Suspected bug: when Codex asks for approval before running a command
-    /// (`exec_approval_request` then `exec_command_begin` with the same
-    /// `call_id`), `ExecCommandBegin` inserts a fresh `CommandState` instead of
-    /// reusing the one the approval created, so the conversation shows the
-    /// command twice and the first copy never leaves `created`.
-    #[tokio::test]
-    #[ignore = "suspected bug: approved commands are shown twice"]
-    async fn approved_command_reuses_the_approval_entry() {
-        let run = run(&[
-            ev(json!({
-                "type": "exec_approval_request",
-                "call_id": "call_9",
-                "turn_id": "t1",
-                "command": ["cargo", "build"],
-                "cwd": WT,
-                "parsed_cmd": [],
-            })),
-            exec_begin("call_9", &["cargo", "build"]),
-            exec_end("call_9", 0, "ok"),
-        ])
-        .await;
-        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
-        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Success));
-    }
-
-    #[tokio::test]
-    async fn mcp_tool_call_with_text_result_succeeds() {
-        let run = run(&[
-            mcp_begin("mcp_1"),
-            mcp_end(
-                "mcp_1",
-                json!({ "Ok": { "content": [
-                    { "type": "text", "text": "task A" },
-                    { "type": "text", "text": "task B" }
-                ] } }),
-            ),
-        ])
-        .await;
-
-        assert_eq!(run.entries.len(), 1);
-        let statuses: Vec<_> = run.versions[&0]
+    async fn a_real_run_with_file_changes() {
+        let run = run(&fixture("files")).await;
+        let edits: Vec<(String, Vec<FileChange>, ToolStatus)> = run
+            .entries
             .iter()
-            .map(|e| status_name(tool_use(e).2))
+            .filter_map(|e| match &e.entry_type {
+                NormalizedEntryType::ToolUse {
+                    action_type: ActionType::FileEdit { path, changes },
+                    status,
+                    ..
+                } => Some((path.clone(), changes.clone(), status.clone())),
+                _ => None,
+            })
             .collect();
-        assert_eq!(statuses, vec!["created", "success"]);
+        assert_eq!(edits.len(), 3, "{edits:?}");
+        assert_eq!(edits[0].0, "hello.txt");
+        assert!(matches!(edits[0].1[..], [FileChange::Delete]));
+        assert_eq!(edits[1].0, "hello.txt");
+        assert!(
+            matches!(&edits[1].1[..], [FileChange::Write { content }] if content == "hello world\n")
+        );
+        assert_eq!(edits[2].0, "notes.md");
+        assert!(edits.iter().all(|e| e.2 == ToolStatus::Success));
 
-        let entry = &run.entries[0];
-        assert_eq!(entry.content, "list_tasks");
-        let (tool_name, action, _) = tool_use(entry);
-        assert_eq!(tool_name, "mcp:vibe_kanban:list_tasks");
-        let ActionType::Tool {
-            arguments, result, ..
-        } = action
-        else {
-            panic!("expected generic tool, got {action:?}");
-        };
-        assert_eq!(arguments, &Some(json!({ "project_id": "p1" })));
-        let result = result.as_ref().unwrap();
-        assert!(matches!(result.r#type, ToolResultValueType::Markdown));
-        assert_eq!(result.value, json!("task A\ntask B"));
-    }
+        // The second command exited 1.
+        let statuses: Vec<ToolStatus> = run
+            .entries
+            .iter()
+            .filter(|e| e.content != "hello.txt" && e.content != "notes.md")
+            .filter(|e| matches!(e.entry_type, NormalizedEntryType::ToolUse { .. }))
+            .map(tool_status)
+            .collect();
+        assert_eq!(statuses, [ToolStatus::Success, ToolStatus::Failed]);
 
-    #[tokio::test]
-    async fn mcp_tool_call_errors_fail() {
-        let run = run(&[
-            mcp_begin("a"),
-            mcp_end(
-                "a",
-                json!({ "Ok": { "content": [{ "type": "text", "text": "boom" }], "isError": true } }),
-            ),
-            mcp_begin("b"),
-            mcp_end("b", json!({ "Err": "server unavailable" })),
-        ])
-        .await;
-        assert_eq!(run.entries.len(), 2);
-        for entry in &run.entries {
-            assert!(matches!(tool_use(entry).2, ToolStatus::Failed));
-        }
-        let ActionType::Tool { result, .. } = tool_use(&run.entries[1]).1 else {
-            panic!("expected generic tool");
-        };
-        assert_eq!(result.as_ref().unwrap().value, json!("server unavailable"));
-    }
-
-    #[tokio::test]
-    async fn mcp_tool_call_with_non_text_content_is_json() {
-        let run = run(&[
-            mcp_begin("a"),
-            mcp_end(
-                "a",
-                json!({ "Ok": {
-                    "content": [{ "type": "image", "data": "AAAA", "mimeType": "image/png" }],
-                    "structuredContent": { "count": 2 }
-                } }),
-            ),
-        ])
-        .await;
-        let ActionType::Tool { result, .. } = tool_use(&run.entries[0]).1 else {
-            panic!("expected generic tool");
-        };
-        let result = result.as_ref().unwrap();
-        assert!(matches!(result.r#type, ToolResultValueType::Json));
-        assert_eq!(result.value, json!({ "count": 2 }));
-    }
-
-    #[tokio::test]
-    async fn patch_apply_maps_each_file_and_its_change_kind() {
-        let run = run(&[
-            ev(json!({
-                "type": "patch_apply_begin",
-                "call_id": "patch_1",
-                "turn_id": "t1",
-                "auto_approved": true,
-                "changes": {
-                    format!("{WT}/src/new.rs"): { "type": "add", "content": "fn main() {}\n" },
-                }
-            })),
-            ev(json!({
-                "type": "patch_apply_end",
-                "call_id": "patch_1",
-                "turn_id": "t1",
-                "stdout": "Success",
-                "stderr": "",
-                "success": true,
-            })),
-            ev(json!({
-                "type": "patch_apply_begin",
-                "call_id": "patch_2",
-                "turn_id": "t1",
-                "auto_approved": true,
-                "changes": {
-                    format!("{WT}/old.txt"): { "type": "delete", "content": "bye\n" },
-                }
-            })),
-            ev(json!({
-                "type": "patch_apply_begin",
-                "call_id": "patch_3",
-                "turn_id": "t1",
-                "auto_approved": true,
-                "changes": {
-                    format!("{WT}/a.rs"): {
-                        "type": "update",
-                        "unified_diff": "@@ -1 +1 @@\n-a\n+b\n",
-                        "move_path": format!("{WT}/b.rs"),
-                    },
-                }
-            })),
-            ev(json!({
-                "type": "patch_apply_end",
-                "call_id": "patch_3",
-                "turn_id": "t1",
-                "stdout": "",
-                "stderr": "conflict",
-                "success": false,
-            })),
-        ])
-        .await;
-
-        assert_eq!(run.entries.len(), 3);
-
-        let (tool_name, action, status) = tool_use(&run.entries[0]);
-        assert_eq!(tool_name, "edit");
-        assert!(matches!(status, ToolStatus::Success));
-        assert_eq!(run.entries[0].content, "src/new.rs");
-        assert_eq!(tool_call_id(&run.entries[0]).as_deref(), Some("patch_1"));
-        let ActionType::FileEdit { path, changes } = action else {
-            panic!("expected file edit");
-        };
-        assert_eq!(path, "src/new.rs");
-        assert!(matches!(
-            changes.as_slice(),
-            [FileChange::Write { content }] if content == "fn main() {}\n"
-        ));
-
-        // No patch_apply_end for patch_2: still in progress.
-        let (_, action, status) = tool_use(&run.entries[1]);
-        assert!(matches!(status, ToolStatus::Created));
-        assert!(matches!(
-            action,
-            ActionType::FileEdit { path, changes }
-                if path == "old.txt" && matches!(changes.as_slice(), [FileChange::Delete])
-        ));
-
-        let (_, action, status) = tool_use(&run.entries[2]);
-        assert!(matches!(status, ToolStatus::Failed));
-        let ActionType::FileEdit { path, changes } = action else {
-            panic!("expected file edit");
-        };
-        assert_eq!(path, "a.rs");
-        match changes.as_slice() {
+        // The commentary and the final answer, each shown once, fully.
+        let messages: Vec<&str> = run
+            .of_type("assistant_message")
+            .iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        assert_eq!(
+            messages,
             [
-                FileChange::Rename { new_path },
-                FileChange::Edit {
-                    unified_diff,
-                    has_line_numbers: true,
-                },
-            ] => {
-                assert_eq!(new_path, "b.rs");
-                assert!(unified_diff.contains("-a\n+b"), "{unified_diff}");
-            }
-            other => panic!("unexpected changes {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn patch_approval_then_apply_reuses_the_same_entry() {
-        let changes = json!({
-            format!("{WT}/lib.rs"): { "type": "add", "content": "x" },
-        });
-        let run = run(&[
-            ev(json!({
-                "type": "apply_patch_approval_request",
-                "call_id": "patch_1",
-                "turn_id": "t1",
-                "changes": changes,
-            })),
-            ev(json!({
-                "type": "patch_apply_begin",
-                "call_id": "patch_1",
-                "turn_id": "t1",
-                "auto_approved": false,
-                "changes": changes,
-            })),
-            ev(json!({
-                "type": "patch_apply_end",
-                "call_id": "patch_1",
-                "turn_id": "t1",
-                "stdout": "",
-                "stderr": "",
-                "success": true,
-            })),
-        ])
-        .await;
-        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
-        assert_eq!(run.versions[&0].len(), 3);
-        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Success));
-    }
-
-    #[tokio::test]
-    async fn web_search_fills_in_query_on_end() {
-        let run = run(&[
-            ev(json!({ "type": "web_search_begin", "call_id": "ws_1" })),
-            ev(json!({ "type": "web_search_end", "call_id": "ws_1", "query": "rust serde flatten" })),
-        ])
-        .await;
-        assert_eq!(run.entries.len(), 1);
-        let first = &run.versions[&0][0];
-        assert_eq!(first.content, "Web search");
-        assert!(matches!(tool_use(first).2, ToolStatus::Created));
-
-        let entry = &run.entries[0];
-        let (tool_name, action, status) = tool_use(entry);
-        assert_eq!(tool_name, "web_search");
-        assert!(matches!(status, ToolStatus::Success));
-        assert!(matches!(action, ActionType::WebFetch { url } if url == "rust serde flatten"));
-        assert_eq!(entry.content, "rust serde flatten");
-    }
-
-    #[tokio::test]
-    async fn view_image_is_a_relative_file_read() {
-        let run = run(&[ev(json!({
-            "type": "view_image_tool_call",
-            "call_id": "img",
-            "path": format!("{WT}/docs/shot.png"),
-        }))])
-        .await;
-        let (tool_name, action, status) = tool_use(&run.entries[0]);
-        assert_eq!(tool_name, "view_image");
-        assert!(matches!(status, ToolStatus::Success));
-        assert!(matches!(action, ActionType::FileRead { path } if path == "docs/shot.png"));
-    }
-
-    #[tokio::test]
-    async fn plan_update_becomes_todo_list() {
-        let run = run(&[
-            ev(json!({
-                "type": "plan_update",
-                "explanation": "  Fixing the parser  ",
-                "plan": [
-                    { "step": "Write test", "status": "completed" },
-                    { "step": "Fix bug", "status": "in_progress" },
-                    { "step": "Ship", "status": "pending" }
-                ]
-            })),
-            ev(json!({
-                "type": "plan_update",
-                "plan": [{ "step": "Only step", "status": "pending" }]
-            })),
-            ev(json!({ "type": "plan_update", "explanation": "   ", "plan": [] })),
-        ])
-        .await;
-
-        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
-        assert_eq!(
-            contents,
-            vec![
-                "Fixing the parser",
-                "Plan updated (1 steps)",
-                "Plan updated"
-            ]
-        );
-        let (tool_name, action, _) = tool_use(&run.entries[0]);
-        assert_eq!(tool_name, "plan");
-        let ActionType::TodoManagement { todos, operation } = action else {
-            panic!("expected todo management");
-        };
-        assert_eq!(operation, "update");
-        let todos: Vec<_> = todos
-            .iter()
-            .map(|t| (t.content.as_str(), t.status.as_str()))
-            .collect();
-        assert_eq!(
-            todos,
-            vec![
-                ("Write test", "completed"),
-                ("Fix bug", "in_progress"),
-                ("Ship", "pending")
+                "I\u{2019}ll inspect the workspace instructions and current files, then make both edits with `apply_patch`.",
+                "Updated `hello.txt` to \u{201c}hello world\u{201d} and added `notes.md` with one line."
             ]
         );
     }
 
     #[tokio::test]
-    async fn warnings_errors_and_background_events() {
+    async fn streamed_text_settles_on_the_completed_item() {
         let run = run(&[
-            ev(json!({ "type": "warning", "message": "slow down" })),
-            ev(json!({ "type": "error", "message": "quota exceeded" })),
-            ev(json!({ "type": "stream_error", "message": "reconnecting" })),
-            ev(json!({ "type": "background_event", "message": "indexing" })),
-            ev(json!({ "type": "context_compacted" })),
+            started(json!({ "type": "reasoning", "id": "r1", "summary": [], "content": [] })),
+            delta("item/reasoning/summaryTextDelta", "r1", "**Plan**"),
+            notification("item/reasoning/summaryPartAdded", json!({ "itemId": "r1" })),
+            delta("item/reasoning/summaryTextDelta", "r1", "look first"),
+            completed(
+                json!({ "type": "reasoning", "id": "r1", "summary": ["**Plan**", "look first"], "content": [] }),
+            ),
+            started(json!({ "type": "agentMessage", "id": "m1", "text": "" })),
+            delta("item/agentMessage/delta", "m1", "Hel"),
+            delta("item/agentMessage/delta", "m1", "lo"),
+            completed(json!({ "type": "agentMessage", "id": "m1", "text": "Hello." })),
+            // Empty items leave nothing behind.
+            started(json!({ "type": "agentMessage", "id": "m2", "text": "" })),
+            completed(json!({ "type": "agentMessage", "id": "m2", "text": "" })),
+            completed(json!({ "type": "reasoning", "id": "r2", "summary": [], "content": [] })),
         ])
         .await;
-        let got: Vec<_> = run
+        let got: Vec<(String, String)> = run
             .entries
             .iter()
             .map(|e| (entry_kind(e), e.content.clone()))
             .collect();
-        assert_eq!(got.len(), 5, "{got:?}");
-        assert_eq!(got[0], ("error_message".into(), "slow down".into()));
-        assert_eq!(got[1].0, "error_message");
+        assert_eq!(
+            got,
+            [
+                ("thinking".into(), "**Plan**\n\nlook first".into()),
+                ("assistant_message".into(), "Hello.".into()),
+            ]
+        );
+        // The message streamed into one entry.
+        let streamed: Vec<&str> = run.versions[&1]
+            .iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        assert_eq!(streamed, ["Hel", "Hello", "Hello."]);
+    }
+
+    #[tokio::test]
+    async fn raw_reasoning_is_shown_only_without_a_summary() {
+        let run = run(&[
+            delta("item/reasoning/textDelta", "r1", "raw thoughts"),
+            completed(
+                json!({ "type": "reasoning", "id": "r1", "summary": [], "content": ["raw thoughts"] }),
+            ),
+        ])
+        .await;
+        assert_eq!(run.of_type("thinking")[0].content, "raw thoughts");
+    }
+
+    #[tokio::test]
+    async fn command_output_streams_and_declines_are_denied() {
+        let cmd = |status: &str, exit: Value| {
+            json!({ "type": "commandExecution", "id": "c1", "command": "/bin/zsh -lc 'ls -la'",
+                    "commandActions": [], "status": status, "aggregatedOutput": null, "exitCode": exit })
+        };
+        let run = run(&[
+            started(cmd("inProgress", Value::Null)),
+            delta("item/commandExecution/outputDelta", "c1", "a\n"),
+            delta("item/commandExecution/outputDelta", "c1", "b\n"),
+            completed(cmd("completed", json!(0))),
+            started(
+                json!({ "type": "commandExecution", "id": "c2", "command": "rm -rf /",
+                            "status": "inProgress" }),
+            ),
+            completed(
+                json!({ "type": "commandExecution", "id": "c2", "command": "rm -rf /",
+                              "status": "declined" }),
+            ),
+        ])
+        .await;
+        let first = &run.entries[0];
+        assert_eq!(first.content, "ls -la");
+        let NormalizedEntryType::ToolUse {
+            action_type: ActionType::CommandRun { result, .. },
+            ..
+        } = &first.entry_type
+        else {
+            unreachable!()
+        };
+        assert_eq!(result.as_ref().unwrap().output.as_deref(), Some("a\nb"));
+        assert_eq!(
+            tool_status(&run.entries[1]),
+            ToolStatus::Denied { reason: None }
+        );
+    }
+
+    #[tokio::test]
+    async fn file_updates_become_diffs_and_renames() {
+        let change = json!({
+            "type": "fileChange", "id": "p1", "status": "completed",
+            "changes": [{
+                "path": format!("{WT}/src/a.rs"),
+                "kind": { "type": "update", "move_path": format!("{WT}/src/b.rs") },
+                "diff": "@@ -1 +1 @@\n-old\n+new\n"
+            }, {
+                "path": format!("{WT}/gone.txt"), "kind": { "type": "delete" }, "diff": "x"
+            }]
+        });
+        let run = run(&[completed(change)]).await;
+        let NormalizedEntryType::ToolUse {
+            action_type: ActionType::FileEdit { path, changes },
+            ..
+        } = &run.entries[0].entry_type
+        else {
+            unreachable!()
+        };
+        assert_eq!(path, "src/a.rs");
+        assert!(matches!(&changes[0], FileChange::Rename { new_path } if new_path == "src/b.rs"));
         assert!(
-            got[1].1.starts_with("Error: quota exceeded"),
-            "{}",
-            got[1].1
+            matches!(&changes[1], FileChange::Edit { unified_diff, .. } if unified_diff.contains("+new"))
         );
-        assert_eq!(got[2].0, "error_message");
-        assert!(got[2].1.starts_with("Stream error: reconnecting"));
-        assert_eq!(
-            got[3],
-            ("system_message".into(), "Background event: indexing".into())
-        );
-        assert_eq!(
-            got[4],
-            ("system_message".into(), "Context compacted".into())
-        );
+        assert_eq!(run.entries[1].content, "gone.txt");
     }
 
     #[tokio::test]
-    async fn token_count_reports_last_turn_usage() {
-        let usage = |total: i64| {
-            json!({
-                "input_tokens": total - 10,
-                "cached_input_tokens": 0,
-                "output_tokens": 10,
-                "reasoning_output_tokens": 0,
-                "total_tokens": total
-            })
+    async fn mcp_tool_calls_and_web_searches() {
+        let mcp = |id: &str, status: &str, result: Value, error: Value| {
+            json!({ "type": "mcpToolCall", "id": id, "server": "vibe_kanban", "tool": "list_tasks",
+                    "arguments": { "project_id": "p" }, "status": status, "result": result, "error": error })
         };
         let run = run(&[
-            ev(json!({ "type": "token_count", "info": null, "rate_limits": null })),
-            ev(json!({
-                "type": "token_count",
-                "info": {
-                    "total_token_usage": usage(90_000),
-                    "last_token_usage": usage(12_345),
-                    "model_context_window": 272_000
-                },
-                "rate_limits": null
-            })),
+            started(mcp("m1", "inProgress", Value::Null, Value::Null)),
+            completed(mcp(
+                "m1",
+                "completed",
+                json!({ "content": [{ "type": "text", "text": "a" }, { "type": "text", "text": "b" }] }),
+                Value::Null,
+            )),
+            completed(mcp("m2", "failed", Value::Null, json!({ "message": "boom" }))),
+            started(json!({ "type": "webSearch", "id": "w1", "query": "" })),
+            completed(json!({ "type": "webSearch", "id": "w1", "query": "rust 2026" })),
         ])
         .await;
-        assert_eq!(run.entries.len(), 1);
-        let NormalizedEntryType::TokenUsageInfo(info) = &run.entries[0].entry_type else {
-            panic!("expected token usage, got {:?}", run.entries[0]);
+        let tool = |i: usize| match &run.entries[i].entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type: ActionType::Tool { result, .. },
+                status,
+            } => (tool_name.clone(), result.clone().unwrap(), status.clone()),
+            other => panic!("{other:?}"),
         };
-        assert_eq!(info.total_tokens, 12_345);
-        assert_eq!(info.model_context_window, 272_000);
+        let (name, result, status) = tool(0);
+        assert_eq!(name, "mcp:vibe_kanban:list_tasks");
+        assert_eq!(result.value, json!("a\nb"));
+        assert_eq!(status, ToolStatus::Success);
+        let (_, result, status) = tool(1);
+        assert_eq!(result.value, json!("boom"));
+        assert_eq!(status, ToolStatus::Failed);
+
+        assert_eq!(run.entries[2].content, "rust 2026");
+        assert_eq!(tool_status(&run.entries[2]), ToolStatus::Success);
+        assert_eq!(run.entries.len(), 3);
     }
 
     #[tokio::test]
-    async fn session_configured_event_records_session_and_model() {
-        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        let run = run(&[ev(json!({
-            "type": "session_configured",
-            "session_id": session_id,
-            "model": "gpt-5-codex",
-            "model_provider_id": "openai",
-            "approval_policy": "on-request",
-            "sandbox_policy": { "type": "read-only" },
-            "cwd": WT,
-            "reasoning_effort": "high",
-            "history_log_id": 0,
-            "history_entry_count": 0,
-            "rollout_path": "/tmp/rollout.jsonl"
-        }))])
-        .await;
-        assert_eq!(run.session_ids, vec![session_id.to_string()]);
-        assert_eq!(run.entries.len(), 1);
-        assert_eq!(
-            run.entries[0].content,
-            "model: gpt-5-codex  reasoning effort: high"
-        );
-    }
-
-    #[tokio::test]
-    async fn session_configured_server_notification_records_session() {
-        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        let run = run(&[json!({
-            "method": "sessionConfigured",
-            "params": {
-                "sessionId": session_id,
-                "model": "gpt-5",
-                "reasoningEffort": null,
-                "historyLogId": 1,
-                "historyEntryCount": 2,
-                "initialMessages": null,
-                "rolloutPath": "/tmp/rollout.jsonl"
-            }
-        })
-        .to_string()])
-        .await;
-        assert_eq!(run.session_ids, vec![session_id.to_string()]);
-        assert_eq!(run.entries.len(), 1);
-        assert_eq!(run.entries[0].content, "model: gpt-5");
-    }
-
-    #[tokio::test]
-    async fn truncated_session_configured_line_still_yields_session_id() {
-        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        // Cut off mid-way, as happens when the line holds a long history.
-        let line = format!(
-            r#"{{"method":"sessionConfigured","params":{{"sessionId":"{session_id}","model":"gpt-5","initialMessages":[{{"type":"user_mess"#
-        );
+    async fn plans_errors_and_failed_turns() {
         let run = run(&[
-            line,
-            r#"{"method":"sessionConfigured","params":{"sessionId":"not-a-uuid"#.to_string(),
+            notification(
+                "turn/plan/updated",
+                json!({ "explanation": null, "plan": [
+                    { "step": "read", "status": "completed" },
+                    { "step": "write", "status": "inProgress" }
+                ]}),
+            ),
+            notification(
+                "error",
+                json!({ "error": { "message": "overloaded" }, "willRetry": true }),
+            ),
+            notification(
+                "error",
+                json!({ "error": { "message": "quota exceeded" }, "willRetry": false }),
+            ),
+            // Already reported by the error above: not repeated.
+            notification(
+                "turn/completed",
+                json!({ "turn": { "id": "u", "status": "failed", "error": { "message": "quota exceeded" } } }),
+            ),
+            notification(
+                "turn/completed",
+                json!({ "turn": { "id": "v", "status": "failed", "error": { "message": "network down" } } }),
+            ),
         ])
         .await;
-        assert_eq!(run.session_ids, vec![session_id.to_string()]);
-        assert!(run.entries.is_empty());
+        let NormalizedEntryType::ToolUse {
+            action_type: ActionType::TodoManagement { todos, .. },
+            ..
+        } = &run.entries[0].entry_type
+        else {
+            unreachable!()
+        };
+        let statuses: Vec<&str> = todos.iter().map(|t| t.status.as_str()).collect();
+        assert_eq!(statuses, ["completed", "in_progress"]);
+        assert_eq!(run.entries[0].content, "Plan updated (2 steps)");
+
+        let errors: Vec<&str> = run
+            .of_type("error_message")
+            .iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                "Stream error (retrying): overloaded",
+                "Error: quota exceeded",
+                "Error: network down"
+            ]
+        );
     }
 
     #[tokio::test]
-    async fn new_conversation_response_takes_session_id_from_rollout_path() {
-        let run = run(&[json!({
-            "id": 1,
-            "result": {
-                "conversationId": "0199a213-81c0-7800-8aa1-bbab2a035a53",
-                "model": "gpt-5-codex",
-                "reasoningEffort": "low",
-                "rolloutPath": "/home/u/.codex/sessions/2025/10/01/rollout-2025-10-01T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a54.jsonl"
-            }
+    async fn questions_get_a_card_under_the_item_id() {
+        let request = json!({
+            "id": 7,
+            "method": "item/tool/requestUserInput",
+            "params": { "threadId": "t", "turnId": "u", "itemId": "q1", "isBlocking": true,
+                "questions": [{ "id": "db", "header": "Storage", "question": "Which database?",
+                    "isOther": true, "isSecret": false,
+                    "options": [{ "label": "Postgres", "description": "" }] }] }
         })
-        .to_string()])
-        .await;
-        assert_eq!(
-            run.session_ids,
-            vec!["0199a213-81c0-7800-8aa1-bbab2a035a54".to_string()]
-        );
-        assert_eq!(
-            run.entries[0].content,
-            "model: gpt-5-codex  reasoning effort: low"
-        );
+        .to_string();
+        let run = run(&[request]).await;
+        let question = &run.entries[0];
+        assert_eq!(question.content, "Which database?");
+        assert_eq!(call_id(question), "q1");
+        let NormalizedEntryType::ToolUse {
+            action_type: ActionType::UserQuestion { questions },
+            status,
+            ..
+        } = &question.entry_type
+        else {
+            unreachable!()
+        };
+        assert_eq!(*status, ToolStatus::Created);
+        assert_eq!(questions[0].header, "Storage");
+        assert_eq!(questions[0].options[0].label, "Postgres");
     }
 
     #[tokio::test]
-    async fn vk_written_errors_and_approvals() {
+    async fn reviews_compaction_vk_lines_and_unknown_items() {
         let run = run(&[
-            Error::launch_error("codex not found".into()).raw(),
-            Error::auth_required("run codex login".into()).raw(),
+            completed(json!({ "type": "agentMessage", "id": "m", "text": "No issues found." })),
+            // The same review again, as Codex 0.180 sends it: not repeated.
+            completed(
+                json!({ "type": "exitedReviewMode", "id": "y", "review": "No issues found.\n" }),
+            ),
+            completed(json!({ "type": "exitedReviewMode", "id": "x", "review": "Looks good." })),
+            completed(json!({ "type": "contextCompaction", "id": "c" })),
+            completed(json!({ "type": "subAgentActivity", "id": "s", "whatever": 1 })),
+            completed(json!({ "type": "userMessage", "id": "u", "content": [] })),
             Approval::approval_response(
                 "c1".into(),
                 "codex.exec_command".into(),
                 ApprovalStatus::Denied {
-                    reason: Some("  not that one  ".into()),
+                    reason: Some("use rg".into()),
                 },
             )
             .raw(),
-            Approval::approval_response(
-                "c2".into(),
-                "codex.apply_patch".into(),
-                ApprovalStatus::Denied { reason: None },
-            )
-            .raw(),
-            Approval::approval_response("c3".into(), "x".into(), ApprovalStatus::Approved).raw(),
-            Approval::approval_response("c4".into(), "x".into(), ApprovalStatus::Pending).raw(),
-            Approval::approval_response(
-                "c5".into(),
-                "custom_tool".into(),
-                ApprovalStatus::TimedOut,
-            )
-            .raw(),
-        ])
-        .await;
-
-        assert_eq!(run.entries.len(), 5, "{:#?}", run.entries);
-        assert!(matches!(
-            run.entries[0].entry_type,
-            NormalizedEntryType::ErrorMessage {
-                error_type: NormalizedEntryError::Other
-            }
-        ));
-        assert_eq!(run.entries[0].content, "codex not found");
-        assert!(matches!(
-            run.entries[1].entry_type,
-            NormalizedEntryType::ErrorMessage {
-                error_type: NormalizedEntryError::SetupRequired
-            }
-        ));
-        assert!(matches!(
-            &run.entries[2].entry_type,
-            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "Exec Command"
-        ));
-        assert_eq!(run.entries[2].content, "not that one");
-        assert!(matches!(
-            &run.entries[3].entry_type,
-            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "Edit"
-        ));
-        assert_eq!(run.entries[3].content, "User denied this tool use request");
-        assert_eq!(
-            run.entries[4].content,
-            "Approval timed out for tool custom_tool"
-        );
-    }
-
-    #[tokio::test]
-    async fn malformed_and_unknown_lines_are_skipped() {
-        let run = run(&[
+            Error::auth_required("log in".into()).raw(),
             "not json at all".to_string(),
-            "{}".to_string(),
-            r#"{"method":"codex/event/agent_message","params":{"msg":{"type":"agent_message""#
-                .to_string(),
-            json!({ "method": "account/updated", "params": {} }).to_string(),
-            json!({ "method": "codex/event/x", "params": { "msg": { "type": "brand_new_event" } } })
-                .to_string(),
-            json!({ "method": "codex/event/x", "params": { "no_msg": true } }).to_string(),
-            ev(json!({ "type": "turn_started", "model_context_window": 1000 })),
-            ev(json!({ "type": "agent_message", "message": "still here" })),
         ])
         .await;
-        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
-        assert_eq!(run.entries[0].content, "still here");
-    }
-
-    #[tokio::test]
-    async fn stderr_is_normalized_inline_as_error() {
-        let store = Arc::new(MsgStore::new());
-        store.push_stdout(format!(
-            "{}\n",
-            ev(json!({ "type": "agent_message", "message": "before" }))
-        ));
-        store.push_stderr("\u{1b}[31mpanic: oh no\u{1b}[0m\n");
-        store.push_finished();
-        let run = crate::logs::utils::test_support::run_normalizer_on(store, |s| {
-            normalize_logs(s, Path::new(WT))
-        })
-        .await;
-        let got: Vec<_> = run
+        let got: Vec<(String, String)> = run
             .entries
             .iter()
-            .map(|e| (entry_kind(e), e.content.trim().to_string()))
+            .map(|e| (entry_kind(e), e.content.clone()))
             .collect();
         assert_eq!(
             got,
-            vec![
-                ("assistant_message".into(), "before".into()),
-                ("error_message".into(), "panic: oh no".into()),
+            [
+                ("assistant_message".into(), "No issues found.".into()),
+                ("assistant_message".into(), "Looks good.".into()),
+                ("system_message".into(), "Context compacted".into()),
+                ("user_feedback".into(), "use rg".into()),
+                ("error_message".into(), "log in".into()),
             ]
         );
     }
 
     #[test]
-    fn build_command_output_sections() {
-        let cases: &[(Option<&str>, Option<&str>, Option<&str>)] = &[
-            (None, None, None),
-            (Some("  \n"), Some(""), None),
-            (Some(" out \n"), None, Some("stdout:\nout")),
-            (None, Some("err\n"), Some("stderr:\nerr")),
-            (Some("o"), Some("e"), Some("stdout:\no\n\nstderr:\ne")),
-        ];
-        for (stdout, stderr, expected) in cases {
-            assert_eq!(
-                build_command_output(*stdout, *stderr).as_deref(),
-                *expected,
-                "stdout={stdout:?} stderr={stderr:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn todo_status_strings() {
-        assert_eq!(format_todo_status(&StepStatus::Pending), "pending");
-        assert_eq!(format_todo_status(&StepStatus::InProgress), "in_progress");
-        assert_eq!(format_todo_status(&StepStatus::Completed), "completed");
-    }
-
-    #[test]
-    fn approval_display_tool_names() {
-        let name = |tool: &str| {
-            Approval::approval_response("c".into(), tool.into(), ApprovalStatus::Approved)
-                .display_tool_name()
+    fn display_command_unwraps_shell_wrappers() {
+        use super::super::protocol::CommandAction;
+        let action = |c: &str| CommandAction {
+            command: Some(c.to_string()),
         };
-        assert_eq!(name("codex.exec_command"), "Exec Command");
-        assert_eq!(name("codex.apply_patch"), "Edit");
-        assert_eq!(name("mcp.foo"), "mcp.foo");
-    }
-
-    #[test]
-    fn file_changes_outside_worktree_keep_absolute_path() {
-        let mut changes = HashMap::new();
-        changes.insert(
-            PathBuf::from("/elsewhere/x.txt"),
-            CodexProtoFileChange::Add {
-                content: "x".into(),
-            },
+        assert_eq!(
+            display_command(r#"/bin/bash -lc "ls""#, &[action("ls")]),
+            "ls"
         );
-        let normalized = normalize_file_changes(WT, &changes);
-        assert_eq!(normalized.len(), 1);
-        assert_eq!(normalized[0].0, "/elsewhere/x.txt");
+        assert_eq!(
+            display_command(r#"/bin/bash -lc "cd a && make""#, &[]),
+            "cd a && make"
+        );
+        // Several parsed actions: fall back to unwrapping the script.
+        assert_eq!(
+            display_command("/bin/zsh -lc 'a | b'", &[action("a"), action("b")]),
+            "a | b"
+        );
+        assert_eq!(display_command("git status", &[]), "git status");
     }
 }

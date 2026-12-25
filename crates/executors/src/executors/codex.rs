@@ -2,7 +2,7 @@ pub mod client;
 pub mod jsonrpc;
 pub mod model_list;
 pub mod normalize_logs;
-pub mod review;
+pub mod protocol;
 pub mod session;
 pub mod slash_commands;
 use std::{
@@ -26,10 +26,6 @@ pub fn codex_home() -> Option<PathBuf> {
 }
 
 use async_trait::async_trait;
-use codex_app_server_protocol::{NewConversationParams, ReviewTarget};
-use codex_protocol::{
-    config_types::SandboxMode as CodexSandboxMode, protocol::AskForApproval as CodexAskForApproval,
-};
 use command_group::AsyncCommandGroup;
 use derivative::Derivative;
 use schemars::JsonSchema;
@@ -44,7 +40,10 @@ use self::{
     client::{AppServerClient, LogWriter},
     jsonrpc::{ExitSignalSender, JsonRpcPeer},
     normalize_logs::{Error, normalize_logs},
-    session::SessionHandler,
+    protocol::{
+        ApprovalPolicy as CodexApprovalPolicy, ReviewTarget, SandboxMode as CodexSandboxMode,
+        ThreadSettings,
+    },
 };
 use crate::{
     approvals::ExecutorApprovalService,
@@ -73,8 +72,7 @@ pub enum SandboxMode {
 ///
 /// - `UnlessTrusted`: Read-only commands are auto-approved. Everything else will
 ///   ask the user to approve.
-/// - `OnFailure`: All commands run in a restricted sandbox initially. If a
-///   command fails, the user is asked to approve execution without the sandbox.
+/// - `OnFailure`: Codex no longer offers this; it behaves as `OnRequest`.
 /// - `OnRequest`: The model decides when to ask the user for approval.
 /// - `Never`: Commands never ask for approval. Commands that fail in the
 ///   restricted sandbox are not retried.
@@ -97,6 +95,8 @@ pub enum ReasoningEffort {
     Medium,
     High,
     Xhigh,
+    Max,
+    Ultra,
 }
 
 /// Model reasoning summary style
@@ -282,7 +282,9 @@ impl StandardCodingAgentExecutor for Codex {
             Some("medium") => Some(ReasoningEffort::Medium),
             Some("high") => Some(ReasoningEffort::High),
             Some("xhigh") => Some(ReasoningEffort::Xhigh),
-            // `none`/`minimal` appear in the protocol enum but aren't accepted
+            Some("max") => Some(ReasoningEffort::Max),
+            Some("ultra") => Some(ReasoningEffort::Ultra),
+            // Anything else (`none`, `minimal`, `persistent`) isn't accepted
             // by this executor's config, so skip those combinations.
             Some(_) => return None,
             None => None,
@@ -315,7 +317,7 @@ impl StandardCodingAgentExecutor for Codex {
 
 impl Codex {
     pub fn base_command() -> &'static str {
-        "npx -y @openai/codex@0.86.0"
+        "npx -y @openai/codex@0.180.0"
     }
 
     fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
@@ -328,41 +330,47 @@ impl Codex {
         apply_overrides(builder, &self.cmd)
     }
 
-    fn build_new_conversation_params(&self, cwd: &Path) -> NewConversationParams {
-        let sandbox = match self.sandbox.as_ref() {
-            None | Some(SandboxMode::Auto) => Some(CodexSandboxMode::WorkspaceWrite), // match the Auto preset in codex
-            Some(SandboxMode::ReadOnly) => Some(CodexSandboxMode::ReadOnly),
-            Some(SandboxMode::WorkspaceWrite) => Some(CodexSandboxMode::WorkspaceWrite),
-            Some(SandboxMode::DangerFullAccess) => Some(CodexSandboxMode::DangerFullAccess),
-        };
+    fn sandbox_mode(&self) -> CodexSandboxMode {
+        match self.sandbox.as_ref() {
+            // match the Auto preset in codex
+            None | Some(SandboxMode::Auto) => CodexSandboxMode::WorkspaceWrite,
+            Some(SandboxMode::ReadOnly) => CodexSandboxMode::ReadOnly,
+            Some(SandboxMode::WorkspaceWrite) => CodexSandboxMode::WorkspaceWrite,
+            Some(SandboxMode::DangerFullAccess) => CodexSandboxMode::DangerFullAccess,
+        }
+    }
 
-        let approval_policy = match self.ask_for_approval.as_ref() {
+    fn approval_policy(&self) -> Option<CodexApprovalPolicy> {
+        match self.ask_for_approval.as_ref() {
+            // match the Auto preset in codex
             None if matches!(self.sandbox.as_ref(), None | Some(SandboxMode::Auto)) => {
-                // match the Auto preset in codex
-                Some(CodexAskForApproval::OnRequest)
+                Some(CodexApprovalPolicy::OnRequest)
             }
             None => None,
-            Some(AskForApproval::UnlessTrusted) => Some(CodexAskForApproval::UnlessTrusted),
-            Some(AskForApproval::OnFailure) => Some(CodexAskForApproval::OnFailure),
-            Some(AskForApproval::OnRequest) => Some(CodexAskForApproval::OnRequest),
-            Some(AskForApproval::Never) => Some(CodexAskForApproval::Never),
-        };
+            Some(AskForApproval::UnlessTrusted) => Some(CodexApprovalPolicy::Untrusted),
+            // Codex dropped on-failure; on-request is the nearest policy left.
+            Some(AskForApproval::OnFailure) | Some(AskForApproval::OnRequest) => {
+                Some(CodexApprovalPolicy::OnRequest)
+            }
+            Some(AskForApproval::Never) => Some(CodexApprovalPolicy::Never),
+        }
+    }
 
-        NewConversationParams {
+    fn thread_settings(&self, cwd: &Path) -> ThreadSettings {
+        ThreadSettings {
             model: self.model.clone(),
-            profile: self.profile.clone(),
+            model_provider: self.model_provider.clone(),
             cwd: Some(cwd.to_string_lossy().to_string()),
-            approval_policy,
-            sandbox,
+            approval_policy: self.approval_policy(),
+            sandbox: Some(self.sandbox_mode()),
             config: self.build_config_overrides(),
             base_instructions: self.base_instructions.clone(),
-            include_apply_patch_tool: self.include_apply_patch_tool,
-            model_provider: self.model_provider.clone(),
-            compact_prompt: self.compact_prompt.clone(),
             developer_instructions: self.developer_instructions.clone(),
         }
     }
 
+    /// Settings that `thread/start` has no parameter for, as `config.toml`
+    /// keys.
     fn build_config_overrides(&self) -> Option<HashMap<String, Value>> {
         let mut overrides = HashMap::new();
 
@@ -389,6 +397,18 @@ impl Codex {
             );
         }
 
+        if let Some(profile) = &self.profile {
+            overrides.insert("profile".to_string(), Value::String(profile.clone()));
+        }
+
+        if let Some(include) = self.include_apply_patch_tool {
+            overrides.insert("include_apply_patch_tool".to_string(), Value::Bool(include));
+        }
+
+        if let Some(prompt) = &self.compact_prompt {
+            overrides.insert("compact_prompt".to_string(), Value::String(prompt.clone()));
+        }
+
         if overrides.is_empty() {
             None
         } else {
@@ -404,7 +424,7 @@ impl Codex {
         resume_session: Option<&str>,
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
-        let params = self.build_new_conversation_params(current_dir);
+        let settings = self.thread_settings(current_dir);
         let resume_session = resume_session.map(|s| s.to_string());
 
         self.spawn_app_server(
@@ -412,64 +432,42 @@ impl Codex {
             command_parts,
             env,
             move |client, _| async move {
+                let thread_id = Self::open_thread(&client, settings, resume_session).await?;
                 match action {
                     CodexSessionAction::Chat { prompt } => {
-                        Self::launch_codex_agent(params, resume_session, prompt, client).await
+                        client.start_turn(&thread_id, prompt).await?;
                     }
                     CodexSessionAction::Review { target } => {
-                        review::launch_codex_review(params, resume_session, target, client).await
+                        client.start_review(&thread_id, target).await?;
                     }
                 }
+                Ok(())
             },
         )
         .await
     }
 
-    async fn launch_codex_agent(
-        conversation_params: NewConversationParams,
+    /// Check Codex is logged in, then start a thread, or fork the previous
+    /// run's thread for a follow-up. Returns the thread to work in.
+    pub(crate) async fn open_thread(
+        client: &AppServerClient,
+        settings: ThreadSettings,
         resume_session: Option<String>,
-        combined_prompt: String,
-        client: Arc<AppServerClient>,
-    ) -> Result<(), ExecutorError> {
+    ) -> Result<String, ExecutorError> {
         let auth_status = client.get_auth_status().await?;
-        if auth_status.requires_openai_auth.unwrap_or(true) && auth_status.auth_method.is_none() {
+        if !auth_status.is_authenticated() {
             return Err(ExecutorError::AuthRequired(
                 "Codex authentication required".to_string(),
             ));
         }
-        match resume_session {
-            None => {
-                let params = conversation_params;
-                let response = client.new_conversation(params).await?;
-                let conversation_id = response.conversation_id;
-                client.register_session(&conversation_id).await?;
-                client.add_conversation_listener(conversation_id).await?;
-                client
-                    .send_user_message(conversation_id, combined_prompt)
-                    .await?;
-            }
-            Some(session_id) => {
-                let (rollout_path, _forked_session_id) =
-                    SessionHandler::fork_rollout_file(&session_id)
-                        .map_err(|e| ExecutorError::FollowUpNotSupported(e.to_string()))?;
-                let overrides = conversation_params;
-                let response = client
-                    .resume_conversation(rollout_path.clone(), overrides)
-                    .await?;
-                tracing::debug!(
-                    "resuming session using rollout file {}, response {:?}",
-                    rollout_path.display(),
-                    response
-                );
-                let conversation_id = response.conversation_id;
-                client.register_session(&conversation_id).await?;
-                client.add_conversation_listener(conversation_id).await?;
-                client
-                    .send_user_message(conversation_id, combined_prompt)
-                    .await?;
-            }
-        }
-        Ok(())
+        let response = match resume_session {
+            None => client.start_thread(settings).await?,
+            Some(session_id) => client
+                .fork_thread(&session_id, settings)
+                .await
+                .map_err(|e| ExecutorError::FollowUpNotSupported(e.to_string()))?,
+        };
+        Ok(response.thread.id)
     }
 
     /// Common boilerplate for spawning a Codex app server process
@@ -594,5 +592,110 @@ impl Codex {
             exit_signal: Some(exit_signal_rx),
             cancel: Some(cancel),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn codex(value: Value) -> Codex {
+        serde_json::from_value(value).expect("codex config")
+    }
+
+    #[test]
+    fn default_settings_match_codex_auto_preset() {
+        let settings = codex(json!({})).thread_settings(Path::new("/tmp/wt"));
+        assert_eq!(settings.sandbox, Some(CodexSandboxMode::WorkspaceWrite));
+        assert_eq!(
+            settings.approval_policy,
+            Some(CodexApprovalPolicy::OnRequest)
+        );
+        assert_eq!(settings.cwd.as_deref(), Some("/tmp/wt"));
+        assert!(settings.config.is_none());
+        assert!(settings.model.is_none());
+    }
+
+    #[test]
+    fn approval_policies_map_to_codex_v2() {
+        let policy = |ask: &str| {
+            codex(json!({ "sandbox": "workspace-write", "ask_for_approval": ask }))
+                .approval_policy()
+        };
+        assert_eq!(
+            policy("unless-trusted"),
+            Some(CodexApprovalPolicy::Untrusted)
+        );
+        // Codex v2 has no on-failure.
+        assert_eq!(policy("on-failure"), Some(CodexApprovalPolicy::OnRequest));
+        assert_eq!(policy("on-request"), Some(CodexApprovalPolicy::OnRequest));
+        assert_eq!(policy("never"), Some(CodexApprovalPolicy::Never));
+        // An explicit sandbox without a policy leaves the policy to Codex.
+        assert_eq!(
+            codex(json!({ "sandbox": "danger-full-access" })).approval_policy(),
+            None
+        );
+    }
+
+    #[test]
+    fn settings_without_a_thread_parameter_go_into_config() {
+        let settings = codex(json!({
+            "model": "gpt-6-luna",
+            "model_reasoning_effort": "max",
+            "model_reasoning_summary": "detailed",
+            "model_reasoning_summary_format": "none",
+            "profile": "work",
+            "include_apply_patch_tool": true,
+            "compact_prompt": "keep decisions"
+        }))
+        .thread_settings(Path::new("/tmp/wt"));
+        assert_eq!(settings.model.as_deref(), Some("gpt-6-luna"));
+        let config = settings.config.expect("config overrides");
+        assert_eq!(config["model_reasoning_effort"], json!("max"));
+        assert_eq!(config["model_reasoning_summary"], json!("detailed"));
+        assert!(!config.contains_key("model_reasoning_summary_format"));
+        assert_eq!(config["profile"], json!("work"));
+        assert_eq!(config["include_apply_patch_tool"], json!(true));
+        assert_eq!(config["compact_prompt"], json!("keep decisions"));
+    }
+
+    #[test]
+    fn thread_settings_serialize_as_codex_expects() {
+        let settings = codex(json!({ "sandbox": "read-only", "ask_for_approval": "never" }))
+            .thread_settings(Path::new("/tmp/wt"));
+        let wire = serde_json::to_value(protocol::ThreadForkParams {
+            thread_id: "t1".to_string(),
+            settings,
+            exclude_turns: true,
+        })
+        .unwrap();
+        assert_eq!(
+            wire,
+            json!({
+                "threadId": "t1",
+                "cwd": "/tmp/wt",
+                "approvalPolicy": "never",
+                "sandbox": "read-only",
+                "excludeTurns": true
+            })
+        );
+    }
+
+    #[test]
+    fn discovered_efforts_become_variants_unless_unsupported() {
+        let base = codex(json!({}));
+        let model = DiscoveredModel::from_id("gpt-6.3-astra");
+        let effort = |level: Option<&str>| match base.config_for_model(&model, level) {
+            Some(CodingAgent::Codex(c)) => Some(c.model_reasoning_effort),
+            Some(_) => unreachable!(),
+            None => None,
+        };
+        assert_eq!(effort(None), Some(None));
+        assert_eq!(effort(Some("max")), Some(Some(ReasoningEffort::Max)));
+        assert_eq!(effort(Some("ultra")), Some(Some(ReasoningEffort::Ultra)));
+        assert_eq!(effort(Some("persistent")), None);
+        assert_eq!(effort(Some("minimal")), None);
     }
 }

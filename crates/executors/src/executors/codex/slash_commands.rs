@@ -1,22 +1,13 @@
 use std::path::Path;
 
-use codex_app_server_protocol::JSONRPCNotification;
-use codex_core::{
-    AuthManager, RolloutRecorder, ThreadManager,
-    config::{Config, ConfigOverrides},
-    protocol::{
-        AgentMessageEvent, ErrorEvent, Event, EventMsg, Op as CoreOp, RolloutItem, SessionSource,
-        TokenUsageInfo, TurnContextItem,
-    },
-};
-use codex_protocol::{
-    config_types::SandboxMode as CodexSandboxMode, protocol::AskForApproval as CodexAskForApproval,
-};
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::{
-    AskForApproval, Codex, SandboxMode,
+    Codex,
     client::{AppServerClient, LogWriter},
+    normalize_logs::StaticReply,
+    protocol::{McpAuthStatus, McpServerStatus},
     session::SessionHandler,
 };
 use crate::{
@@ -66,56 +57,41 @@ impl Codex {
         session_id: Option<&str>,
         env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
-        if let Some(command) = CodexSlashCommand::parse(prompt) {
-            return match command {
-                CodexSlashCommand::Init => {
-                    let init_target = current_dir.join(DEFAULT_PROJECT_DOC_FILENAME);
-                    if init_target.exists() {
-                        let message = format!(
-                            "`{DEFAULT_PROJECT_DOC_FILENAME}` already exists. Skipping `/init` to avoid overwriting it."
-                        );
-                        self.return_static_reply(current_dir, Ok(message)).await
-                    } else {
-                        self.spawn_agent_with_prompt(
-                            current_dir,
-                            CODEX_INIT_PROMPT,
-                            session_id,
-                            env,
-                        )
-                        .await
-                    }
-                }
-                CodexSlashCommand::Compact { instructions } => match session_id {
-                    Some(session_id) => {
-                        self.perform_compact(current_dir, session_id, instructions, env)
-                            .await
-                    }
-                    None => {
-                        self.return_static_reply(
-                            current_dir,
-                            Ok("_No active session to compact._".to_string()),
-                        )
-                        .await
-                    }
-                },
-                CodexSlashCommand::Status => {
-                    self.return_static_reply(
-                        current_dir,
-                        self.build_status_message(session_id)
-                            .await
-                            .map_err(|err| format!("Status unavailable: {err}")),
-                    )
-                    .await
-                }
-                CodexSlashCommand::Mcp => {
-                    self.handle_app_server_slash_command(current_dir, command, env)
+        let Some(command) = CodexSlashCommand::parse(prompt) else {
+            return self
+                .spawn_agent_with_prompt(current_dir, prompt, session_id, env)
+                .await;
+        };
+        match command {
+            CodexSlashCommand::Init => {
+                if current_dir.join(DEFAULT_PROJECT_DOC_FILENAME).exists() {
+                    let message = format!(
+                        "`{DEFAULT_PROJECT_DOC_FILENAME}` already exists. Skipping `/init` to avoid overwriting it."
+                    );
+                    self.return_static_reply(Ok(message)).await
+                } else {
+                    self.spawn_agent_with_prompt(current_dir, CODEX_INIT_PROMPT, session_id, env)
                         .await
                 }
-            };
+            }
+            CodexSlashCommand::Compact { instructions } => match session_id {
+                Some(session_id) => {
+                    self.spawn_compaction(current_dir, session_id, instructions, env)
+                        .await
+                }
+                None => {
+                    self.return_static_reply(Ok("_No active session to compact._".to_string()))
+                        .await
+                }
+            },
+            CodexSlashCommand::Status => {
+                let message = self
+                    .build_status_message(session_id)
+                    .map_err(|err| format!("Status unavailable: {err}"));
+                self.return_static_reply(message).await
+            }
+            CodexSlashCommand::Mcp => self.spawn_mcp_status(current_dir, env).await,
         }
-
-        self.spawn_agent_with_prompt(current_dir, prompt, session_id, env)
-            .await
     }
 
     async fn spawn_agent_with_prompt(
@@ -129,43 +105,84 @@ impl Codex {
             Some(_) => self.build_command_builder()?.build_follow_up(&[])?,
             None => self.build_command_builder()?.build_initial()?,
         };
-        let prompt = prompt.to_string();
-        let action = super::CodexSessionAction::Chat { prompt };
+        let action = super::CodexSessionAction::Chat {
+            prompt: prompt.to_string(),
+        };
         self.spawn_inner(current_dir, command_parts, action, session_id, env)
             .await
     }
 
-    async fn perform_compact(
+    /// Compact a fork of the session, so the session itself stays as it was
+    /// (like any other follow-up). The run ends with Codex's `turn/completed`.
+    async fn spawn_compaction(
         &self,
         current_dir: &Path,
         session_id: &str,
         instructions: Option<String>,
-        _env: &ExecutionEnv,
+        env: &ExecutionEnv,
     ) -> Result<SpawnedChild, ExecutorError> {
+        let command_parts = self.build_command_builder()?.build_follow_up(&[])?;
+        let mut settings = self.thread_settings(current_dir);
+        if let Some(instructions) = instructions {
+            settings
+                .config
+                .get_or_insert_with(Default::default)
+                .insert("compact_prompt".to_string(), Value::String(instructions));
+        }
+        let session_id = session_id.to_string();
+        self.spawn_app_server(
+            current_dir,
+            command_parts,
+            env,
+            move |client, _| async move {
+                let thread_id = Self::open_thread(&client, settings, Some(session_id)).await?;
+                client.start_compaction(&thread_id).await
+            },
+        )
+        .await
+    }
+
+    async fn spawn_mcp_status(
+        &self,
+        current_dir: &Path,
+        env: &ExecutionEnv,
+    ) -> Result<SpawnedChild, ExecutorError> {
+        let command_parts = self.build_command_builder()?.build_initial()?;
+        self.spawn_app_server(
+            current_dir,
+            command_parts,
+            env,
+            move |client, exit_signal_tx| async move {
+                let message = fetch_mcp_status_message(&client).await?;
+                log_static_reply(client.log_writer(), StaticReply::Message { message }).await?;
+                // No turn runs, so no turn/completed will end the session.
+                exit_signal_tx
+                    .send_exit_signal(ExecutorExitResult::Success)
+                    .await;
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// A run that only writes `message` to the log, without starting Codex.
+    pub async fn return_static_reply(
+        &self,
+        message: Result<String, String>,
+    ) -> Result<SpawnedChild, ExecutorError> {
+        let reply = match message {
+            Ok(message) => StaticReply::Message { message },
+            Err(message) => StaticReply::Failure { message },
+        };
         let (mut spawned, writer) = spawn_local_output_process()?;
         let log_writer = LogWriter::new(writer);
         let (exit_signal_tx, exit_signal_rx) = tokio::sync::oneshot::channel();
 
-        let codex = self.clone();
-        let session_id = session_id.to_string();
-        let current_dir = current_dir.to_path_buf();
         tokio::spawn(async move {
-            let result = codex
-                .compact_inner(&current_dir, &session_id, instructions, &log_writer)
-                .await;
-            let exit_result = match result {
+            let exit_result = match log_static_reply(&log_writer, reply).await {
                 Ok(()) => ExecutorExitResult::Success,
                 Err(err) => {
-                    let message = format!("Compact failed: {err}");
-                    let _ = codex
-                        .log_event(
-                            &log_writer,
-                            EventMsg::Error(ErrorEvent {
-                                message,
-                                codex_error_info: None,
-                            }),
-                        )
-                        .await;
+                    tracing::error!("Failed to emit slash command output: {err}");
                     ExecutorExitResult::Failure
                 }
             };
@@ -176,180 +193,7 @@ impl Codex {
         Ok(spawned)
     }
 
-    async fn compact_inner(
-        &self,
-        current_dir: &Path,
-        session_id: &str,
-        instructions: Option<String>,
-        log_writer: &LogWriter,
-    ) -> Result<(), ExecutorError> {
-        let rollout_path = SessionHandler::find_rollout_file_path(session_id)
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-        let config = self.build_core_config(current_dir, instructions).await?;
-        let auth_manager = AuthManager::shared(
-            config.codex_home.clone(),
-            true,
-            config.cli_auth_credentials_store_mode,
-        );
-        let thread_manager = ThreadManager::new(
-            config.codex_home.clone(),
-            auth_manager.clone(),
-            SessionSource::Exec,
-        );
-        let new_thread = thread_manager
-            .resume_thread_from_rollout(config, rollout_path, auth_manager)
-            .await
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-        let thread = new_thread.thread;
-        thread
-            .submit(CoreOp::Compact)
-            .await
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-
-        loop {
-            let event: Event = thread
-                .next_event()
-                .await
-                .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-            self.log_event(log_writer, event.msg.clone()).await?;
-            if matches!(event.msg, EventMsg::TurnComplete(_)) {
-                break;
-            }
-        }
-
-        let _ = thread.submit(CoreOp::Shutdown).await;
-        while let Ok(event) = thread.next_event().await {
-            if matches!(event.msg, EventMsg::ShutdownComplete) {
-                break;
-            }
-        }
-
-        Ok(())
-    }
-
-    // Handle slash commands that require interaction with the app server
-    async fn handle_app_server_slash_command(
-        &self,
-        current_dir: &Path,
-        command: CodexSlashCommand,
-        env: &ExecutionEnv,
-    ) -> Result<SpawnedChild, ExecutorError> {
-        let command_parts = self.build_command_builder()?.build_initial()?;
-
-        self.spawn_app_server(
-            current_dir,
-            command_parts,
-            env,
-            move |client, exit_signal_tx| async move {
-                match command {
-                    CodexSlashCommand::Mcp => {
-                        let message = fetch_mcp_status_message(&client).await?;
-                        log_event_raw(client.log_writer(), message).await?;
-                    }
-                    _ => {
-                        return Err(ExecutorError::Io(std::io::Error::other(
-                            "Unsupported Codex slash command",
-                        )));
-                    }
-                }
-
-                // singal completion because the app server doesn't produce codex/event/task_complete for these API calls
-                exit_signal_tx
-                    .send_exit_signal(ExecutorExitResult::Success)
-                    .await;
-
-                Ok(())
-            },
-        )
-        .await
-    }
-
-    pub async fn return_static_reply(
-        &self,
-        current_dir: &Path,
-        message: Result<String, String>,
-    ) -> Result<SpawnedChild, ExecutorError> {
-        self.spawn_static_reply_helper(
-            current_dir,
-            vec![match message {
-                Ok(message) => EventMsg::AgentMessage(AgentMessageEvent { message }),
-                Err(message) => EventMsg::Error(ErrorEvent {
-                    message,
-                    codex_error_info: None,
-                }),
-            }],
-        )
-        .await
-    }
-
-    // Helper to spawn a process whose sole purpose is to channel back a static reply
-    pub async fn spawn_static_reply_helper(
-        &self,
-        _current_dir: &Path,
-        events: Vec<EventMsg>,
-    ) -> Result<SpawnedChild, ExecutorError> {
-        let (mut spawned, writer) = spawn_local_output_process()?;
-        let log_writer = LogWriter::new(writer);
-        let (exit_signal_tx, exit_signal_rx) = tokio::sync::oneshot::channel();
-
-        tokio::spawn(async move {
-            let mut exit_result = ExecutorExitResult::Success;
-            for event in events {
-                if let Err(err) = log_event_notification(&log_writer, event).await {
-                    tracing::error!("Failed to emit slash command output: {err}");
-                    exit_result = ExecutorExitResult::Failure;
-                    break;
-                }
-            }
-            let _ = exit_signal_tx.send(exit_result);
-        });
-
-        spawned.exit_signal = Some(exit_signal_rx);
-        Ok(spawned)
-    }
-
-    pub async fn build_core_config(
-        &self,
-        current_dir: &Path,
-        compact_prompt_override: Option<String>,
-    ) -> Result<Config, ExecutorError> {
-        let approval_policy = match self.ask_for_approval.as_ref() {
-            Some(policy) => Some(Self::map_ask_for_approval(policy)),
-            None if matches!(self.sandbox.as_ref(), None | Some(SandboxMode::Auto)) => {
-                Some(CodexAskForApproval::OnRequest)
-            }
-            None => None,
-        };
-        let sandbox_mode = match self.sandbox.as_ref() {
-            None | Some(SandboxMode::Auto) => Some(CodexSandboxMode::WorkspaceWrite),
-            Some(SandboxMode::ReadOnly) => Some(CodexSandboxMode::ReadOnly),
-            Some(SandboxMode::WorkspaceWrite) => Some(CodexSandboxMode::WorkspaceWrite),
-            Some(SandboxMode::DangerFullAccess) => Some(CodexSandboxMode::DangerFullAccess),
-        };
-
-        let overrides = ConfigOverrides {
-            cwd: Some(current_dir.to_path_buf()),
-            model: self.model.clone(),
-            model_provider: self.model_provider.clone(),
-            config_profile: self.profile.clone(),
-            approval_policy,
-            sandbox_mode,
-            base_instructions: self.base_instructions.clone(),
-            developer_instructions: self.developer_instructions.clone(),
-            compact_prompt: compact_prompt_override.or_else(|| self.compact_prompt.clone()),
-            include_apply_patch_tool: self.include_apply_patch_tool,
-            ..Default::default()
-        };
-
-        Config::load_with_cli_overrides_and_harness_overrides(Vec::new(), overrides)
-            .await
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))
-    }
-
-    async fn build_status_message(
-        &self,
-        session_id: Option<&str>,
-    ) -> Result<String, ExecutorError> {
+    fn build_status_message(&self, session_id: Option<&str>) -> Result<String, ExecutorError> {
         let mut model = self.model.clone();
         let mut approval_policy = self
             .ask_for_approval
@@ -360,28 +204,34 @@ impl Codex {
         let mut token_usage = None;
 
         if let Some(session_id) = session_id {
-            let items = Self::load_rollout_items(session_id).await?;
-            if let Some(context) = Self::latest_turn_context(&items) {
-                model = Some(context.model);
-                approval_policy = Some(context.approval_policy.to_string());
-                sandbox = Some(context.sandbox_policy.to_string());
+            let rollout = SessionHandler::find_rollout_file_path(session_id)
+                .and_then(|path| {
+                    std::fs::read_to_string(&path).map_err(|err| {
+                        super::session::SessionError::Io(format!(
+                            "Failed to read {}: {err}",
+                            path.display()
+                        ))
+                    })
+                })
+                .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
+            let status = RolloutStatus::read(&rollout);
+            if let Some(context) = status.turn_context {
+                model = context.model.or(model);
+                approval_policy = context.approval_policy.or(approval_policy);
+                sandbox = context.sandbox.or(sandbox);
                 reasoning = Some(format!(
                     "effort: {} summary: {}",
-                    context
-                        .effort
-                        .map(|effort| effort.to_string())
-                        .unwrap_or_else(|| "default".to_string()),
-                    context.summary
+                    context.effort.unwrap_or_else(|| "default".to_string()),
+                    context.summary.unwrap_or_else(|| "default".to_string())
                 ));
             }
-            token_usage = Self::latest_token_usage(&items);
+            token_usage = status.token_usage;
         }
 
-        let mut lines = Vec::new();
-        lines.push("# Session Status\n".to_string());
-
-        // Configuration section
-        lines.push("## Configuration".to_string());
+        let mut lines = vec![
+            "# Session Status\n".to_string(),
+            "## Configuration".to_string(),
+        ];
         lines.push(format!(
             "- **Model**: `{}`",
             model.unwrap_or_else(|| "unknown".to_string())
@@ -396,117 +246,116 @@ impl Codex {
             lines.push(format!("- **Reasoning**: {reasoning}"));
         }
 
-        // Token usage section
         lines.push("\n## Token Usage".to_string());
-        if let Some(token_usage) = token_usage {
-            lines.extend(Self::format_token_usage(&token_usage));
-        } else {
-            lines.push("_Token usage unavailable_".to_string());
+        match token_usage {
+            Some(usage) => lines.extend(usage.to_markdown()),
+            None => lines.push("_Token usage unavailable_".to_string()),
         }
-
         Ok(lines.join("\n"))
     }
+}
 
-    async fn load_rollout_items(session_id: &str) -> Result<Vec<RolloutItem>, ExecutorError> {
-        let rollout_path = SessionHandler::find_rollout_file_path(session_id)
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-        let history = RolloutRecorder::get_rollout_history(&rollout_path)
-            .await
-            .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-        Ok(history.get_rollout_items())
+/// What `/status` reads from a session's rollout file. Read leniently: the
+/// file is Codex's private format, and only a few fields are wanted.
+#[derive(Debug, Default)]
+struct RolloutStatus {
+    turn_context: Option<TurnContext>,
+    token_usage: Option<TokenUsage>,
+}
+
+#[derive(Debug, Default)]
+struct TurnContext {
+    model: Option<String>,
+    approval_policy: Option<String>,
+    sandbox: Option<String>,
+    effort: Option<String>,
+    summary: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenUsage {
+    total_token_usage: TokenBreakdown,
+    last_token_usage: TokenBreakdown,
+    #[serde(default)]
+    model_context_window: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TokenBreakdown {
+    #[serde(default)]
+    total_tokens: u64,
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    cached_input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    reasoning_output_tokens: u64,
+}
+
+impl RolloutStatus {
+    /// The latest turn context and token count in a rollout file.
+    fn read(rollout: &str) -> Self {
+        let mut status = Self::default();
+        for line in rollout.lines() {
+            let Ok(record) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let payload = &record["payload"];
+            match (record["type"].as_str(), payload["type"].as_str()) {
+                (Some("turn_context"), _) => {
+                    let text = |key: &str| payload[key].as_str().map(str::to_string);
+                    status.turn_context = Some(TurnContext {
+                        model: text("model"),
+                        approval_policy: text("approval_policy"),
+                        sandbox: payload["sandbox_policy"]
+                            .as_str()
+                            .or_else(|| payload["sandbox_policy"]["type"].as_str())
+                            .map(str::to_string),
+                        effort: text("effort"),
+                        summary: text("summary"),
+                    });
+                }
+                (Some("event_msg"), Some("token_count")) => {
+                    if let Ok(usage) = serde_json::from_value::<TokenUsage>(payload["info"].clone())
+                    {
+                        status.token_usage = Some(usage);
+                    }
+                }
+                _ => {}
+            }
+        }
+        status
     }
+}
 
-    fn latest_turn_context(items: &[RolloutItem]) -> Option<TurnContextItem> {
-        items.iter().rev().find_map(|item| match item {
-            RolloutItem::TurnContext(context) => Some(context.clone()),
-            _ => None,
-        })
-    }
-
-    fn latest_token_usage(items: &[RolloutItem]) -> Option<TokenUsageInfo> {
-        items.iter().rev().find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::TokenCount(payload)) => payload.info.clone(),
-            _ => None,
-        })
-    }
-
-    fn format_token_usage(info: &TokenUsageInfo) -> Vec<String> {
-        let total = &info.total_token_usage;
-        let last = &info.last_token_usage;
+impl TokenUsage {
+    fn to_markdown(&self) -> Vec<String> {
+        let breakdown = |label: &str, b: &TokenBreakdown| {
+            [
+                format!("{label}: `{}`", b.total_tokens),
+                format!(
+                    "  - Input: `{}` | Output: `{}` | Reasoning: `{}` | Cached: `{}`",
+                    b.input_tokens,
+                    b.output_tokens,
+                    b.reasoning_output_tokens,
+                    b.cached_input_tokens,
+                ),
+            ]
+        };
         let mut lines = Vec::new();
-
-        // Total tokens
-        lines.push(format!("**Total**: `{}`", total.total_tokens));
-        lines.push(format!(
-            "  - Input: `{}` | Output: `{}` | Reasoning: `{}` | Cached: `{}`",
-            total.input_tokens,
-            total.output_tokens,
-            total.reasoning_output_tokens,
-            total.cached_input_tokens,
-        ));
-
-        // Last turn tokens
-        lines.push(format!("\n**Last Turn**: `{}`", last.total_tokens));
-        lines.push(format!(
-            "  - Input: `{}` | Output: `{}` | Reasoning: `{}` | Cached: `{}`",
-            last.input_tokens,
-            last.output_tokens,
-            last.reasoning_output_tokens,
-            last.cached_input_tokens,
-        ));
-
-        // Context window
-        if let Some(window) = info.model_context_window {
+        lines.extend(breakdown("**Total**", &self.total_token_usage));
+        lines.extend(breakdown("\n**Last Turn**", &self.last_token_usage));
+        if let Some(window) = self.model_context_window {
             lines.push(format!("\n**Context Window**: `{window}`"));
         }
-
         lines
     }
-
-    fn map_ask_for_approval(value: &AskForApproval) -> CodexAskForApproval {
-        match value {
-            AskForApproval::UnlessTrusted => CodexAskForApproval::UnlessTrusted,
-            AskForApproval::OnFailure => CodexAskForApproval::OnFailure,
-            AskForApproval::OnRequest => CodexAskForApproval::OnRequest,
-            AskForApproval::Never => CodexAskForApproval::Never,
-        }
-    }
-
-    pub async fn log_event(
-        &self,
-        log_writer: &LogWriter,
-        event: EventMsg,
-    ) -> Result<(), ExecutorError> {
-        log_event_notification(log_writer, event).await
-    }
 }
 
-pub async fn log_event_notification(
-    log_writer: &LogWriter,
-    event: EventMsg,
-) -> Result<(), ExecutorError> {
-    let event = match event {
-        EventMsg::SessionConfigured(mut configured) => {
-            configured.initial_messages = None;
-            EventMsg::SessionConfigured(configured)
-        }
-        other => other,
-    };
-    let notification = JSONRPCNotification {
-        method: "codex/event".to_string(),
-        params: Some(json!({ "msg": event })),
-    };
-    let raw = serde_json::to_string(&notification)
-        .map_err(|err| ExecutorError::Io(std::io::Error::other(err.to_string())))?;
-    log_writer.log_raw(&raw).await
-}
-
-pub async fn log_event_raw(log_writer: &LogWriter, message: String) -> Result<(), ExecutorError> {
-    log_event_notification(
-        log_writer,
-        EventMsg::AgentMessage(AgentMessageEvent { message }),
-    )
-    .await
+async fn log_static_reply(log_writer: &LogWriter, reply: StaticReply) -> Result<(), ExecutorError> {
+    log_writer.log_raw(&reply.raw()).await
 }
 
 async fn fetch_mcp_status_message(client: &AppServerClient) -> Result<String, ExecutorError> {
@@ -523,7 +372,16 @@ async fn fetch_mcp_status_message(client: &AppServerClient) -> Result<String, Ex
     Ok(format_mcp_status(&servers))
 }
 
-fn format_mcp_status(servers: &[codex_app_server_protocol::McpServerStatus]) -> String {
+fn names(values: &[Value]) -> Vec<String> {
+    let mut names: Vec<String> = values
+        .iter()
+        .filter_map(|v| v["name"].as_str().map(str::to_string))
+        .collect();
+    names.sort();
+    names
+}
+
+fn format_mcp_status(servers: &[McpServerStatus]) -> String {
     if servers.is_empty() {
         return "_No MCP servers configured._".to_string();
     }
@@ -541,26 +399,16 @@ fn format_mcp_status(servers: &[codex_app_server_protocol::McpServerStatus]) -> 
             lines.push(format!("- **Tools**: `{}`", tools.join("`, `")));
         }
 
-        if !server.resources.is_empty() {
-            let mut names: Vec<String> = server
-                .resources
-                .iter()
-                .map(|res| res.name.clone())
-                .collect();
-            names.sort();
-            lines.push(format!("- **Resources**: `{}`", names.join("`, `")));
+        let resources = names(&server.resources);
+        if !resources.is_empty() {
+            lines.push(format!("- **Resources**: `{}`", resources.join("`, `")));
         }
 
-        if !server.resource_templates.is_empty() {
-            let mut names: Vec<String> = server
-                .resource_templates
-                .iter()
-                .map(|template| template.name.clone())
-                .collect();
-            names.sort();
+        let templates = names(&server.resource_templates);
+        if !templates.is_empty() {
             lines.push(format!(
                 "- **Resource Templates**: `{}`",
-                names.join("`, `")
+                templates.join("`, `")
             ));
         }
 
@@ -569,12 +417,13 @@ fn format_mcp_status(servers: &[codex_app_server_protocol::McpServerStatus]) -> 
     lines.join("\n")
 }
 
-fn format_mcp_auth_status(status: &codex_app_server_protocol::McpAuthStatus) -> &'static str {
+fn format_mcp_auth_status(status: &McpAuthStatus) -> &'static str {
     match status {
-        codex_app_server_protocol::McpAuthStatus::Unsupported => "unsupported",
-        codex_app_server_protocol::McpAuthStatus::NotLoggedIn => "not logged in",
-        codex_app_server_protocol::McpAuthStatus::BearerToken => "bearer token",
-        codex_app_server_protocol::McpAuthStatus::OAuth => "oauth",
+        McpAuthStatus::Unsupported => "unsupported",
+        McpAuthStatus::NotLoggedIn => "not logged in",
+        McpAuthStatus::BearerToken => "bearer token",
+        McpAuthStatus::OAuth => "oauth",
+        McpAuthStatus::Unknown => "unknown",
     }
 }
 
@@ -582,9 +431,7 @@ fn format_mcp_auth_status(status: &codex_app_server_protocol::McpAuthStatus) -> 
 mod tests {
     use std::path::Path;
 
-    use codex_app_server_protocol::{McpAuthStatus, McpServerStatus};
-    use codex_core::protocol::{SessionConfiguredEvent, TokenCountEvent};
-    use serde_json::Value;
+    use serde_json::json;
     use tokio::io::AsyncReadExt;
 
     use super::*;
@@ -629,47 +476,34 @@ mod tests {
         }
     }
 
-    fn server(name: &str, auth_status: McpAuthStatus, with_extras: bool) -> McpServerStatus {
-        let mut tools = std::collections::HashMap::new();
-        if with_extras {
-            for tool in ["zeta", "alpha"] {
-                tools.insert(
-                    tool.to_string(),
-                    serde_json::from_value(serde_json::json!({
-                        "name": tool,
-                        "inputSchema": { "type": "object" }
-                    }))
-                    .unwrap(),
-                );
-            }
-        }
-        let resources = if with_extras {
-            vec![
-                serde_json::from_value(serde_json::json!({ "name": "readme", "uri": "file:///r" }))
-                    .unwrap(),
-                serde_json::from_value(serde_json::json!({ "name": "docs", "uri": "file:///d" }))
-                    .unwrap(),
-            ]
+    /// An `mcpServerStatus/list` entry, shaped as Codex 0.180 sends it.
+    fn server(name: &str, auth_status: &str, with_extras: bool) -> McpServerStatus {
+        let (tools, resources, templates) = if with_extras {
+            (
+                json!({
+                    "zeta": { "name": "zeta", "inputSchema": { "type": "object" } },
+                    "alpha": { "name": "alpha", "inputSchema": { "type": "object" } }
+                }),
+                json!([
+                    { "name": "readme", "uri": "file:///r" },
+                    { "name": "docs", "uri": "file:///d" }
+                ]),
+                json!([{ "name": "issue", "uriTemplate": "gh://{id}" }]),
+            )
         } else {
-            vec![]
+            (json!({}), json!([]), json!([]))
         };
-        let resource_templates = if with_extras {
-            vec![
-                serde_json::from_value(
-                    serde_json::json!({ "name": "issue", "uriTemplate": "gh://{id}" }),
-                )
-                .unwrap(),
-            ]
-        } else {
-            vec![]
-        };
-        McpServerStatus {
-            name: name.to_string(),
-            tools,
-            resources,
-            resource_templates,
-            auth_status,
-        }
+        serde_json::from_value(json!({
+            "name": name,
+            "runtimeStatus": null,
+            "pluginId": null,
+            "tools": tools,
+            "toolsError": null,
+            "resources": resources,
+            "resourceTemplates": templates,
+            "authStatus": auth_status
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -677,8 +511,8 @@ mod tests {
         assert_eq!(format_mcp_status(&[]), "_No MCP servers configured._");
 
         let text = format_mcp_status(&[
-            server("github", McpAuthStatus::OAuth, true),
-            server("local", McpAuthStatus::NotLoggedIn, false),
+            server("github", "oAuth", true),
+            server("local", "notLoggedIn", false),
         ]);
         let expected = [
             "# MCP Servers (2)\n",
@@ -700,38 +534,21 @@ mod tests {
     #[test]
     fn mcp_auth_status_labels() {
         let cases = [
-            (McpAuthStatus::Unsupported, "unsupported"),
-            (McpAuthStatus::NotLoggedIn, "not logged in"),
-            (McpAuthStatus::BearerToken, "bearer token"),
-            (McpAuthStatus::OAuth, "oauth"),
+            ("unsupported", "unsupported"),
+            ("notLoggedIn", "not logged in"),
+            ("bearerToken", "bearer token"),
+            ("oAuth", "oauth"),
+            ("unknown", "unknown"),
+            ("somethingNew", "unknown"),
         ];
-        for (status, label) in cases {
-            assert_eq!(format_mcp_auth_status(&status), label);
+        for (wire, label) in cases {
+            let status: McpAuthStatus = serde_json::from_value(json!(wire)).unwrap();
+            assert_eq!(format_mcp_auth_status(&status), label, "{wire}");
         }
     }
 
-    #[test]
-    fn ask_for_approval_maps_to_codex_policy() {
-        let cases = [
-            (
-                AskForApproval::UnlessTrusted,
-                CodexAskForApproval::UnlessTrusted,
-            ),
-            (AskForApproval::OnFailure, CodexAskForApproval::OnFailure),
-            (AskForApproval::OnRequest, CodexAskForApproval::OnRequest),
-            (AskForApproval::Never, CodexAskForApproval::Never),
-        ];
-        for (ours, theirs) in cases {
-            assert_eq!(Codex::map_ask_for_approval(&ours), theirs);
-        }
-    }
-
-    fn rollout_item(value: Value) -> RolloutItem {
-        serde_json::from_value(value).expect("rollout item")
-    }
-
-    fn turn_context(model: &str) -> RolloutItem {
-        rollout_item(serde_json::json!({
+    fn turn_context(model: &str) -> String {
+        json!({
             "type": "turn_context",
             "payload": {
                 "cwd": "/tmp/wt",
@@ -741,12 +558,13 @@ mod tests {
                 "effort": "high",
                 "summary": "auto"
             }
-        }))
+        })
+        .to_string()
     }
 
-    fn token_count(total: i64, last: i64, window: Option<i64>) -> RolloutItem {
-        let usage = |t: i64| {
-            serde_json::json!({
+    fn token_count(total: u64, last: u64, window: Option<u64>) -> String {
+        let usage = |t: u64| {
+            json!({
                 "input_tokens": t - 3,
                 "cached_input_tokens": 1,
                 "output_tokens": 2,
@@ -754,7 +572,7 @@ mod tests {
                 "total_tokens": t
             })
         };
-        rollout_item(serde_json::json!({
+        json!({
             "type": "event_msg",
             "payload": {
                 "type": "token_count",
@@ -765,43 +583,40 @@ mod tests {
                 },
                 "rate_limits": null
             }
-        }))
+        })
+        .to_string()
     }
 
     #[test]
-    fn latest_turn_context_and_token_usage_pick_the_last_one() {
-        let items = vec![
+    fn rollout_status_picks_the_latest_turn_context_and_token_count() {
+        let rollout = [
             turn_context("gpt-5"),
             token_count(100, 100, Some(1000)),
-            turn_context("gpt-5-codex"),
+            "not json".to_string(),
+            turn_context("gpt-6-luna"),
             token_count(250, 150, Some(1000)),
-            rollout_item(serde_json::json!({
-                "type": "event_msg",
-                "payload": { "type": "token_count", "info": null, "rate_limits": null }
-            })),
-        ];
-        assert_eq!(
-            Codex::latest_turn_context(&items).map(|c| c.model),
-            Some("gpt-5-codex".to_string())
-        );
-        let usage = Codex::latest_token_usage(&items).expect("usage");
+            json!({"type": "event_msg", "payload": {"type": "token_count", "info": null}})
+                .to_string(),
+        ]
+        .join("\n");
+        let status = RolloutStatus::read(&rollout);
+        let context = status.turn_context.expect("turn context");
+        assert_eq!(context.model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(context.sandbox.as_deref(), Some("read-only"));
+        assert_eq!(context.approval_policy.as_deref(), Some("on-request"));
+        let usage = status.token_usage.expect("usage");
         assert_eq!(usage.total_token_usage.total_tokens, 250);
         assert_eq!(usage.last_token_usage.total_tokens, 150);
 
-        assert!(Codex::latest_turn_context(&[]).is_none());
-        assert!(Codex::latest_token_usage(&[turn_context("m")]).is_none());
+        let empty = RolloutStatus::read("");
+        assert!(empty.turn_context.is_none() && empty.token_usage.is_none());
     }
 
     #[test]
     fn token_usage_markdown() {
-        let RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
-            info: Some(info), ..
-        })) = token_count(250, 150, Some(1000))
-        else {
-            panic!("expected token count");
-        };
+        let status = RolloutStatus::read(&token_count(250, 150, Some(1000)));
         assert_eq!(
-            Codex::format_token_usage(&info),
+            status.token_usage.unwrap().to_markdown(),
             vec![
                 "**Total**: `250`".to_string(),
                 "  - Input: `247` | Output: `2` | Reasoning: `1` | Cached: `1`".to_string(),
@@ -810,95 +625,59 @@ mod tests {
                 "\n**Context Window**: `1000`".to_string(),
             ]
         );
-
-        let RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
-            info: Some(info), ..
-        })) = token_count(5, 5, None)
-        else {
-            panic!("expected token count");
-        };
+        let no_window = RolloutStatus::read(&token_count(5, 5, None));
         assert!(
-            !Codex::format_token_usage(&info)
+            !no_window
+                .token_usage
+                .unwrap()
+                .to_markdown()
                 .iter()
                 .any(|l| l.contains("Context Window"))
         );
     }
 
-    /// Write events the way a slash command's static reply does, then feed
-    /// what was written to the Codex normalizer: the two must agree.
-    async fn written_lines(events: Vec<EventMsg>) -> Vec<String> {
+    /// Write replies the way a slash command does, then feed what was written
+    /// to the Codex normalizer: the two must agree.
+    #[tokio::test]
+    async fn static_replies_round_trip_through_the_normalizer() {
         let (writer, mut reader) = tokio::io::duplex(64 * 1024);
         let log_writer = LogWriter::new(writer);
-        for event in events {
-            log_event_notification(&log_writer, event).await.unwrap();
+        for reply in [
+            StaticReply::Message {
+                message: "# Session Status".to_string(),
+            },
+            StaticReply::Failure {
+                message: "Status unavailable: no rollout".to_string(),
+            },
+        ] {
+            log_static_reply(&log_writer, reply).await.unwrap();
         }
         drop(log_writer);
         let mut out = String::new();
         reader.read_to_string(&mut out).await.unwrap();
-        out.lines().map(str::to_string).collect()
-    }
-
-    #[tokio::test]
-    async fn static_replies_round_trip_through_the_normalizer() {
-        let session: SessionConfiguredEvent = serde_json::from_value(serde_json::json!({
-            "session_id": "0199a213-81c0-7800-8aa1-bbab2a035a53",
-            "model": "gpt-5-codex",
-            "model_provider_id": "openai",
-            "approval_policy": "on-request",
-            "sandbox_policy": { "type": "read-only" },
-            "cwd": "/tmp/wt",
-            "history_log_id": 0,
-            "history_entry_count": 0,
-            "initial_messages": [{ "type": "agent_message", "message": "old history" }],
-            "rollout_path": "/tmp/rollout.jsonl"
-        }))
-        .unwrap();
-
-        let lines = written_lines(vec![
-            EventMsg::SessionConfigured(session),
-            EventMsg::AgentMessage(AgentMessageEvent {
-                message: "# Session Status".to_string(),
-            }),
-            EventMsg::Error(ErrorEvent {
-                message: "Status unavailable: no rollout".to_string(),
-                codex_error_info: None,
-            }),
-        ])
-        .await;
-
-        assert_eq!(lines.len(), 3);
-        assert!(
-            !lines[0].contains("old history"),
-            "initial_messages must be stripped: {}",
-            lines[0]
-        );
+        let lines: Vec<&str> = out.lines().collect();
 
         let run = run_normalizer(&lines, |store| {
             crate::executors::codex::normalize_logs::normalize_logs(store, Path::new("/tmp/wt"))
         })
         .await;
-        assert_eq!(
-            run.session_ids,
-            vec!["0199a213-81c0-7800-8aa1-bbab2a035a53".to_string()]
-        );
         let got: Vec<_> = run
             .entries
             .iter()
             .map(|e| (entry_kind(e), e.content.clone()))
             .collect();
-        assert_eq!(got.len(), 3, "{got:?}");
-        assert_eq!(got[0].1, "model: gpt-5-codex");
         assert_eq!(
-            got[1],
+            got[0],
             (
                 "assistant_message".to_string(),
                 "# Session Status".to_string()
             )
         );
         assert!(matches!(
-            run.entries[2].entry_type,
+            run.entries[1].entry_type,
             NormalizedEntryType::ErrorMessage { .. }
         ));
-        assert!(got[2].1.contains("Status unavailable: no rollout"));
+        assert_eq!(got[1].1, "Status unavailable: no rollout");
+        assert_eq!(got.len(), 2);
     }
 }

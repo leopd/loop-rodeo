@@ -36,7 +36,7 @@ Model discovery is *not* uniform across agents. Verified on this machine:
 
 | Agent | Discovery mechanism | Verified |
 |---|---|---|
-| `CODEX` | `codex app-server` JSON-RPC method **`model/list`** (v2 API). Returns `{id, model, displayName, description, supportedReasoningEfforts[], defaultReasoningEffort, isDefault}` per model | ✅ ran it live against pinned `@openai/codex@0.86.0` |
+| `CODEX` | `codex app-server` JSON-RPC method **`model/list`** (v2 API). Returns `{id, model, displayName, description, supportedReasoningEfforts[], defaultReasoningEffort, isDefault}` per model | ✅ ran it live against pinned `@openai/codex@0.86.0`, and again against `0.180.0` (December 2026; see `codex-app-server.md`) |
 | `OPENCODE` | `opencode models` → `provider/model` lines. Richer: the local server VK already spawns (`opencode serve`) exposes `GET /provider`, which returns display names **and** context windows — VK already parses this in `executors/opencode/models.rs` | ✅ `opencode models` works |
 | `CLAUDE_CODE` | **No** `--list-models` / `models` subcommand exists. `--model` accepts an alias (`fable`, `opus`, `sonnet`) or a full ID, passed straight through to the API with no client-side allow-list | ✅ confirmed via `claude --help` |
 | `CURSOR_AGENT` | `cursor-agent --list-models` — **requires authentication**. Format is `id - Human Label` under an `Available models` header | ✅ verified both ways: logged out it replies `Error: Authentication required. Run 'agent login'...` and **still exits zero**, so the exit status can't be used to detect it; logged in it returns 256 models |
@@ -209,6 +209,10 @@ migration + backfill. Not worth it for this problem.
 
 Recommend (a). Behavioural variants that aren't models (`DEFAULT`, `PLAN`, `ROUTER`)
 stay in `default_profiles.json` untouched.
+
+(December 2026: Codex's behavioural variants no longer name a model at all. With a
+ChatGPT login, Codex 0.180 rejects the `gpt-5.x-codex` models they used to pin,
+so they now take Codex's own default; see `codex-app-server.md`.)
 
 ### 4. Three layers, and a gotcha about `save_overrides`
 

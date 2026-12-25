@@ -63,7 +63,7 @@ under `target/`, not `npx` — see step 1 below.
 ```bash
 # Who is logged in? Each needs auth before it can run at all.
 cursor-agent --version && cursor-agent mcp list
-npx -y @openai/codex@0.86.0 login status
+npx -y @openai/codex@0.180.0 login status   # the version in Codex::base_command()
 opencode --version
 ```
 

@@ -82,6 +82,9 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   API/browser test harnesses: it describes the sandbox (`VK_ASSET_DIR`,
   `VK_TEMP_DIR`, `VK_CACHE_DIR`), why agents there are always the QA mock, and
   why none of it may connect to the live server.
+  Read `docs/design/codex-app-server.md` before changing the Codex executor
+  or bumping its pinned CLI: VK speaks the app-server protocol through its own
+  types, and the note says what was measured and how to test against real Codex.
   Read `docs/design/dependencies.md` before upgrading dependencies or the
   Rust toolchain: several are held back on purpose (the `remote` crate's
   lockfile, codex), and it says why. It also explains how the frontend's

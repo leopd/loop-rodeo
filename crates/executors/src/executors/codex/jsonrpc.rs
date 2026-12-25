@@ -16,9 +16,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use codex_app_server_protocol::{
-    JSONRPCError, JSONRPCMessage, JSONRPCNotification, JSONRPCRequest, JSONRPCResponse, RequestId,
-};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::{
@@ -28,7 +25,18 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+use super::protocol::{
+    JSONRPCError, JSONRPCMessage, JSONRPCNotification, JSONRPCRequest, JSONRPCResponse, RequestId,
+};
 use crate::executors::{ExecutorError, ExecutorExitResult};
+
+/// What a notification means for the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationOutcome {
+    Continue,
+    /// The run is over; stop reading and report this result.
+    Finished(ExecutorExitResult),
+}
 
 #[derive(Debug)]
 pub enum PendingResponse {
@@ -83,6 +91,7 @@ impl JsonRpcPeer {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buffer = String::new();
+            let mut exit_result = ExecutorExitResult::Success;
 
             loop {
                 buffer.clear();
@@ -142,9 +151,11 @@ impl JsonRpcPeer {
                                             .on_notification(&reader_peer, line, notification)
                                             .await
                                         {
-                                            // finished
-                                            Ok(true) => break,
-                                            Ok(false) => {}
+                                            Ok(NotificationOutcome::Finished(result)) => {
+                                                exit_result = result;
+                                                break;
+                                            }
+                                            Ok(NotificationOutcome::Continue) => {}
                                             Err(_) => {
                                                 break;
                                             }
@@ -166,7 +177,7 @@ impl JsonRpcPeer {
                 }
             }
 
-            exit_tx.send_exit_signal(ExecutorExitResult::Success).await;
+            exit_tx.send_exit_signal(exit_result).await;
             let _ = reader_peer.shutdown().await;
         });
 
@@ -300,7 +311,7 @@ pub trait JsonRpcCallbacks: Send + Sync {
         peer: &JsonRpcPeer,
         raw: &str,
         notification: JSONRPCNotification,
-    ) -> Result<bool, ExecutorError>;
+    ) -> Result<NotificationOutcome, ExecutorError>;
 
     async fn on_non_json(&self, _raw: &str) -> Result<(), ExecutorError>;
 }

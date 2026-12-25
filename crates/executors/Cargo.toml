@@ -30,7 +30,6 @@ futures-io = "0.3.31"
 tokio-stream = { version = "0.1.17", features = ["io-util"] }
 futures = "0.3.31"
 bon = "3.6"
-fork_stream = "0.1.0"
 os_pipe = "1.2"
 strip-ansi-escapes = "0.2.1"
 strum = "0.28"
@@ -40,10 +39,6 @@ sqlx = "0.9.1"
 axum = { workspace = true }
 shlex = "2"
 agent-client-protocol = { version = "0.8", features = ["unstable"] }
-codex-protocol = { git = "https://github.com/openai/codex.git", package = "codex-protocol", rev = "rust-v0.86.0" }
-codex-app-server-protocol = { git = "https://github.com/openai/codex.git", package = "codex-app-server-protocol", rev = "rust-v0.86.0" }
-codex-mcp-types = { git = "https://github.com/openai/codex.git", package = "mcp-types", rev = "rust-v0.86.0" }
-codex-core = { git = "https://github.com/openai/codex.git", package = "codex-core", rev = "rust-v0.86.0" }
 sha2 = "0.11"
 derivative = "2.2.0"
 reqwest = { workspace = true }
