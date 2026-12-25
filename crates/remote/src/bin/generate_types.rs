@@ -1,3 +1,8 @@
+//! **Deprecated and unmaintained.** This generates TypeScript types for the Vibe Kanban hosted API
+//! server, which this fork doesn't deploy or develop. It is kept only so that it
+//! still builds. Don't add features or fixes here. See `crates/remote/README.md`
+//! and the repository's `CLAUDE.md`.
+
 use std::{env, fs, path::Path};
 
 use remote::{

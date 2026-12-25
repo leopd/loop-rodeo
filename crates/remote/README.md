@@ -1,5 +1,10 @@
 # Remote service
 
+> **⚠️ Deprecated and unmaintained.** This fork doesn't deploy or develop this
+> crate. It is kept only so that it still builds. Don't add features or fixes
+> here. See "`crates/remote` is deprecated and unmaintained" in the repository's
+> `CLAUDE.md`.
+
 The `remote` crate contains the implementation of the Vibe Kanban hosted API.
 
 ## Prerequisites

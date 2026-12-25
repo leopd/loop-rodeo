@@ -1,5 +1,7 @@
+# DEPRECATED AND UNMAINTAINED: see README.md and the repository's CLAUDE.md.
 [package]
 name = "remote"
+description = "DEPRECATED, UNMAINTAINED: Vibe Kanban hosted API server"
 version = "0.1.0"
 edition = "2024"
 publish = false

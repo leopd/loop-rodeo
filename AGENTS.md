@@ -32,12 +32,34 @@ Rules of thumb for agents working in this repo:
   config flag is `beta_workspaces`, and i18n keys say `newUi`/`oldUi`/`tryNewUI`.
   They all refer to the same DOA UI.
 
+## ⚠️ `crates/remote` is deprecated and unmaintained
+
+`crates/remote` is the server for BloopAI's hosted, multi-user service
+(accounts, organizations, shared issues, GitHub App, billing, ElectricSQL sync),
+backed by Postgres. **It is deprecated and unmaintained in this fork.** We don't
+deploy it, and the local app only talks to it when `VK_SHARED_API_BASE` is set,
+which our builds never do. It isn't part of the root Cargo workspace (it has its
+own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
+`vibe-kanban-private` repo.
+
+- Do **not** add features to `crates/remote`, fix its bugs, or write tests for
+  it. Leave `remote-frontend/`, which it serves, alone too.
+- Do **not** delete it either; same reasoning as `ui-new`.
+- It depends on `crates/utils` by path, so changes to `utils` can break its
+  build or make its lockfile stale. `docs/design/dependencies.md` lists the
+  dependencies held back because of this. Do the minimum to keep it compiling,
+  and say so if that turns out not to be cheap.
+- The client side of it in the local app (`RemoteClient` in
+  `crates/services/src/services/remote_client.rs`, `frontend/src/lib/remoteApi.ts`,
+  `frontend/src/contexts/remote/`) is dormant for the same reason. Don't build
+  new features on it.
+
 ## Project Structure & Module Organization
-- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote`.
+- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote` (deprecated and unmaintained, see above).
 - `frontend/`: React + TypeScript app (Vite, Tailwind). Source in `frontend/src`.
 - `frontend/src/components/dialogs`: Dialog components for the frontend.
 - `frontend/src/components/ui-new/`, `frontend/src/pages/ui-new/`: DOA Workspaces beta UI — dormant, do not extend (see above).
-- `remote-frontend/`: Remote deployment frontend.
+- `remote-frontend/`: Remote deployment frontend, served by `crates/remote` (deprecated and unmaintained, see above).
 - `shared/`: Generated TypeScript types (`shared/types.ts`). Do not edit directly.
 - `assets/`, `dev_assets_seed/`, `dev_assets/`: Packaged and local dev assets.
 - `npx-cli/`: Files published to the npm CLI package.

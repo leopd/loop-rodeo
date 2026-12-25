@@ -1,3 +1,8 @@
+//! **Deprecated and unmaintained.** This crate is the Vibe Kanban hosted API
+//! server, which this fork doesn't deploy or develop. It is kept only so that it
+//! still builds. Don't add features or fixes here. See `crates/remote/README.md`
+//! and the repository's `CLAUDE.md`.
+
 mod analytics;
 mod app;
 mod auth;
