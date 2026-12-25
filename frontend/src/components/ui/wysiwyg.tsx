@@ -251,11 +251,12 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
       () => (
         <div
           className={cn(
-            'absolute top-0 left-0 text-base text-secondary-foreground text-low pointer-events-none truncate',
+            'absolute top-0 left-0 text-base text-secondary-foreground pointer-events-none',
+            // Same type and box as the editor...
             className,
-            // `truncate` has to beat an overflow-* in className (the task form
-            // passes overflow-auto for the editor itself).
-            '!overflow-hidden'
+            // ...but always one line, whatever overflow or wrapping the
+            // caller wants for the editor itself.
+            'truncate'
           )}
         >
           {placeholder}

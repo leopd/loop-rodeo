@@ -64,7 +64,7 @@ const ImagePreviewDialogImpl = NiceModal.create<ImagePreviewDialogProps>(
             />
           </div>
           {metadataLine && (
-            <DialogFooter className="px-4 py-3 border-t">
+            <DialogFooter className="px-4 py-3 border-t sm:justify-start">
               <p className="text-xs text-muted-foreground">{metadataLine}</p>
             </DialogFooter>
           )}

@@ -512,7 +512,9 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
                         : 'opacity-0 pointer-events-none'
                     )}
                   >
-                    <div className="flex items-center gap-2">
+                    {/* One row; on a phone, agent and variant share the
+                        first row and the branch gets the second. */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <form.Field name="executorProfileId">
                         {(field) => (
                           <ExecutorProfileSelector
@@ -525,7 +527,7 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
                               isSubmitting || !autoStartField.state.value
                             }
                             showLabel={false}
-                            className="flex items-center gap-2 flex-[2] min-w-0"
+                            className="flex-row items-center gap-2 sm:flex-[2] min-w-0"
                             itemClassName="flex-1 min-w-0"
                           />
                         )}
@@ -541,7 +543,7 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
                             return (
                               <div
                                 className={cn(
-                                  'flex-1 min-w-0',
+                                  'sm:flex-1 min-w-0',
                                   isSubmitting &&
                                     'opacity-50 pointer-events-none'
                                 )}

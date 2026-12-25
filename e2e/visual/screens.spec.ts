@@ -250,6 +250,20 @@ test('desktop', async ({ page, vk }, testInfo) => {
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowDown');
     });
+    for (const [name, item] of [
+      ['view-processes', 'View processes'],
+      ['related-tasks', 'View related tasks'],
+    ]) {
+      await shoot(`${t}-dialog-${name}`, async () => {
+        await openAttempt();
+        await page
+          .getByRole('button', { name: 'Actions', exact: true })
+          .last()
+          .click();
+        await page.getByRole('menuitem', { name: item }).click();
+        await expect(page.getByRole('menu')).toBeHidden();
+      });
+    }
     await shoot(`${t}-dialog-git-actions`, async () => {
       await openAttempt();
       await page.getByRole('button', { name: 'Git Actions' }).click();

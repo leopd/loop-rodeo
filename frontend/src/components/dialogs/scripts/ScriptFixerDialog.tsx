@@ -319,7 +319,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
                   <AutoExpandingTextarea
                     value={script}
                     onChange={(e) => setScript(e.target.value)}
-                    className="font-mono text-sm p-3 border-0 min-h-full bg-panel"
+                    className="font-mono text-sm p-3 border-0 min-h-full"
                     placeholder={
                       scriptType === 'setup'
                         ? 'npm install'

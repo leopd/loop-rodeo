@@ -121,18 +121,28 @@ comment of the legacy stylesheet says how it is built; in short:
   hover (no sticky hover after a tap; hover-only controls are shown on touch
   screens by the `touch:` variant). Tailwind 4 needs Safari 16.4+, Chrome 111+,
   Firefox 128+.
-- **Utility order changed.** Tailwind 4 sorts utilities differently, so when an
-  element carries two that set the same property (`flex-col` and `flex-row`),
-  the other one may win now. `cn()` doesn't merge classes (`twMerge` is off in
-  `src/lib/utils.ts`), so such conflicts reach the page. The migration found
-  four by comparing the order of every pair of utilities in the v3 and v4
-  output and looking for pairs used together, and kept the v3 result in each.
-  The other side of each looks like what was meant, so they are candidates for
-  a deliberate follow-up: `DisplayConversationEntry` (`inline-block` vs
-  `flex`), the task form's executor picker (`flex-row` lost to the
-  component's `flex-col`, so the selectors stack on phones), its description
-  placeholder (`overflow-auto` vs `truncate`), and `ImagePreviewDialog`'s
-  footer (`sm:justify-start` lost to `DialogFooter`'s `sm:justify-end`).
+- **`cn()` merges classes.** `cn()` in `src/lib/utils.ts` runs
+  `tailwind-merge`, so a later class wins over an earlier one that sets the
+  same thing (`cn('flex-col', className)` lets a caller pass `flex-row`).
+  Without it, the winner was whichever utility Tailwind happens to emit last,
+  and Tailwind 4 emits them in a different order than 3 did. The migration
+  kept four such conflicts as they rendered under v3. Turning the merge on
+  (December 2026) made each caller's `className` win, as written:
+  - the task form's pickers: agent and variant share a row on phones, with the
+    branch below;
+  - its description placeholder: the editor's `className`, then `truncate`;
+  - `ImagePreviewDialog`'s footer: left-aligned.
+
+  It also changed about forty other places where a component's base class had
+  been beating the caller's `className`, for example dialogs that ask for
+  `max-w-5xl` (View processes, Related tasks), `CardContent` with `p-0`, and
+  board column headers (`bg-background` instead of `Card`'s `bg-card`). Its
+  config teaches it the custom theme names (`text-cta`, `border-base`,
+  `bg-diagonal-lines`, the custom spacing). It also stops it dropping `leading-*`
+  before a `text-*`, since in our CSS `leading-*` wins either way. Add new
+  custom theme names there too. Workspaces colour names (`text-low`, `bg-panel`)
+  do nothing in the classic UI, but `cn()` still counts them as colours, so
+  keep them out of classic components.
 - **Fixed by the upgrade, so visible:** in the Tailwind 3 production build
   every non-inset `ring-*` drew nothing (the minifier emptied
   `--tw-ring-inset`, which made the whole `box-shadow` invalid; focus rings
