@@ -48,6 +48,7 @@ url = "2.5"
 rand = { version = "0.10", features = ["std"] }
 sha2 = "0.11"
 strum = "0.28"
+whoami = { version = "2", default-features = false, features = ["std"] }
 regex = "1"
 
 [build-dependencies]

@@ -88,6 +88,8 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   Read `docs/design/phone-layout.md` before changing how the classic UI lays
   out on phones (`useIsPhone`, the `touch:` variant, viewport height and the
   on-screen keyboard); it also lists what still needs checking on a real device.
+  Read `docs/design/mcp-auth.md` before changing how the `vibe_kanban` MCP server
+  identifies its caller, or adding auth to the backend API.
 - `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like updating model lists.
 
 ## Managing Shared Types Between Rust and TypeScript

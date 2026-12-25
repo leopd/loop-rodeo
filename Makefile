@@ -2,6 +2,11 @@
 
 # Configuration
 PORT ?= 3333
+# Address the server listens on. The API has no authentication (it includes a
+# terminal), so the default is loopback only. `:=` rather than `?=` so a HOST
+# in the environment (zsh sets one to the machine name) is not picked up by
+# accident; override on the command line: `make release-server HOST=0.0.0.0`.
+HOST := 127.0.0.1
 NVM_DIR_OVERRIDE = $(HOME)/.nvm
 NVM_SH = $(NVM_DIR_OVERRIDE)/nvm.sh
 DOCKER_IMAGE = vibe-kanban
@@ -87,7 +92,7 @@ release-server: check-system-deps
 	@$(MAKE) --no-print-directory mcp-binary PROFILE=release
 	@echo "🚀 Starting release server on port $(PORT)..."
 	@echo "Available at: http://localhost:$(PORT)"
-	DISABLE_WORKTREE_CLEANUP=1 HOST=0.0.0.0 BACKEND_PORT=$(PORT) ./target/release/server
+	DISABLE_WORKTREE_CLEANUP=1 HOST=$(HOST) BACKEND_PORT=$(PORT) ./target/release/server
 
 # Build the MCP server binary alongside the main one.
 #
@@ -114,7 +119,7 @@ build-docker:
 run-docker:
 	@echo "🚀 Running Vibe Kanban in Docker on port $(PORT)..."
 	@echo "Available at: http://localhost:$(PORT)"
-	docker run -p $(PORT):3000 $(DOCKER_IMAGE)
+	docker run -p 127.0.0.1:$(PORT):3000 $(DOCKER_IMAGE)
 
 build-release:
 	@echo "🏗️  Running local build script..."

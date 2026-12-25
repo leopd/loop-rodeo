@@ -89,9 +89,13 @@ make release-server  # build and run on http://localhost:3333
 next to the server, agents fall back to the published upstream package, which
 lacks this fork's MCP tools. Set the port with `make release-server PORT=4000`.
 
-Note that `release-server` listens on all interfaces (`HOST=0.0.0.0`) and
-disables automatic worktree cleanup (`DISABLE_WORKTREE_CLEANUP=1`). Edit the
-`Makefile` if you want different defaults.
+Note that `release-server` disables automatic worktree cleanup
+(`DISABLE_WORKTREE_CLEANUP=1`), and listens on `127.0.0.1` only. The API has
+no authentication, and it includes a terminal, so anyone who can reach the port
+can run commands as you. To use VK from another machine, prefer an SSH tunnel
+(`ssh -L 3333:localhost:3333 <host>`) or `tailscale serve` pointed at
+`http://127.0.0.1:3333` over listening on the network. If you do want that,
+`make release-server HOST=0.0.0.0`.
 
 Run `make help` for the other targets.
 
@@ -152,11 +156,11 @@ The following environment variables can be configured at build time or runtime:
 | `PORT` | Runtime | Auto-assign | **Production**: Server port. **Dev**: Frontend port (backend uses PORT+1) |
 | `BACKEND_PORT` | Runtime | `0` (auto-assign) | Backend server port (dev mode only, overrides PORT+1) |
 | `FRONTEND_PORT` | Runtime | `3000` | Frontend dev server port (dev mode only, overrides PORT) |
-| `HOST` | Runtime | `127.0.0.1` | Backend server host |
+| `HOST` | Runtime | `127.0.0.1` | Address the backend listens on (in dev, the frontend dev server too). The API is unauthenticated, so think twice before `0.0.0.0` |
 | `MCP_HOST` | Runtime | Value of `HOST` | MCP server connection host (use `127.0.0.1` when `HOST=0.0.0.0` on Windows) |
 | `MCP_PORT` | Runtime | Value of `BACKEND_PORT` | MCP server connection port |
 | `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup |
-| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://vk.example.com`) |
+| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://vk.example.com`). Their host names are also accepted in the `Host` header; see below |
 
 **Build-time variables** must be set when running `pnpm run build`. **Runtime
 variables** are read when the application starts. Analytics are off unless you
@@ -168,6 +172,14 @@ When running Vibe Kanban behind a reverse proxy (e.g., nginx, Caddy, Traefik),
 on a custom domain, or over Tailscale, set `VK_ALLOWED_ORIGINS`. Without it,
 the browser's Origin header won't match the backend's expected host, and API
 requests will be rejected with a 403 Forbidden error.
+
+The backend also checks the `Host` header of every API request, to block
+DNS-rebinding attacks from web pages you visit. Without configuration it
+accepts IP addresses, `localhost`, this machine's hostname (and
+`<hostname>.local`), and `*.ts.net` / `*.trycloudflare.com` tunnel names. If
+you reach Vibe Kanban by any other name, for example through a reverse proxy
+that forwards the original `Host`, list that name in `VK_ALLOWED_ORIGINS`.
+Otherwise API requests fail with a 403 whose body names the rejected host.
 
 ```bash
 # Single origin

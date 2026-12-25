@@ -21,7 +21,7 @@
     "coverage": "./scripts/coverage.sh",
     "frontend:lint": "cd frontend && pnpm run lint",
     "frontend:test": "cd frontend && pnpm run test",
-    "frontend:dev": "cd frontend && pnpm run dev -- --port ${FRONTEND_PORT:-3000} --host",
+    "frontend:dev": "cd frontend && pnpm run dev -- --port ${FRONTEND_PORT:-3000}",
     "frontend:check": "cd frontend && pnpm run check",
     "backend:lint": "cargo clippy --workspace --all-targets --features qa-mode -- -D warnings",
     "backend:dev": "BACKEND_PORT=$(node scripts/setup-dev-environment.js backend) pnpm run backend:dev:watch",

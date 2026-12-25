@@ -101,7 +101,8 @@ export default defineConfig({
     },
   },
   server: {
-    host: true,
+    // Loopback only: this server proxies the unauthenticated /api.
+    host: process.env.HOST || '127.0.0.1',
     port: parseInt(process.env.FRONTEND_PORT || '3000'),
     proxy: {
       '/api': {

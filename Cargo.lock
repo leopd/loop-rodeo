@@ -6331,6 +6331,7 @@ dependencies = [
  "url",
  "utils",
  "uuid",
+ "whoami",
 ]
 
 [[package]]
