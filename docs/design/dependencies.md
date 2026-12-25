@@ -1,6 +1,6 @@
 # Dependencies: what is held back, and why
 
-Status: current (December 2026)
+Status: current (December 2026; `crates/remote` holds lifted)
 Scope: `Cargo.toml` / `Cargo.lock`, `rust-toolchain.toml`, the pnpm workspace
 (`frontend`, `remote-frontend`, `e2e`) and `pnpm-lock.yaml`
 
@@ -17,7 +17,15 @@ one of them.
   clippy runs, `generate-types:check`, `prepare-db:check`, `cargo test
   --workspace`, `pnpm run backend:test:agents`). `prepare-db:check` needs
   `sqlx-cli` (`cargo install sqlx-cli --no-default-features --features sqlite`)
-  matching the `sqlx` version.
+  matching the `sqlx` version. After upgrading `sqlx`, regenerate `.sqlx`
+  (`pnpm run prepare-db`) and compare each query's `nullable` list with the
+  old one: in 0.9 a `RETURNING` column that is nullable in the schema was
+  inferred non-null and NULL then failed to decode. Columns that can be NULL
+  are marked `"name?: Type"` rather than left to inference.
+- `git2` 0.22 (libgit2 2.0) makes status and workdir diffs refresh the
+  index, taking `index.lock`. VK reads worktrees agents are committing in,
+  so anything new that reads status or a workdir diff through `git2` should
+  set `update_index(false)`, as `check_worktree_clean` does.
 - `pnpm audit` and `cargo audit` for what is still flagged.
 - pnpm enforces a minimum release age. If `pnpm add` offers to add a
   `minimumReleaseAgeExclude` entry to `pnpm-workspace.yaml`, pick an older
@@ -29,20 +37,12 @@ one of them.
 
 ## Rust
 
-**`crates/utils` and anything it shares with `crates/remote`.** `remote` is a
-separate Cargo workspace that depends on `utils` by path, has its own
-`Cargo.lock`, is built with `--locked` (`crates/remote/Dockerfile`), and pulls
-an optional dependency from BloopAI's private `vibe-kanban-private` repo, so it
-can't be resolved or built without that access. Any change to `utils`'s
-dependency list makes `remote`'s lockfile stale. Held for now: in `utils`,
-`dirs` 5, `shlex` 1, `similar` 2, `nix` 0.29, `windows-sys` 0.61, `winreg`
-0.55; and everywhere, because `utils` shares them:
-
-- `git2` 0.20: `libgit2-sys` may appear only once in a build, so `git2` can't
-  move without `utils`. 0.20 has `unsound` warnings in `cargo audit`.
-- `json-patch` 2: `utils::msg_store` and the services exchange `Patch` values.
-- `jsonwebtoken` 10, `reqwest` 0.12: pinned the same way in `remote`. The codex
-  crates use `reqwest` 0.12 too.
+**`crates/remote` is not kept building.** It is deprecated and unused (see
+`AGENTS.md`), depends on `crates/utils` by path, has its own `Cargo.lock`, and
+Cargo can't even load its manifest without BloopAI's private
+`vibe-kanban-private` repo. So `utils`'s dependencies move with the rest of
+the workspace, and `remote`'s lockfile (and possibly its build) is left stale.
+That is deliberate; don't hold `utils` back for it.
 
 **Toolchain `nightly-2026-08-15`, `allocative` 0.3.4, and the codex crates.**
 Nightly is only needed for the unstable `rustfmt.toml` options. From
@@ -54,15 +54,10 @@ allocative --precise 0.3.4`, and a newer toolchain needs a newer codex. The
 codex crates (`codex-core`, `codex-protocol`, `codex-app-server-protocol`,
 `mcp-types`) are pinned at `rust-v0.86.0`; upstream is past 0.180. Upgrading
 them is an integration change (the JSON-RPC types VK speaks to the Codex CLI),
-not a version bump. They also carry `rmcp` 0.12 and `lru` 0.16 with open
-advisories.
-
-**`sqlx` 0.9.** Needs Rust 1.94 (met). It would clear RUSTSEC-2026-0459
-(bundled SQLite; only exploitable by a local attacker planting a crafted
-database plus `-wal` file, which VK never opens). But `utils` derives `sqlx`
-traits that `remote` uses, so it means upgrading `remote` too and
-regenerating its Postgres offline cache (`pnpm run remote:prepare-db`, needs
-Postgres).
+not a version bump, and needs a logged-in Codex CLI to test (VK runs
+`npx -y @openai/codex@<version>`, pinned to the crates' version in
+`crates/executors/src/executors/codex.rs`). They also carry `rmcp` 0.12 (the
+only open `cargo audit` advisories), `lru` 0.16 and `reqwest` 0.12.
 
 **`agent-client-protocol` 0.8.** Upstream is at 5.x. Like codex, it is the
 protocol for ACP agents, so upgrading it is an integration change.
@@ -84,16 +79,12 @@ typescript-eslint supports TypeScript below 6.1 only.
 
 **`@tanstack/react-db` 0.1.77 and `@tanstack/electric-db-collection` 0.2.41,
 exact.** Each pins an exact `@tanstack/db`, and they must agree (these two
-share 0.5.33). Only the remote / organization features use them, which are
-off unless the build sets `VK_SHARED_API_BASE`, and the code casts its
-options through `unknown`, so the type checker can't catch API changes.
-Upgrade together with someone who can run against a remote server.
+share 0.5.33). Only the organization / remote-project features use them,
+which are dormant (they need `crates/remote`), and the code casts its options
+through `unknown`, so nothing here can check an upgrade. Leave them.
 
 **`@pierre/diffs` ~1.0.** 1.7 changed `FileDiffMetadata`. Only the deprecated
 Workspaces UI (`ui-new`) uses it.
-
-**`prettier` ~3.6.2.** 3.10 formats 36 files differently. Reformat in a
-change of its own when few branches are open, then lift the pin.
 
 **`@babel/core` 7.** `babel-plugin-react-compiler` is built on Babel 7.
 
@@ -101,10 +92,6 @@ change of its own when few branches are open, then lift the pin.
 
 ## Known issues the new tests surfaced
 
-- `e2e/tests/phone.spec.ts`, "creating a task from the phone", fails about
-  one run in four under full-suite load, on React 18 and 19 alike: after
-  creating a task the phone UI sometimes stays on the board instead of
-  opening it.
 - `scripts/check-i18n.sh` reports missing translation keys in the non-English
   locales (`tasks` namespace: follow-up scheduling, phone board, turn
   collapse).

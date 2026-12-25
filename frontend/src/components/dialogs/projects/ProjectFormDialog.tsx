@@ -17,8 +17,7 @@ import { RepoPickerDialog } from '@/components/dialogs/shared/RepoPickerDialog';
 export interface ProjectFormDialogProps {}
 
 export type ProjectFormDialogResult =
-  | { status: 'saved'; project: Project }
-  | { status: 'canceled' };
+  { status: 'saved'; project: Project } | { status: 'canceled' };
 
 const ProjectFormDialogImpl = NiceModal.create<ProjectFormDialogProps>(() => {
   const modal = useModal();

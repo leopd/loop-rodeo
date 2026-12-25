@@ -24,11 +24,7 @@ import { SplitButton, type SplitButtonOption } from './SplitButton';
 import { useRepoAction } from '@/stores/useUiPreferencesStore';
 
 export type RepoAction =
-  | 'pull-request'
-  | 'merge'
-  | 'change-target'
-  | 'rebase'
-  | 'push';
+  'pull-request' | 'merge' | 'change-target' | 'rebase' | 'push';
 
 const repoActionOptions: SplitButtonOption<RepoAction>[] = [
   {

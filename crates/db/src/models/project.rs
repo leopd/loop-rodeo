@@ -89,7 +89,7 @@ impl Project {
                       name,
                       default_agent_working_dir,
                       agent_prompt,
-                      remote_project_id as "remote_project_id: Uuid",
+                      remote_project_id as "remote_project_id?: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
                       sort_order
@@ -108,7 +108,7 @@ impl Project {
             SELECT p.id as "id!: Uuid", p.name,
                    p.default_agent_working_dir,
                    p.agent_prompt,
-                   p.remote_project_id as "remote_project_id: Uuid",
+                   p.remote_project_id as "remote_project_id?: Uuid",
                    p.created_at as "created_at!: DateTime<Utc>", p.updated_at as "updated_at!: DateTime<Utc>",
                    p.sort_order
             FROM projects p
@@ -133,7 +133,7 @@ impl Project {
                       name,
                       default_agent_working_dir,
                       agent_prompt,
-                      remote_project_id as "remote_project_id: Uuid",
+                      remote_project_id as "remote_project_id?: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
                       sort_order
@@ -152,7 +152,7 @@ impl Project {
                       name,
                       default_agent_working_dir,
                       agent_prompt,
-                      remote_project_id as "remote_project_id: Uuid",
+                      remote_project_id as "remote_project_id?: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
                       sort_order
@@ -174,7 +174,7 @@ impl Project {
                       name,
                       default_agent_working_dir,
                       agent_prompt,
-                      remote_project_id as "remote_project_id: Uuid",
+                      remote_project_id as "remote_project_id?: Uuid",
                       created_at as "created_at!: DateTime<Utc>",
                       updated_at as "updated_at!: DateTime<Utc>",
                       sort_order
@@ -207,7 +207,7 @@ impl Project {
                           name,
                           default_agent_working_dir,
                           agent_prompt,
-                          remote_project_id as "remote_project_id: Uuid",
+                          remote_project_id as "remote_project_id?: Uuid",
                           created_at as "created_at!: DateTime<Utc>",
                           updated_at as "updated_at!: DateTime<Utc>",
                           sort_order"#,
@@ -244,7 +244,7 @@ impl Project {
                          name,
                          default_agent_working_dir,
                          agent_prompt,
-                         remote_project_id as "remote_project_id: Uuid",
+                         remote_project_id as "remote_project_id?: Uuid",
                          created_at as "created_at!: DateTime<Utc>",
                          updated_at as "updated_at!: DateTime<Utc>",
                          sort_order"#,

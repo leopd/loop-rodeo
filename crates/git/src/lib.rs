@@ -246,7 +246,7 @@ impl GitService {
         let repo = Repository::init_opts(
             repo_path,
             git2::RepositoryInitOptions::new()
-                .initial_head("main")
+                .initial_head("main")?
                 .mkdir(true),
         )?;
 
@@ -378,7 +378,7 @@ impl GitService {
                 // Add path filtering if specified
                 if let Some(paths) = path_filter {
                     for path in paths {
-                        diff_opts.pathspec(*path);
+                        diff_opts.pathspec(*path)?;
                     }
                 }
 
@@ -422,7 +422,7 @@ impl GitService {
                 // Optional path filtering
                 if let Some(paths) = path_filter {
                     for path in paths {
-                        diff_opts.pathspec(*path);
+                        diff_opts.pathspec(*path)?;
                     }
                 }
 
@@ -1003,7 +1003,10 @@ impl GitService {
         let mut status_options = git2::StatusOptions::new();
         status_options
             .include_untracked(false) // Don't include untracked files
-            .include_ignored(false); // Don't include ignored files
+            .include_ignored(false) // Don't include ignored files
+            // git2 0.22 otherwise refreshes the index, taking index.lock in a
+            // worktree an agent may be committing in.
+            .update_index(false);
 
         let statuses = repo.statuses(Some(&mut status_options))?;
 
@@ -1022,7 +1025,7 @@ impl GitService {
                         | git2::Status::WT_DELETED
                         | git2::Status::WT_RENAMED
                         | git2::Status::WT_TYPECHANGE,
-                ) && let Some(path) = entry.path()
+                ) && let Ok(path) = entry.path()
                 {
                     dirty_files.push(path.to_string());
                 }
@@ -1032,7 +1035,7 @@ impl GitService {
                 let branch_name = repo
                     .head()
                     .ok()
-                    .and_then(|h| h.shorthand().map(|s| s.to_string()))
+                    .and_then(|h| h.shorthand().ok().map(|s| s.to_string()))
                     .unwrap_or_else(|| "unknown branch".to_string());
                 return Err(GitServiceError::WorktreeDirty(
                     branch_name,
@@ -1049,7 +1052,7 @@ impl GitService {
         let repo = self.open_repo(repo_path)?;
         let head = repo.head()?;
 
-        let branch = if let Some(branch_name) = head.shorthand() {
+        let branch = if let Ok(branch_name) = head.shorthand() {
             branch_name.to_string()
         } else {
             "HEAD".to_string()
@@ -1108,7 +1111,12 @@ impl GitService {
         let oid = git2::Oid::from_str(commit_sha)
             .map_err(|_| GitServiceError::InvalidRepository("Invalid commit SHA".into()))?;
         let commit = repo.find_commit(oid)?;
-        Ok(commit.summary().unwrap_or("(no subject)").to_string())
+        Ok(commit
+            .summary()
+            .ok()
+            .flatten()
+            .unwrap_or("(no subject)")
+            .to_string())
     }
 
     /// Compare two OIDs and return (ahead, behind) counts: how many commits
@@ -1278,7 +1286,7 @@ impl GitService {
         let local_branches = repo.branches(Some(BranchType::Local))?;
         for branch_result in local_branches {
             let (branch, _) = branch_result?;
-            if let Some(name) = branch.name()? {
+            if let Ok(name) = branch.name() {
                 let last_commit_date = get_last_commit_date(&branch)?;
                 branches.push(GitBranch {
                     name: name.to_string(),
@@ -1293,7 +1301,7 @@ impl GitService {
         let remote_branches = repo.branches(Some(BranchType::Remote))?;
         for branch_result in remote_branches {
             let (branch, _) = branch_result?;
-            if let Some(name) = branch.name()? {
+            if let Ok(name) = branch.name() {
                 // Skip remote HEAD references
                 if !name.ends_with("/HEAD") {
                     let last_commit_date = get_last_commit_date(&branch)?;
@@ -1418,7 +1426,7 @@ impl GitService {
                     let attempt_branch = worktree_repo
                         .head()
                         .ok()
-                        .and_then(|h| h.shorthand().map(|s| s.to_string()))
+                        .and_then(|h| h.shorthand().ok().map(|s| s.to_string()))
                         .unwrap_or_else(|| "(unknown)".to_string());
                     // List conflicted files (best-effort)
                     let conflicted_files =
@@ -1639,16 +1647,25 @@ impl GitService {
         let repo = Repository::open(repo_path)?;
         let branch_ref = Self::find_branch(&repo, branch_name)?.into_reference();
         let remote = self.get_remote_from_branch_ref(&repo, &branch_ref)?;
-        let name = remote.name().map(|name| name.to_string()).ok_or_else(|| {
-            GitServiceError::InvalidRepository(format!(
-                "Remote for branch '{branch_name}' has no name"
-            ))
-        })?;
-        let url = remote.url().map(|url| url.to_string()).ok_or_else(|| {
-            GitServiceError::InvalidRepository(format!(
-                "Remote for branch '{branch_name}' has no URL"
-            ))
-        })?;
+        let name = remote
+            .name()
+            .ok()
+            .flatten()
+            .map(|name| name.to_string())
+            .ok_or_else(|| {
+                GitServiceError::InvalidRepository(format!(
+                    "Remote for branch '{branch_name}' has no name"
+                ))
+            })?;
+        let url = remote
+            .url()
+            .ok()
+            .map(|url| url.to_string())
+            .ok_or_else(|| {
+                GitServiceError::InvalidRepository(format!(
+                    "Remote for branch '{branch_name}' has no URL"
+                ))
+            })?;
         Ok(GitRemote { name, url })
     }
 
@@ -1718,6 +1735,7 @@ impl GitService {
     ) -> Result<Remote<'a>, GitServiceError> {
         let branch_name = branch_ref
             .name()
+            .ok()
             .map(|name| name.to_string())
             .ok_or_else(|| GitServiceError::InvalidRepository("Invalid branch ref".into()))?;
         let remote_name_buf = repo.branch_remote_name(&branch_name)?;
@@ -1781,6 +1799,7 @@ impl GitService {
         // Get the remote
         let remote_url = remote
             .url()
+            .ok()
             .ok_or_else(|| GitServiceError::InvalidRepository("Remote has no URL".to_string()))?;
 
         let git_cli = GitCli::new();
@@ -1799,9 +1818,10 @@ impl GitService {
     ) -> Result<(), GitServiceError> {
         let remote = self.get_remote_from_branch_ref(repo, branch)?;
         let default_remote = self.default_remote(repo, repo.path())?;
-        let remote_name = remote.name().unwrap_or(&default_remote.name);
+        let remote_name = remote.name().ok().flatten().unwrap_or(&default_remote.name);
         let dest_ref = branch
             .name()
+            .ok()
             .ok_or_else(|| GitServiceError::InvalidRepository("Invalid branch ref".into()))?;
         let remote_prefix = format!("refs/remotes/{remote_name}/");
         let src_ref = dest_ref.replacen(&remote_prefix, "refs/heads/", 1);
@@ -1816,7 +1836,7 @@ impl GitService {
         remote: &Remote,
     ) -> Result<(), GitServiceError> {
         let default_remote = self.default_remote(repo, repo.path())?;
-        let remote_name = remote.name().unwrap_or(&default_remote.name);
+        let remote_name = remote.name().ok().flatten().unwrap_or(&default_remote.name);
         let refspec = format!("+refs/heads/*:refs/remotes/{remote_name}/*");
         self.fetch_from_remote(repo, remote, &refspec)
     }

@@ -76,9 +76,8 @@ vi.mock('./constants', async (importOriginal) => ({
   runningStreamRetryDelayMs: () => 1,
 }));
 
-const { useConversationHistoryOld } = await import(
-  './useConversationHistoryOld'
-);
+const { useConversationHistoryOld } =
+  await import('./useConversationHistoryOld');
 
 const makeProcess = (
   id: string,

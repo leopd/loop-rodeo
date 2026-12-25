@@ -1,0 +1,174 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  t.id                            AS \"id!: Uuid\",\n  t.project_id                    AS \"project_id!: Uuid\",\n  t.title,\n  t.description,\n  t.status                        AS \"status!: TaskStatus\",\n  t.parent_workspace_id           AS \"parent_workspace_id?: Uuid\",\n  t.position                      AS \"position!: f64\",\n  t.status_summary,\n  t.created_at                    AS \"created_at!: DateTime<Utc>\",\n  t.updated_at                    AS \"updated_at!: DateTime<Utc>\",\n\n  CASE WHEN EXISTS (\n    SELECT 1\n      FROM workspaces w\n      JOIN sessions s ON s.workspace_id = w.id\n      JOIN execution_processes ep ON ep.session_id = s.id\n     WHERE w.task_id       = t.id\n       AND ep.status        = 'running'\n       AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')\n     LIMIT 1\n  ) THEN 1 ELSE 0 END            AS \"has_in_progress_attempt!: i64\",\n\n  CASE WHEN (\n    SELECT ep.status\n      FROM workspaces w\n      JOIN sessions s ON s.workspace_id = w.id\n      JOIN execution_processes ep ON ep.session_id = s.id\n     WHERE w.task_id       = t.id\n     AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')\n     -- Latest by insertion, not by clock: see last_activity_at.\n     ORDER BY ep.rowid DESC\n     LIMIT 1\n  ) IN ('failed','killed') THEN 1 ELSE 0 END\n                                 AS \"last_attempt_failed!: i64\",\n\n  CASE WHEN EXISTS (\n    SELECT 1\n      FROM workspaces w\n      JOIN sessions s ON s.workspace_id = w.id\n      JOIN scheduled_follow_ups sf ON sf.session_id = s.id\n     WHERE w.task_id = t.id\n  ) THEN 1 ELSE 0 END            AS \"has_scheduled_follow_up!: i64\",\n\n  ( SELECT s.executor\n      FROM workspaces w\n      JOIN sessions s ON s.workspace_id = w.id\n      WHERE w.task_id = t.id\n     ORDER BY s.created_at DESC\n      LIMIT 1\n    )                               AS \"executor!: String\",\n\n  -- The latest run is the last one inserted, not the one with the latest\n  -- timestamp: after the server's clock jumps forward and is then corrected,\n  -- runs stamped during the jump stay \"latest\" by time for hours.\n  ( SELECT COALESCE(ep.completed_at, ep.started_at)\n      FROM workspaces w\n      JOIN sessions s ON s.workspace_id = w.id\n      JOIN execution_processes ep ON ep.session_id = s.id\n     WHERE w.task_id      = t.id\n       AND ep.run_reason  = 'codingagent'\n     ORDER BY ep.rowid DESC\n     LIMIT 1\n  )                               AS \"last_activity_at: DateTime<Utc>\"\n\nFROM tasks t\nWHERE t.project_id = $1\nORDER BY t.created_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "project_id!: Uuid",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "description",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "status!: TaskStatus",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "parent_workspace_id?: Uuid",
+        "ordinal": 5,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "parent_workspace_id"
+          }
+        }
+      },
+      {
+        "name": "position!: f64",
+        "ordinal": 6,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "name": "status_summary",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "status_summary"
+          }
+        }
+      },
+      {
+        "name": "created_at!: DateTime<Utc>",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: DateTime<Utc>",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "name": "has_in_progress_attempt!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "last_attempt_failed!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "has_scheduled_follow_up!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "executor!: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "executor"
+          }
+        }
+      },
+      {
+        "name": "last_activity_at: DateTime<Utc>",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "34229f3ec9a3b7efe968460279b54682d6f4b32901f7b1e87937600065b052e6"
+}

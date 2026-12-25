@@ -6,7 +6,13 @@
       {
         "name": "prompt",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "coding_agent_turns",
+            "name": "prompt"
+          }
+        }
       }
     ],
     "parameters": {

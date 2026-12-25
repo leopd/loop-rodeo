@@ -1725,6 +1725,7 @@ mod tests {
                     _ => continue,
                 };
                 if let Some(i) = path
+                    .as_str()
                     .strip_prefix("/entries/")
                     .and_then(|n| n.parse::<usize>().ok())
                 {

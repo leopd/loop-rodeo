@@ -21,7 +21,7 @@ serde_json = { workspace = true }
 url = "2.5"
 anyhow = { workspace = true }
 tracing = { workspace = true }
-sqlx = { version = "0.8.6", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "sqlite-preupdate-hook", "chrono", "uuid"] }
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "sqlite", "sqlite-preupdate-hook", "chrono", "uuid"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }
 ts-rs = { workspace = true }
@@ -37,7 +37,7 @@ notify-rust = "4.11"
 os_info = "3.12.0"
 reqwest = { workspace = true }
 futures-util = "0.3"
-json-patch = "2.0"
+json-patch = "6"
 backon = "1.5.1"
 base64 = "0.23"
 thiserror = { workspace = true }

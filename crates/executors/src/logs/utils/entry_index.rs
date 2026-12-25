@@ -45,6 +45,7 @@ impl EntryIndexProvider {
                     patch.iter().find_map(|op| {
                         if let PatchOperation::Add(add) = op {
                             add.path
+                                .as_str()
                                 .strip_prefix("/entries/")
                                 .and_then(|n_str| n_str.parse::<usize>().ok())
                         } else {

@@ -31,8 +31,7 @@ const stub = vi.hoisted(() => ({
   dataLog: { current: [] as any[] },
   onEntriesUpdated: {
     current: null as
-      | ((entries: any[], addType: string, loading: boolean) => void)
-      | null,
+      ((entries: any[], addType: string, loading: boolean) => void) | null,
   },
   setEntries: { current: [] as any[][] },
 }));

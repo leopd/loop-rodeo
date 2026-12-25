@@ -9,8 +9,7 @@ const stream = vi.hoisted(() => ({
   enabled: false,
   value: {
     data: undefined as
-      | { tasks: Record<string, TaskWithAttemptStatus> }
-      | undefined,
+      { tasks: Record<string, TaskWithAttemptStatus> } | undefined,
     isConnected: true,
     isInitialized: true,
     error: null as string | null,

@@ -141,6 +141,7 @@ mod tests {
                 LogMsg::JsonPatch(patch) => patch.iter().find_map(|op| match op {
                     json_patch::PatchOperation::Add(add) => add
                         .path
+                        .as_str()
                         .strip_prefix("/entries/")
                         .and_then(|n| n.parse::<usize>().ok()),
                     _ => None,

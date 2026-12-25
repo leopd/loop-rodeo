@@ -296,9 +296,7 @@ const typeOf = (
   id: UniqueIdentifier
 ) =>
   args.droppableContainers.find((c) => c.id === id)?.data.current?.type as
-    | 'card'
-    | 'column'
-    | undefined;
+    'card' | 'column' | undefined;
 
 /**
  * Resolve a drag to a card wherever possible, so a drop always has a slot.

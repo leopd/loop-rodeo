@@ -6,7 +6,13 @@
       {
         "name": "remote_id: Uuid",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "remote_id"
+          }
+        }
       }
     ],
     "parameters": {

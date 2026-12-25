@@ -14,10 +14,7 @@ export interface DiscoveryLogLine {
 }
 
 export type DiscoveryRunPhase =
-  | 'idle'
-  | 'running'
-  | 'awaiting-confirmation'
-  | 'failed';
+  'idle' | 'running' | 'awaiting-confirmation' | 'failed';
 
 export interface DiscoveryRunState {
   phase: DiscoveryRunPhase;

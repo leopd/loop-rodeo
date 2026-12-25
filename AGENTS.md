@@ -46,13 +46,18 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   it. Leave `remote-frontend/`, which it serves, alone too.
 - Do **not** delete it either; same reasoning as `ui-new`.
 - It depends on `crates/utils` by path, so changes to `utils` can break its
-  build or make its lockfile stale. `docs/design/dependencies.md` lists the
-  dependencies held back because of this. Do the minimum to keep it compiling,
-  and say so if that turns out not to be cheap.
-- The client side of it in the local app (`RemoteClient` in
-  `crates/services/src/services/remote_client.rs`, `frontend/src/lib/remoteApi.ts`,
-  `frontend/src/contexts/remote/`) is dormant for the same reason. Don't build
-  new features on it.
+  build or make its lockfile stale. That is accepted: Cargo can't load its
+  manifest without the private repo, so it can't be checked here anyway.
+  Don't hold `utils` or its dependencies back for it
+  (`docs/design/dependencies.md`).
+- The client side of it in the local app is dormant for the same reason:
+  organizations, remote (shared) projects and signing in to BloopAI's service.
+  That is `RemoteClient` (`crates/services/src/services/remote_client.rs`),
+  `frontend/src/lib/remoteApi.ts`, `frontend/src/contexts/remote/`,
+  `frontend/src/lib/electric/` (TanStack DB), `frontend/src/components/dialogs/org/`,
+  the Settings → Organizations page and the sign-in dialog (`OAuthDialog`).
+  Some of it is still visible in the classic UI but does nothing without
+  `VK_SHARED_API_BASE`. Don't build new features on it.
 
 ## Project Structure & Module Organization
 - `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote` (deprecated and unmaintained, see above).

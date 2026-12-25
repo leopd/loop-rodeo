@@ -21,8 +21,7 @@ import { defineModal } from '@/lib/modals';
 export interface CreateProjectDialogProps {}
 
 export type CreateProjectDialogResult =
-  | { status: 'saved'; project: Project }
-  | { status: 'canceled' };
+  { status: 'saved'; project: Project } | { status: 'canceled' };
 
 const CreateProjectDialogImpl = NiceModal.create<CreateProjectDialogProps>(
   () => {

@@ -6,47 +6,101 @@
       {
         "name": "id!: Uuid",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "entity_type!: EntityType",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "entity_type"
+          }
+        }
       },
       {
         "name": "local_id!: Uuid",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "local_id"
+          }
+        }
       },
       {
         "name": "remote_id: Uuid",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "remote_id"
+          }
+        }
       },
       {
         "name": "status!: MigrationStatus",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "status"
+          }
+        }
       },
       {
         "name": "error_message",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "error_message"
+          }
+        }
       },
       {
         "name": "attempt_count!",
         "ordinal": 6,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "attempt_count"
+          }
+        }
       },
       {
         "name": "created_at!: DateTime<Utc>",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "created_at"
+          }
+        }
       },
       {
         "name": "updated_at!: DateTime<Utc>",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "migration_state",
+            "name": "updated_at"
+          }
+        }
       }
     ],
     "parameters": {

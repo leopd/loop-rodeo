@@ -132,7 +132,7 @@ impl EventService {
                         // Filter events based on project_id
                         if let Some(patch_op) = patch.0.first() {
                             // Check if this is a direct task patch (new format)
-                            if patch_op.path().starts_with("/tasks/") {
+                            if patch_op.path().as_str().starts_with("/tasks/") {
                                 match patch_op {
                                     json_patch::PatchOperation::Add(op) => {
                                         // Parse task data directly from value
@@ -252,7 +252,7 @@ impl EventService {
                 match msg_result {
                     Ok(LogMsg::JsonPatch(patch)) => {
                         if let Some(patch_op) = patch.0.first()
-                            && patch_op.path().starts_with("/projects")
+                            && patch_op.path().as_str().starts_with("/projects")
                         {
                             return Some(Ok(LogMsg::JsonPatch(patch)));
                         }
@@ -301,7 +301,11 @@ impl EventService {
                         // Filter events based on session_id
                         if let Some(patch_op) = patch.0.first() {
                             // Check if this is a modern execution process patch
-                            if patch_op.path().starts_with("/execution_processes/") {
+                            if patch_op
+                                .path()
+                                .as_str()
+                                .starts_with("/execution_processes/")
+                            {
                                 match patch_op {
                                     json_patch::PatchOperation::Add(op) => {
                                         // Parse execution process data directly from value
@@ -475,7 +479,7 @@ impl EventService {
                 match msg_result {
                     Ok(LogMsg::JsonPatch(patch)) => {
                         if let Some(op) = patch.0.first()
-                            && op.path().starts_with("/workspaces")
+                            && op.path().as_str().starts_with("/workspaces")
                         {
                             // If archived filter is set, handle state transitions
                             if let Some(archived_filter) = archived {

@@ -7,10 +7,7 @@ import {
 import { cn } from '@/lib/utils';
 
 export type MigrationStep =
-  | 'introduction'
-  | 'choose-projects'
-  | 'migrate'
-  | 'finish';
+  'introduction' | 'choose-projects' | 'migrate' | 'finish';
 
 interface MigrateSidebarProps {
   currentStep: MigrationStep;

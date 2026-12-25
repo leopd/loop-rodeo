@@ -44,8 +44,13 @@ impl TryFrom<ScheduledFollowUpRow> for ScheduledFollowUp {
     }
 }
 
-const COLUMNS: &str =
-    "session_id, prompt, executor_profile_id, scheduled_for, last_error, created_at";
+// A macro rather than a const so queries can concat!() it and stay &'static str,
+// which sqlx 0.9 requires of SQL that isn't wrapped in AssertSqlSafe.
+macro_rules! columns {
+    () => {
+        "session_id, prompt, executor_profile_id, scheduled_for, last_error, created_at"
+    };
+}
 
 impl ScheduledFollowUp {
     /// Create or replace the scheduled follow-up for a session.
@@ -58,7 +63,7 @@ impl ScheduledFollowUp {
     ) -> Result<Self, sqlx::Error> {
         let profile_json = serde_json::to_string(executor_profile_id)
             .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
-        let row = sqlx::query_as::<_, ScheduledFollowUpRow>(&format!(
+        let row = sqlx::query_as::<_, ScheduledFollowUpRow>(concat!(
             "INSERT INTO scheduled_follow_ups
                  (session_id, prompt, executor_profile_id, scheduled_for)
              VALUES ($1, $2, $3, $4)
@@ -68,7 +73,8 @@ impl ScheduledFollowUp {
                  scheduled_for = excluded.scheduled_for,
                  last_error = NULL,
                  created_at = datetime('now', 'subsec')
-             RETURNING {COLUMNS}"
+             RETURNING ",
+            columns!()
         ))
         .bind(session_id)
         .bind(prompt)
@@ -83,8 +89,10 @@ impl ScheduledFollowUp {
         pool: &SqlitePool,
         session_id: Uuid,
     ) -> Result<Option<Self>, sqlx::Error> {
-        sqlx::query_as::<_, ScheduledFollowUpRow>(&format!(
-            "SELECT {COLUMNS} FROM scheduled_follow_ups WHERE session_id = $1"
+        sqlx::query_as::<_, ScheduledFollowUpRow>(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM scheduled_follow_ups WHERE session_id = $1"
         ))
         .bind(session_id)
         .fetch_optional(pool)
@@ -97,8 +105,10 @@ impl ScheduledFollowUp {
     /// Failed ones stay in the table so the UI can show the error, but are
     /// not retried automatically.
     pub async fn find_due(pool: &SqlitePool, now: DateTime<Utc>) -> Result<Vec<Self>, sqlx::Error> {
-        sqlx::query_as::<_, ScheduledFollowUpRow>(&format!(
-            "SELECT {COLUMNS} FROM scheduled_follow_ups
+        sqlx::query_as::<_, ScheduledFollowUpRow>(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM scheduled_follow_ups
              WHERE scheduled_for <= $1 AND last_error IS NULL
              ORDER BY scheduled_for ASC"
         ))

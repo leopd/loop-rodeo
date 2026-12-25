@@ -37,11 +37,7 @@ const DEFAULT_WORKSPACE_PANEL_STATE: WorkspacePanelState = {
 
 // Kanban filter state
 export type KanbanSortField =
-  | 'sort_order'
-  | 'priority'
-  | 'created_at'
-  | 'updated_at'
-  | 'title';
+  'sort_order' | 'priority' | 'created_at' | 'updated_at' | 'title';
 
 export type KanbanFilterState = {
   searchQuery: string;

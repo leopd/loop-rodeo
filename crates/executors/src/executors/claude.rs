@@ -3778,6 +3778,7 @@ mod tests {
                 };
                 let Some(index) = add
                     .path
+                    .as_str()
                     .strip_prefix("/entries/")
                     .and_then(|n| n.parse::<usize>().ok())
                 else {

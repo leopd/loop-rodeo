@@ -9,12 +9,7 @@ import { AgentsSettingsSectionContent } from './AgentsSettingsSection';
 import { McpSettingsSectionContent } from './McpSettingsSection';
 
 export type SettingsSectionType =
-  | 'general'
-  | 'repos'
-  | 'organizations'
-  | 'remote-projects'
-  | 'agents'
-  | 'mcp';
+  'general' | 'repos' | 'organizations' | 'remote-projects' | 'agents' | 'mcp';
 
 // Section-specific initial state types
 export type SettingsSectionInitialState = {
@@ -22,8 +17,7 @@ export type SettingsSectionInitialState = {
   repos: { repoId?: string } | undefined;
   organizations: { organizationId?: string } | undefined;
   'remote-projects':
-    | { organizationId?: string; projectId?: string }
-    | undefined;
+    { organizationId?: string; projectId?: string } | undefined;
   agents: { executor?: string; variant?: string } | undefined;
   mcp: undefined;
 };

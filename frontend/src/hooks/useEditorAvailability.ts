@@ -3,10 +3,7 @@ import { EditorType } from 'shared/types';
 import { configApi } from '@/lib/api';
 
 export type EditorAvailabilityState =
-  | 'checking'
-  | 'available'
-  | 'unavailable'
-  | null;
+  'checking' | 'available' | 'unavailable' | null;
 
 /**
  * Hook to check if an editor is available on the system.

@@ -194,8 +194,7 @@ interface PierreDiffCardProps {
 }
 
 type ExtendedCommentAnnotation =
-  | CommentAnnotation
-  | { type: 'draft'; draft: ReviewDraft; widgetKey: string };
+  CommentAnnotation | { type: 'draft'; draft: ReviewDraft; widgetKey: string };
 
 function mapSideToAnnotationSide(side: DiffSide): AnnotationSide {
   return side === DiffSide.Old ? 'deletions' : 'additions';
@@ -408,8 +407,7 @@ export function PierreDiffCard({
   const renderHoverUtility = useCallback(
     (
       getHoveredLine: () =>
-        | { lineNumber: number; side: AnnotationSide }
-        | undefined
+        { lineNumber: number; side: AnnotationSide } | undefined
     ) => {
       return (
         <button
