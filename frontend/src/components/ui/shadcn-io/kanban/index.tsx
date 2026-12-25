@@ -75,6 +75,8 @@ export const KanbanBoard = ({ id, children, className }: KanbanBoardProps) => {
         className
       )}
       ref={setNodeRef}
+      // Lets browser tests find a column by status.
+      data-column-id={id}
     >
       {children}
     </div>

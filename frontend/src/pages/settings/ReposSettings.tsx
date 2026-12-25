@@ -26,21 +26,12 @@ import { AutoExpandingTextarea } from '@/components/ui/auto-expanding-textarea';
 import { MultiFileSearchTextarea } from '@/components/ui/multi-file-search-textarea';
 import { repoApi } from '@/lib/api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Repo, UpdateRepo } from 'shared/types';
-
-interface RepoScriptsFormState {
-  display_name: string;
-  copy_files: string;
-  dev_server_script: string;
-}
-
-function repoToFormState(repo: Repo): RepoScriptsFormState {
-  return {
-    display_name: repo.display_name,
-    copy_files: repo.copy_files ?? '',
-    dev_server_script: repo.dev_server_script ?? '',
-  };
-}
+import type { Repo } from 'shared/types';
+import {
+  buildRepoUpdate,
+  repoToFormState,
+  type RepoScriptsFormState,
+} from '@/utils/repoSettings';
 
 export function ReposSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -168,13 +159,10 @@ export function ReposSettings() {
     setSuccess(false);
 
     try {
-      const updateData: UpdateRepo = {
-        display_name: draft.display_name.trim() || null,
-        copy_files: draft.copy_files.trim() || null,
-        dev_server_script: draft.dev_server_script.trim() || null,
-      };
-
-      const updatedRepo = await repoApi.update(selectedRepo.id, updateData);
+      const updatedRepo = await repoApi.update(
+        selectedRepo.id,
+        buildRepoUpdate(draft)
+      );
       setSelectedRepo(updatedRepo);
       setDraft(repoToFormState(updatedRepo));
       queryClient.setQueryData(['repos'], (old: Repo[] | undefined) =>

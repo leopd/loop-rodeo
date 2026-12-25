@@ -1,0 +1,83 @@
+name: Coverage
+
+# Reported, never enforced: this job doesn't fail on a low number. It runs
+# after merges rather than on every PR, to spare the minutes.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: 22
+  PNPM_VERSION: 11.6.0
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: ./.github/actions/setup-node
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly-2025-12-04
+          components: llvm-tools-preview
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: coverage
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      # The server embeds frontend/dist.
+      - name: Build frontend
+        run: cd frontend && pnpm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+
+      - name: Coverage
+        run: pnpm run coverage
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '## Coverage'
+            echo
+            echo '### Frontend (classic UI)'
+            node -e '
+              const t = require("./frontend/coverage/coverage-summary.json").total;
+              for (const k of ["lines", "statements", "functions", "branches"])
+                console.log(`- ${k}: ${t[k].pct}% (${t[k].covered}/${t[k].total})`);
+            ' || echo 'not available'
+            echo
+            echo '### Rust'
+            echo '```'
+            cargo llvm-cov report --summary-only | tail -1 || echo 'not available'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload HTML reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            frontend/coverage
+            target/coverage/html
+          retention-days: 14
+          if-no-files-found: ignore

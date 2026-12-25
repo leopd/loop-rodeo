@@ -122,34 +122,17 @@ pub fn router(_deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
 #[cfg(test)]
 mod tests {
     use axum::{http::StatusCode, response::IntoResponse};
-    use db::models::{
-        project::{CreateProject, Project},
-        task::{CreateTask, Task},
-        workspace::{CreateWorkspace, Workspace},
-    };
-    use sqlx::{
-        SqlitePool,
-        sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    use db::{
+        models::{
+            project::{CreateProject, Project},
+            task::{CreateTask, Task},
+            workspace::{CreateWorkspace, Workspace},
+        },
+        test_support::migrated_pool,
     };
     use uuid::Uuid;
 
     use super::*;
-
-    async fn test_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(":memory:")
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .expect("in-memory sqlite");
-        sqlx::migrate!("../db/migrations")
-            .run(&pool)
-            .await
-            .expect("migrations");
-        pool
-    }
 
     #[test]
     fn missing_workspace_is_bad_request_not_500() {
@@ -170,7 +153,7 @@ mod tests {
 
     #[tokio::test]
     async fn attempt_context_resolves_repo_subdir_via_prefix() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let project_id = Uuid::new_v4();
         Project::create(
             &pool,

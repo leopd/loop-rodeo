@@ -1245,3 +1245,668 @@ impl ToolCallStates {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Fixtures are `droid exec --output-format stream-json` lines. They are
+    //! synthetic, shaped after the `DroidJson` serde types above and the
+    //! sample output recorded in the commit that added this executor.
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::logs::utils::test_support::{NormalizedRun, entry_kind, run_normalizer};
+
+    const WT: &str = "/tmp/wt";
+    const SID: &str = "59a75629-c0c4-451f-a3c7-8e9eab05484a";
+
+    async fn run(lines: &[String]) -> NormalizedRun {
+        run_normalizer(lines, |store| {
+            let index = EntryIndexProvider::start_from(&store);
+            normalize_logs(store, Path::new(WT), index)
+        })
+        .await
+    }
+
+    fn system(model: &str) -> String {
+        json!({
+            "type": "system",
+            "subtype": "init",
+            "cwd": WT,
+            "session_id": SID,
+            "tools": ["Read", "LS", "Execute", "Edit", "ApplyPatch"],
+            "model": model,
+        })
+        .to_string()
+    }
+
+    fn message(role: &str, text: &str) -> String {
+        json!({
+            "type": "message",
+            "role": role,
+            "id": "m1",
+            "text": text,
+            "timestamp": 1,
+            "session_id": SID,
+        })
+        .to_string()
+    }
+
+    fn call(id: &str, tool: &str, parameters: Value) -> String {
+        json!({
+            "type": "tool_call",
+            "id": id,
+            "messageId": "m2",
+            "toolId": tool,
+            "toolName": tool,
+            "parameters": parameters,
+            "timestamp": 2,
+            "session_id": SID,
+        })
+        .to_string()
+    }
+
+    fn result(id: &str, tool: &str, is_error: bool, payload: Value) -> String {
+        let mut line = json!({
+            "type": "tool_result",
+            "id": id,
+            "messageId": "m3",
+            "toolId": tool,
+            "isError": is_error,
+            "timestamp": 3,
+            "session_id": SID,
+        });
+        for (k, v) in payload.as_object().unwrap() {
+            line[k] = v.clone();
+        }
+        line.to_string()
+    }
+
+    fn ok(id: &str, tool: &str, value: Value) -> String {
+        result(id, tool, false, json!({ "value": value }))
+    }
+
+    fn completion(text: &str) -> String {
+        json!({
+            "type": "completion",
+            "finalText": text,
+            "numTurns": 2,
+            "durationMs": 1200,
+            "session_id": SID,
+        })
+        .to_string()
+    }
+
+    fn tool_use(entry: &NormalizedEntry) -> (&str, &ActionType, &ToolStatus) {
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type,
+                status,
+            } => (tool_name, action_type, status),
+            other => panic!("expected a tool use, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn messages_model_and_session_id() {
+        let run = run(&[
+            system("gpt-5-codex"),
+            system("other-model"),
+            message("user", "run ls"),
+            message("assistant", "I'll run ls."),
+            message("tool", "odd role"),
+        ])
+        .await;
+
+        assert_eq!(run.session_ids, vec![SID.to_string()]);
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system_message".to_string(), "model: gpt-5-codex"),
+                ("user_message".to_string(), "run ls"),
+                ("assistant_message".to_string(), "I'll run ls."),
+                ("system_message".to_string(), "odd role"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn completion_is_the_final_assistant_message() {
+        let run = run(&[
+            message("assistant", "Working on it"),
+            completion("All done."),
+            // Droid repeats the final text as a message; it must not show twice.
+            message("assistant", "All done."),
+        ])
+        .await;
+        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
+        assert_eq!(contents, vec!["Working on it", "All done."]);
+        assert!(matches!(
+            run.entries[1].entry_type,
+            NormalizedEntryType::AssistantMessage
+        ));
+    }
+
+    #[tokio::test]
+    async fn read_and_ls_are_relative_file_reads() {
+        let run = run(&[
+            call(
+                "c1",
+                "Read",
+                json!({ "file_path": format!("{WT}/src/main.rs") }),
+            ),
+            ok("c1", "Read", json!("fn main() {}")),
+            call("c2", "LS", json!({ "directory_path": format!("{WT}/src") })),
+            result(
+                "c2",
+                "LS",
+                true,
+                json!({ "error": { "type": "fs", "message": "ENOENT" } }),
+            ),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 2);
+        let (name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(name, "read");
+        assert!(matches!(action, ActionType::FileRead { path } if path == "src/main.rs"));
+        assert!(matches!(status, ToolStatus::Success));
+        assert!(matches!(
+            tool_use(&run.versions[&0][0]).2,
+            ToolStatus::Created
+        ));
+
+        let (_, action, status) = tool_use(&run.entries[1]);
+        assert!(matches!(action, ActionType::FileRead { path } if path == "src"));
+        assert!(matches!(status, ToolStatus::Failed));
+    }
+
+    #[tokio::test]
+    async fn execute_parses_exit_code_from_output() {
+        let run = run(&[
+            call(
+                "c1",
+                "Execute",
+                json!({ "command": "ls -la", "riskLevel": "low" }),
+            ),
+            ok(
+                "c1",
+                "Execute",
+                json!("total 16\nREADME.md\n\n[Process exited with code 0]"),
+            ),
+            call("c2", "Execute", json!({ "command": "cargo test" })),
+            ok(
+                "c2",
+                "Execute",
+                json!("error\n[Process exited with code 101]"),
+            ),
+            call("c3", "Execute", json!({ "command": "rm /etc/hosts" })),
+            result(
+                "c3",
+                "Execute",
+                true,
+                json!({ "error": { "type": "permission", "message": "Insufficient permissions" } }),
+            ),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 3);
+
+        let check = |i: usize| match tool_use(&run.entries[i]) {
+            ("bash", ActionType::CommandRun { command, result }, status) => {
+                (command.clone(), result.clone().unwrap(), status.clone())
+            }
+            other => panic!("unexpected {other:?}"),
+        };
+
+        let (command, result, status) = check(0);
+        assert_eq!(command, "ls -la");
+        assert!(matches!(status, ToolStatus::Success));
+        assert!(matches!(
+            result.exit_status,
+            Some(CommandExitStatus::ExitCode { code: 0 })
+        ));
+        assert!(result.output.unwrap().starts_with("total 16"));
+
+        let (_, result, status) = check(1);
+        assert!(matches!(status, ToolStatus::Failed));
+        assert!(matches!(
+            result.exit_status,
+            Some(CommandExitStatus::ExitCode { code: 101 })
+        ));
+
+        let (_, result, status) = check(2);
+        assert!(matches!(status, ToolStatus::Failed));
+        assert_eq!(result.output.as_deref(), Some("Insufficient permissions"));
+        assert!(result.exit_status.is_none());
+    }
+
+    #[tokio::test]
+    async fn edit_multiedit_and_create_are_file_edits() {
+        let run = run(&[
+            call(
+                "c1",
+                "Edit",
+                json!({ "file_path": format!("{WT}/a.txt"), "old_str": "old", "new_str": "new" }),
+            ),
+            ok("c1", "Edit", json!("ok")),
+            call(
+                "c2",
+                "MultiEdit",
+                json!({
+                    "path": format!("{WT}/b.txt"),
+                    "changes": [
+                        { "old_string": "x", "new_string": "y" },
+                        { "old_string": null, "new_string": null }
+                    ]
+                }),
+            ),
+            call(
+                "c3",
+                "Create",
+                json!({ "file_path": format!("{WT}/c.txt"), "content": "hello\n" }),
+            ),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 3);
+
+        let (name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(name, "edit");
+        assert!(matches!(status, ToolStatus::Success));
+        let ActionType::FileEdit { path, changes } = action else {
+            panic!("expected file edit");
+        };
+        assert_eq!(path, "a.txt");
+        match changes.as_slice() {
+            [
+                FileChange::Edit {
+                    unified_diff,
+                    has_line_numbers: false,
+                },
+            ] => {
+                assert!(unified_diff.contains("-old"), "{unified_diff}");
+                assert!(unified_diff.contains("+new"), "{unified_diff}");
+            }
+            other => panic!("unexpected changes {other:?}"),
+        }
+
+        let ActionType::FileEdit { path, changes } = tool_use(&run.entries[1]).1 else {
+            panic!("expected file edit");
+        };
+        assert_eq!(path, "b.txt");
+        assert_eq!(changes.len(), 1, "empty edit items are dropped");
+
+        let (_, action, status) = tool_use(&run.entries[2]);
+        assert!(matches!(status, ToolStatus::Created));
+        assert!(matches!(
+            action,
+            ActionType::FileEdit { path, changes }
+                if path == "c.txt"
+                    && matches!(changes.as_slice(), [FileChange::Write { content }] if content == "hello\n")
+        ));
+    }
+
+    fn apply_patch_result_value() -> Value {
+        json!({
+            "success": true,
+            "content": "def f():\n    return 2\n",
+            "diff": "--- previous\t\n+++ current\t\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n",
+            "file_path": format!("{WT}/sorting.py"),
+        })
+    }
+
+    #[tokio::test]
+    async fn apply_patch_takes_changes_from_the_result() {
+        let input = "*** Begin Patch\n*** Update File: /tmp/wt/sorting.py\n@@\n-    return 1\n+    return 2\n*** End Patch";
+        // The result arrives as a JSON string in `value`.
+        let run = run(&[
+            call("ApplyPatch_1", "ApplyPatch", json!({ "input": input })),
+            ok(
+                "ApplyPatch_1",
+                "ApplyPatch",
+                json!(apply_patch_result_value().to_string()),
+            ),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 1);
+        let first = &run.versions[&0][0];
+        assert!(matches!(
+            tool_use(first).1,
+            ActionType::FileEdit { path, changes } if path == "sorting.py" && changes.is_empty()
+        ));
+
+        let (_, action, status) = tool_use(&run.entries[0]);
+        assert!(matches!(status, ToolStatus::Success));
+        let ActionType::FileEdit { path, changes } = action else {
+            panic!("expected file edit");
+        };
+        assert_eq!(path, "sorting.py");
+        match changes.as_slice() {
+            [
+                FileChange::Edit {
+                    unified_diff,
+                    has_line_numbers: true,
+                },
+            ] => assert!(unified_diff.contains("+    return 2"), "{unified_diff}"),
+            other => panic!("unexpected changes {other:?}"),
+        }
+    }
+
+    /// Suspected bug: the ApplyPatch result is only parsed when the tool
+    /// *call id* contains "ApplyPatch" (`tool_call_id.contains("ApplyPatch")`
+    /// in the `PendingToolCall::FileEdit` arm). Call ids are opaque ids
+    /// (`call_…`, `toolu_…`), not tool names, so with a normal id the diff is
+    /// dropped and the edit shows no changes. Unverified against a real droid
+    /// log: no recorded droid output was available.
+    #[tokio::test]
+    #[ignore = "suspected bug: ApplyPatch diff only parsed if the call id contains \"ApplyPatch\""]
+    async fn apply_patch_result_is_parsed_for_an_opaque_call_id() {
+        let run = run(&[
+            call(
+                "call_8Jd2",
+                "ApplyPatch",
+                json!({ "input": "*** Update File: /tmp/wt/sorting.py\n" }),
+            ),
+            ok("call_8Jd2", "ApplyPatch", apply_patch_result_value()),
+        ])
+        .await;
+        let ActionType::FileEdit { changes, .. } = tool_use(&run.entries[0]).1 else {
+            panic!("expected file edit");
+        };
+        assert_eq!(changes.len(), 1, "{changes:?}");
+    }
+
+    #[tokio::test]
+    async fn search_todo_fetch_and_spec_mode() {
+        let run = run(&[
+            call(
+                "c1",
+                "Glob",
+                json!({ "folder": WT, "patterns": ["**/*.rs", "*.toml"] }),
+            ),
+            ok("c1", "Glob", json!(["a.rs"])),
+            call(
+                "c2",
+                "Grep",
+                json!({ "pattern": "TODO", "path": format!("{WT}/src") }),
+            ),
+            call(
+                "c3",
+                "TodoWrite",
+                json!({ "todos": [
+                    { "id": "1", "content": "Write tests", "status": "in_progress", "priority": "high" },
+                    { "content": "Fix bug", "status": "pending" }
+                ] }),
+            ),
+            call("c4", "WebSearch", json!({ "query": "droid exec docs" })),
+            call("c5", "FetchUrl", json!({ "url": "https://example.com/a" })),
+            call("c6", "ExitSpecMode", json!({ "reason": "plan ready" })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 6);
+
+        let (name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(name, "search");
+        assert!(matches!(status, ToolStatus::Success));
+        assert!(matches!(action, ActionType::Search { query } if query == "**/*.rs, *.toml"));
+        assert_eq!(run.entries[0].content, "**/*.rs, *.toml");
+
+        // Grep is shown as a read of the searched path.
+        let (name, action, _) = tool_use(&run.entries[1]);
+        assert_eq!(name, "read");
+        assert!(matches!(action, ActionType::FileRead { path } if path == "src"));
+
+        let (name, action, _) = tool_use(&run.entries[2]);
+        assert_eq!(name, "todo");
+        assert_eq!(run.entries[2].content, "TODO list updated (2 items)");
+        let ActionType::TodoManagement { todos, operation } = action else {
+            panic!("expected todos");
+        };
+        assert_eq!(operation, "update");
+        assert_eq!(todos[0].content, "Write tests");
+        assert_eq!(todos[0].status, "in_progress");
+        assert_eq!(todos[0].priority.as_deref(), Some("high"));
+        assert_eq!(todos[1].priority, None);
+
+        let (name, action, _) = tool_use(&run.entries[3]);
+        assert_eq!(name, "fetch");
+        assert!(matches!(action, ActionType::WebFetch { url } if url == "droid exec docs"));
+        assert!(matches!(
+            tool_use(&run.entries[4]).1,
+            ActionType::WebFetch { url } if url == "https://example.com/a"
+        ));
+
+        assert_eq!(run.entries[5].content, "TODO list updated");
+    }
+
+    #[tokio::test]
+    async fn unknown_tools_are_generic_with_arguments_and_result() {
+        let run = run(&[
+            call("c1", "mcp__linear__list_issues", json!({ "team": "ENG" })),
+            ok(
+                "c1",
+                "mcp__linear__list_issues",
+                json!({ "issues": [1, 2] }),
+            ),
+            call(
+                "c2",
+                "slack_post_message",
+                json!({ "channel": "#dev", "text": "hi" }),
+            ),
+            ok("c2", "slack_post_message", json!("posted")),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 2);
+
+        let (name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(name, "mcp__linear__list_issues");
+        assert!(matches!(status, ToolStatus::Success));
+        let ActionType::Tool {
+            arguments, result, ..
+        } = action
+        else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(arguments, &Some(json!({ "team": "ENG" })));
+        let result = result.as_ref().unwrap();
+        assert!(matches!(
+            result.r#type,
+            crate::logs::ToolResultValueType::Json
+        ));
+        assert_eq!(result.value, json!({ "issues": [1, 2] }));
+
+        let ActionType::Tool { result, .. } = tool_use(&run.entries[1]).1 else {
+            panic!("expected generic tool");
+        };
+        let result = result.as_ref().unwrap();
+        assert!(matches!(
+            result.r#type,
+            crate::logs::ToolResultValueType::Markdown
+        ));
+        assert_eq!(result.value, json!("posted"));
+    }
+
+    /// Results are paired with calls first-in-first-out, ignoring their ids.
+    /// That is right while results come back in call order.
+    #[tokio::test]
+    async fn results_pair_with_calls_in_order() {
+        let run = run(&[
+            call("c1", "Read", json!({ "file_path": "a.rs" })),
+            call("c2", "Execute", json!({ "command": "ls" })),
+            ok("c1", "Read", json!("...")),
+            result(
+                "c2",
+                "Execute",
+                true,
+                json!({ "error": { "type": "x", "message": "denied" } }),
+            ),
+        ])
+        .await;
+        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Success));
+        assert!(matches!(tool_use(&run.entries[1]).2, ToolStatus::Failed));
+    }
+
+    /// Suspected bug: if results come back out of call order (parallel tool
+    /// calls), the FIFO pairing gives each result to the wrong call even
+    /// though `tool_result` carries the call's `id`.
+    #[tokio::test]
+    #[ignore = "suspected bug: tool results are paired FIFO, ignoring their id"]
+    async fn out_of_order_results_pair_by_id() {
+        let run = run(&[
+            call("c1", "Read", json!({ "file_path": "a.rs" })),
+            call("c2", "Execute", json!({ "command": "ls" })),
+            ok("c2", "Execute", json!("a.rs\n[Process exited with code 0]")),
+            result(
+                "c1",
+                "Read",
+                true,
+                json!({ "error": { "type": "x", "message": "ENOENT" } }),
+            ),
+        ])
+        .await;
+        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Failed));
+        assert!(matches!(tool_use(&run.entries[1]).2, ToolStatus::Success));
+    }
+
+    #[tokio::test]
+    async fn errors_and_non_json_output() {
+        let run = run(&[
+            json!({ "type": "error", "source": "cli", "message": "Rate limited", "timestamp": 5 })
+                .to_string(),
+            json!({
+                "level": "error",
+                "error": { "name": "FetchError", "message": "Network down", "stack": "at x" },
+                "msg": "request failed"
+            })
+            .to_string(),
+            "\u{1b}[33mWarning: update available\u{1b}[0m".to_string(),
+            "   ".to_string(),
+            // A result with nothing pending is dropped.
+            ok("zz", "Read", json!("orphan")),
+        ])
+        .await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("error_message".to_string(), "Rate limited"),
+                ("error_message".to_string(), "Network down"),
+                ("system_message".to_string(), "Warning: update available"),
+            ]
+        );
+    }
+
+    #[test]
+    fn extract_path_from_patch_cases() {
+        let cases = [
+            ("*** Begin Patch\n*** Update File: src/a.rs\n@@", "src/a.rs"),
+            ("*** Add File:   new.txt  \n+hi", "new.txt"),
+            ("*** Delete File: gone.txt", ""),
+            ("no header", ""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(extract_path_from_patch(input), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn parse_apply_patch_result_shapes() {
+        // Object with diff.
+        let parsed = parse_apply_patch_result(&apply_patch_result_value(), WT).unwrap();
+        assert!(matches!(
+            parsed,
+            ActionType::FileEdit { path, changes }
+                if path == "sorting.py"
+                    && matches!(changes.as_slice(), [FileChange::Edit { .. }])
+        ));
+
+        // Nested under `value`, content only.
+        let nested = json!({ "value": { "file_path": format!("{WT}/n.txt"), "content": "c" } });
+        let parsed = parse_apply_patch_result(&nested, WT).unwrap();
+        assert!(matches!(
+            parsed,
+            ActionType::FileEdit { path, changes }
+                if path == "n.txt"
+                    && matches!(changes.as_slice(), [FileChange::Write { content }] if content == "c")
+        ));
+
+        // Neither diff nor content.
+        let bare = json!({ "file_path": "x" });
+        assert!(matches!(
+            parse_apply_patch_result(&bare, WT),
+            Some(ActionType::FileEdit { changes, .. }) if changes.is_empty()
+        ));
+
+        // Unusable inputs.
+        assert!(parse_apply_patch_result(&json!("not json"), WT).is_none());
+        assert!(parse_apply_patch_result(&json!(42), WT).is_none());
+        assert!(parse_apply_patch_result(&json!({ "diff": "d" }), WT).is_none());
+    }
+
+    #[test]
+    fn session_id_only_from_session_scoped_events() {
+        let parse = |s: String| serde_json::from_str::<DroidJson>(&s).unwrap();
+        assert_eq!(parse(system("m")).session_id(), None);
+        assert_eq!(parse(message("user", "x")).session_id(), Some(SID));
+        assert_eq!(parse(completion("x")).session_id(), Some(SID));
+        let err = json!({ "type": "error", "source": "s", "message": "m", "timestamp": 1 });
+        assert_eq!(parse(err.to_string()).session_id(), None);
+    }
+
+    async fn run_stderr(chunks: &[&str]) -> NormalizedRun {
+        let store = Arc::new(MsgStore::new());
+        store.push_stdout(format!("{}\n", message("assistant", "hi")));
+        for chunk in chunks {
+            store.push_stderr(*chunk);
+        }
+        store.push_finished();
+        crate::logs::utils::test_support::run_normalizer_on(store, |s| {
+            let index = EntryIndexProvider::start_from(&s);
+            normalize_logs(s, Path::new(WT), index)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn stderr_becomes_an_error_entry_without_ansi() {
+        let run = run_stderr(&["\u{1b}[31mreal problem\u{1b}[0m\n"]).await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.trim().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("assistant_message".to_string(), "hi".to_string()),
+                ("error_message".to_string(), "real problem".to_string()),
+            ]
+        );
+    }
+
+    /// Suspected bug: `droid_stderr_processor` drops the "Error fetching
+    /// session" noise by clearing the line, which leaves an empty line in the
+    /// buffer with a total length of 0. `PlainTextBuffer::is_empty`'s
+    /// `debug_assert!` (logs/plain_text_processor.rs) then panics, killing the
+    /// normalizer task in debug builds: the rest of the log is never
+    /// normalized. Droid prints this line whenever a session is forked, i.e.
+    /// on every follow-up.
+    #[tokio::test]
+    #[ignore = "suspected bug: filtered stderr line trips a debug_assert and kills the normalizer"]
+    async fn stderr_drops_session_fetch_noise() {
+        let run = run_stderr(&["Error fetching session abc: 404\n", "real problem\n"]).await;
+        let text: String = run.entries.iter().map(|e| e.content.clone()).collect();
+        assert!(text.contains("real problem"), "{text:?}");
+        assert!(!text.contains("Error fetching session"), "{text:?}");
+    }
+}

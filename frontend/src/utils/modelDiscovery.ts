@@ -106,9 +106,7 @@ export function summarize(summary: DiscoverySummary): string {
 }
 
 /** Agents worth showing in the summary: changed, or failed and worth flagging. */
-export function notableAgents(
-  summary: DiscoverySummary
-): AgentDiscoveryDiff[] {
+export function notableAgents(summary: DiscoverySummary): AgentDiscoveryDiff[] {
   return summary.agents.filter(
     (agent) =>
       agent.added.length > 0 || agent.removed.length > 0 || agent.error !== null

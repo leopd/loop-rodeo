@@ -31,6 +31,11 @@ import { McpConfig } from 'shared/types';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { mcpServersApi } from '@/lib/api';
 import { McpConfigStrategyGeneral } from '@/lib/mcpStrategies';
+import {
+  mcpServersFromEditor,
+  preconfiguredServerCards,
+  profileKeyFor,
+} from '@/utils/mcpSettings';
 
 export function McpSettings() {
   const { t } = useTranslation('settings');
@@ -72,9 +77,7 @@ export function McpSettings() {
       try {
         // Load MCP servers for the selected profile/agent
         // Find the key for this profile
-        const profileKey = profiles
-          ? Object.keys(profiles).find((key) => profiles[key] === profile)
-          : null;
+        const profileKey = profileKeyFor(profiles, profile);
         if (!profileKey) {
           throw new Error('Profile key not found');
         }
@@ -145,20 +148,10 @@ export function McpSettings() {
       // Validate and save MCP configuration
       if (mcpServers.trim()) {
         try {
-          const fullConfig = JSON.parse(mcpServers);
-          McpConfigStrategyGeneral.validateFullConfig(mcpConfig, fullConfig);
-          const mcpServersConfig =
-            McpConfigStrategyGeneral.extractServersForApi(
-              mcpConfig,
-              fullConfig
-            );
+          const mcpServersConfig = mcpServersFromEditor(mcpConfig, mcpServers);
 
           // Find the key for the selected profile
-          const selectedProfileKey = profiles
-            ? Object.keys(profiles).find(
-                (key) => profiles[key] === selectedProfile
-              )
-            : null;
+          const selectedProfileKey = profileKeyFor(profiles, selectedProfile);
           if (!selectedProfileKey) {
             throw new Error('Selected profile key not found');
           }
@@ -213,21 +206,7 @@ export function McpSettings() {
     }
   };
 
-  const preconfiguredObj = (mcpConfig?.preconfigured ?? {}) as Record<
-    string,
-    unknown
-  >;
-  const meta =
-    typeof preconfiguredObj.meta === 'object' && preconfiguredObj.meta !== null
-      ? (preconfiguredObj.meta as Record<
-          string,
-          { name?: string; description?: string; url?: string; icon?: string }
-        >)
-      : {};
-  const servers = Object.fromEntries(
-    Object.entries(preconfiguredObj).filter(([k]) => k !== 'meta')
-  ) as Record<string, unknown>;
-  const getMetaFor = (key: string) => meta[key] || {};
+  const serverCards = preconfiguredServerCards(mcpConfig?.preconfigured);
 
   if (!config) {
     return (
@@ -270,13 +249,7 @@ export function McpSettings() {
               {t('settings.mcp.labels.agent')}
             </Label>
             <Select
-              value={
-                selectedProfile
-                  ? Object.keys(profiles || {}).find(
-                      (key) => profiles![key] === selectedProfile
-                    ) || ''
-                  : ''
-              }
+              value={profileKeyFor(profiles, selectedProfile) ?? ''}
               onValueChange={(value: string) => {
                 const profile = profiles?.[value];
                 if (profile) setSelectedProfile(profile);
@@ -369,20 +342,8 @@ export function McpSettings() {
                     <div className="relative overflow-hidden rounded-xl border bg-background">
                       <Carousel className="w-full px-4 py-3">
                         <CarouselContent>
-                          {Object.entries(servers).map(([key]) => {
-                            const metaObj = getMetaFor(key) as {
-                              name?: string;
-                              description?: string;
-                              url?: string;
-                              icon?: string;
-                            };
-                            const name = metaObj.name || key;
-                            const description =
-                              metaObj.description || 'No description';
-                            const icon = metaObj.icon
-                              ? `/${metaObj.icon}`
-                              : null;
-
+                          {serverCards.map((card) => {
+                            const { key, name, description, icon } = card;
                             return (
                               <CarouselItem
                                 key={name}

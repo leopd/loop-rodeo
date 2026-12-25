@@ -1,12 +1,11 @@
 name: Test
 
+# Every pull request, and every push to main (i.e. each merge).
 on:
   pull_request:
+  push:
     branches:
       - main
-    paths-ignore:
-      - .github/workflows/**
-      - '!.github/workflows/test.yml'
   workflow_dispatch:
 
 concurrency:
@@ -16,11 +15,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: 22
-  PNPM_VERSION: 10.13.1
+  # Must match "packageManager" in package.json.
+  PNPM_VERSION: 11.6.0
 
 jobs:
   test:
-    runs-on: buildjet-8vcpu-ubuntu-2204
+    name: Lint, unit and API tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
@@ -28,10 +29,10 @@ jobs:
         uses: ./.github/actions/setup-node
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint frontend
-        run: cd frontend && npm run lint
+        run: cd frontend && pnpm run lint
 
       - name: Check i18n regressions
         env:
@@ -39,13 +40,16 @@ jobs:
         run: ./scripts/check-i18n.sh
 
       - name: Format check frontend
-        run: cd frontend && npm run format:check
+        run: cd frontend && pnpm run format:check
 
       - name: Type check frontend
         run: cd frontend && npx tsc --noEmit
 
+      - name: Type check e2e
+        run: cd e2e && npx tsc --noEmit
+
       - name: Test frontend
-        run: cd frontend && npm run test
+        run: cd frontend && pnpm run test
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -55,44 +59,83 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
-        env:
-          RUST_CACHE_DEBUG: true
         with:
-          workspaces: "."
-          cache-provider: "buildjet"
+          shared-key: debug
           cache-on-failure: true
-          shared-key: "shared"
-          cache-all-crates: true
-
-      - name: Setup SSH Agent for private dependencies
-        id: ssh-setup
-        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.VK_PRIVATE_DEPLOY_KEY }}
 
       - name: Install sqlx-cli
         uses: taiki-e/cache-cargo-install-action@34ce5120836e5f9f1508d8713d7fdea0e8facd6f # v3.0.1
         with:
           tool: sqlx-cli
           no-default-features: true
-          features: sqlite,postgres
+          features: sqlite
 
+      # The server embeds frontend/dist.
       - name: Build frontend
-        run: cd frontend && npm run build
+        run: cd frontend && pnpm run build
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Checks
+      - name: Rust checks
         run: |
           cargo fmt --all -- --check
-          npm run generate-types:check
-          npm run prepare-db:check
-          cargo test --workspace
+          pnpm run generate-types:check
+          pnpm run prepare-db:check
           cargo clippy --all --all-targets -- -D warnings
+          cargo clippy -p server --features qa-mode --all-targets -- -D warnings
 
-      - name: Remote crate checks
-        if: ${{ steps.ssh-setup.outcome == 'success' }}
-        run: |
-          npm run remote:generate-types:check
-          npm run remote:prepare-db:check  
+      - name: Rust tests
+        run: cargo test --workspace
+
+      # HTTP tests that run agent attempts with the QA mock agent.
+      - name: API tests with the mock agent
+        run: pnpm run backend:test:agents
+
+  e2e:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: ./.github/actions/setup-node
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: nightly-2025-12-04
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+          # The test job saves the shared cache; this one only reads it.
+          save-if: false
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        run: cd e2e && npx playwright install --with-deps chromium
+
+      - name: Build and run browser tests
+        run: pnpm run test:e2e
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 14
+          if-no-files-found: ignore

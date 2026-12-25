@@ -12,6 +12,8 @@ use sqlx::{
 use utils::assets::asset_dir;
 
 pub mod models;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 const BACKUP_DIR_NAME: &str = "db_backups";
 const BACKUPS_TO_KEEP: usize = 5;

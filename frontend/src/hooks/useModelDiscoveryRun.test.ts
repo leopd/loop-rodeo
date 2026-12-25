@@ -83,7 +83,9 @@ describe('useModelDiscoveryRun', () => {
 
     act(() => result.current.start());
     expect(result.current.phase).toBe('running');
-    expect(MockSocket.latest().url).toMatch(/^wss?:\/\/.*\/api\/agents\/models\/discover\/ws$/);
+    expect(MockSocket.latest().url).toMatch(
+      /^wss?:\/\/.*\/api\/agents\/models\/discover\/ws$/
+    );
 
     act(() => {
       MockSocket.latest().emit({
@@ -165,7 +167,9 @@ describe('useModelDiscoveryRun', () => {
   it('surfaces an apply failure instead of claiming success', async () => {
     // The server rejects a stale run id. Silently returning to idle would imply
     // the new models were written when they were not.
-    applyMock.mockRejectedValue(new Error('that discovery run is no longer current'));
+    applyMock.mockRejectedValue(
+      new Error('that discovery run is no longer current')
+    );
     const { result } = renderHook(() => useModelDiscoveryRun(), { wrapper });
     act(() => result.current.start());
     act(() => MockSocket.latest().emit({ type: 'summary', ...SUMMARY }));
@@ -281,7 +285,11 @@ describe('useModelDiscoveryRun', () => {
     act(() => {
       MockSocket.latest().emit('not json at all');
       MockSocket.latest().emit('{"truncated":');
-      MockSocket.latest().emit({ type: 'log', level: 'info', message: 'alive' });
+      MockSocket.latest().emit({
+        type: 'log',
+        level: 'info',
+        message: 'alive',
+      });
     });
 
     await waitFor(() => expect(result.current.log).toHaveLength(1));

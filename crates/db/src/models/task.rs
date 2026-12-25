@@ -641,15 +641,14 @@ ORDER BY t.created_at DESC"#,
 mod tests {
     use std::path::Path;
 
-    use sqlx::{
-        SqlitePool,
-        migrate::Migrator,
-        sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    };
+    use sqlx::{SqlitePool, migrate::Migrator};
     use uuid::Uuid;
 
     use super::*;
-    use crate::models::project::{CreateProject, Project};
+    use crate::{
+        models::project::{CreateProject, Project},
+        test_support::{empty_pool, migrated_pool},
+    };
 
     fn ids(n: usize) -> Vec<Uuid> {
         (0..n).map(|_| Uuid::new_v4()).collect()
@@ -818,27 +817,6 @@ mod tests {
         }
     }
 
-    async fn test_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(":memory:")
-            .create_if_missing(true);
-        // Single connection so all queries share the same in-memory DB.
-        SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .expect("in-memory sqlite")
-    }
-
-    async fn migrated_pool() -> SqlitePool {
-        let pool = test_pool().await;
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .expect("migrations");
-        pool
-    }
-
     async fn seed_project(pool: &SqlitePool) -> Uuid {
         let project_id = Uuid::new_v4();
         Project::create(
@@ -909,7 +887,7 @@ mod tests {
                 std::fs::copy(entry.path(), earlier.join(entry.file_name())).unwrap();
             }
         }
-        let pool = test_pool().await;
+        let pool = empty_pool().await;
         Migrator::new(earlier.as_path())
             .await
             .unwrap()

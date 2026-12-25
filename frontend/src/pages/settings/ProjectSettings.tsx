@@ -28,19 +28,12 @@ import { RepoPickerDialog } from '@/components/dialogs/shared/RepoPickerDialog';
 import { projectsApi } from '@/lib/api';
 import { PromptEditor } from '@/components/settings/PromptEditor';
 import { repoBranchKeys } from '@/hooks/useRepoBranches';
-import type { Project, Repo, UpdateProject } from 'shared/types';
-
-interface ProjectFormState {
-  name: string;
-  agentPrompt: string;
-}
-
-function projectToFormState(project: Project): ProjectFormState {
-  return {
-    name: project.name,
-    agentPrompt: project.agent_prompt ?? '',
-  };
-}
+import type { Project, Repo } from 'shared/types';
+import {
+  buildProjectUpdate,
+  projectToFormState,
+  type ProjectFormState,
+} from '@/utils/projectSettings';
 
 export function ProjectSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -293,15 +286,9 @@ export function ProjectSettings() {
     setSuccess(false);
 
     try {
-      const updateData: UpdateProject = {
-        name: draft.name.trim(),
-        // Blank clears it.
-        agent_prompt: draft.agentPrompt,
-      };
-
       updateProject.mutate({
         projectId: selectedProject.id,
-        data: updateData,
+        data: buildProjectUpdate(draft),
       });
     } catch (err) {
       setError(t('settings.projects.save.error'));

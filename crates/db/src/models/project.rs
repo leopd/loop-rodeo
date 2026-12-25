@@ -375,30 +375,10 @@ mod tests {
     };
 
     use super::*;
+    use crate::test_support::{empty_pool, migrated_pool};
 
     /// Version of `20261114000000_add_sort_order_to_projects.sql`.
     const SORT_ORDER_MIGRATION: i64 = 20261114000000;
-
-    async fn empty_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(":memory:")
-            .create_if_missing(true);
-        // Single connection so all queries share the same in-memory DB.
-        SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .expect("in-memory sqlite")
-    }
-
-    async fn test_pool() -> SqlitePool {
-        let pool = empty_pool().await;
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .expect("migrations");
-        pool
-    }
 
     async fn create(pool: &SqlitePool, name: &str) -> Project {
         Project::create(
@@ -479,7 +459,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_projects_go_to_the_top() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         seed(&pool, &["a", "b", "c"]).await;
 
         assert_eq!(names(&pool).await, ["c", "b", "a"]);
@@ -487,14 +467,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_project_gets_sort_order_zero() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
 
         assert_eq!(create(&pool, "a").await.sort_order, 0);
     }
 
     #[tokio::test]
     async fn a_new_project_goes_above_a_reordered_list() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b, c] = seed(&pool, &["a", "b", "c"]).await.try_into().unwrap();
         Project::reorder(&pool, &[a, b, c]).await.unwrap();
 
@@ -505,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_persists_and_returns_the_new_order() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b, c] = seed(&pool, &["a", "b", "c"]).await.try_into().unwrap();
 
         let returned = Project::reorder(&pool, &[b, a, c]).await.unwrap();
@@ -517,7 +497,7 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_renumbers_from_zero() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b, c] = seed(&pool, &["a", "b", "c"]).await.try_into().unwrap();
 
         let projects = Project::reorder(&pool, &[c, a, b]).await.unwrap();
@@ -528,7 +508,7 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_puts_projects_the_caller_has_not_seen_first() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b] = seed(&pool, &["a", "b"]).await.try_into().unwrap();
         // Created after the caller loaded [b, a].
         create(&pool, "new").await;
@@ -540,7 +520,7 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_ignores_deleted_projects() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b, c] = seed(&pool, &["a", "b", "c"]).await.try_into().unwrap();
         Project::delete(&pool, b).await.unwrap();
 
@@ -551,7 +531,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_reorder_changes_nothing() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b] = seed(&pool, &["a", "b"]).await.try_into().unwrap();
 
         let result = Project::reorder(&pool, &[a, a, b]).await;
@@ -562,14 +542,14 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_of_an_empty_table_is_a_no_op() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
 
         assert!(Project::reorder(&pool, &[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]
     async fn sort_order_is_returned_by_every_lookup() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let [a, b] = seed(&pool, &["a", "b"]).await.try_into().unwrap();
         Project::reorder(&pool, &[a, b]).await.unwrap();
 
@@ -721,7 +701,7 @@ mod tests {
 
     #[tokio::test]
     async fn update_sets_keeps_and_clears_the_agent_prompt() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let project = create(&pool, "p").await;
         assert_eq!(project.agent_prompt, None);
         let update = |name: Option<&str>, agent_prompt: Option<&str>| UpdateProject {

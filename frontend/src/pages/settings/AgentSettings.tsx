@@ -30,6 +30,12 @@ import { ChevronDown, Loader2 } from 'lucide-react';
 
 import { ExecutorConfigForm } from '@/components/ExecutorConfigForm';
 import { compareProfileKeys } from '@/utils/executor';
+import {
+  selectExecutor,
+  withExecutorConfig,
+  withNewConfiguration,
+  withoutConfiguration,
+} from '@/utils/agentProfiles';
 import { useProfiles } from '@/hooks/useProfiles';
 import { useUserSystem } from '@/components/ConfigProvider';
 import { CreateConfigurationDialog } from '@/components/dialogs/settings/CreateConfigurationDialog';
@@ -188,25 +194,12 @@ export function AgentSettings() {
   ) => {
     if (!localParsedProfiles || !localParsedProfiles.executors) return;
 
-    const executorsMap =
-      localParsedProfiles.executors as unknown as ExecutorsMap;
-    const base =
-      baseConfig && executorsMap[executorType]?.[baseConfig]?.[executorType]
-        ? executorsMap[executorType][baseConfig][executorType]
-        : {};
-
-    const updatedProfiles = {
-      ...localParsedProfiles,
-      executors: {
-        ...localParsedProfiles.executors,
-        [executorType]: {
-          ...executorsMap[executorType],
-          [configName]: {
-            [executorType]: base,
-          },
-        },
-      },
-    };
+    const updatedProfiles = withNewConfiguration(
+      localParsedProfiles,
+      executorType,
+      configName,
+      baseConfig
+    );
 
     markDirty(updatedProfiles);
     setSelectedConfiguration(configName);
@@ -238,42 +231,13 @@ export function AgentSettings() {
     setSaveError(null);
 
     try {
-      // Validate that the configuration exists
-      if (
-        !localParsedProfiles.executors[selectedExecutorType]?.[configToDelete]
-      ) {
-        return;
-      }
-
-      // Check if this is the last configuration
-      const currentConfigs = Object.keys(
-        localParsedProfiles.executors[selectedExecutorType] || {}
+      const updatedProfiles = withoutConfiguration(
+        localParsedProfiles,
+        selectedExecutorType,
+        configToDelete
       );
-      if (currentConfigs.length <= 1) {
-        return;
-      }
-
-      // Remove the configuration from the executor
-      const remainingConfigs = {
-        ...localParsedProfiles.executors[selectedExecutorType],
-      };
-      delete remainingConfigs[configToDelete];
-
-      const updatedProfiles = {
-        ...localParsedProfiles,
-        executors: {
-          ...localParsedProfiles.executors,
-          [selectedExecutorType]: remainingConfigs,
-        },
-      };
-
-      const executorsMap = updatedProfiles.executors as unknown as ExecutorsMap;
-      // If no configurations left, create a blank DEFAULT (should not happen due to check above)
-      if (Object.keys(remainingConfigs).length === 0) {
-        executorsMap[selectedExecutorType] = {
-          DEFAULT: { [selectedExecutorType]: {} },
-        };
-      }
+      // Missing, or the executor's last configuration
+      if (!updatedProfiles) return;
 
       try {
         // Save using hook
@@ -286,7 +250,7 @@ export function AgentSettings() {
 
         // Select the next available configuration
         const nextConfigs = Object.keys(
-          executorsMap[selectedExecutorType] || {}
+          updatedProfiles.executors[selectedExecutorType] || {}
         );
         const nextSelected = nextConfigs[0] || 'DEFAULT';
         setSelectedConfiguration(nextSelected);
@@ -357,23 +321,14 @@ export function AgentSettings() {
   ) => {
     if (!localParsedProfiles || !localParsedProfiles.executors) return;
 
-    const executorsMap =
-      localParsedProfiles.executors as unknown as ExecutorsMap;
-    // Update the parsed profiles with the new config
-    const updatedProfiles = {
-      ...localParsedProfiles,
-      executors: {
-        ...localParsedProfiles.executors,
-        [executorType]: {
-          ...executorsMap[executorType],
-          [configuration]: {
-            [executorType]: formData,
-          },
-        },
-      },
-    };
-
-    markDirty(updatedProfiles);
+    markDirty(
+      withExecutorConfig(
+        localParsedProfiles,
+        executorType,
+        configuration,
+        formData
+      )
+    );
   };
 
   const handleExecutorConfigSave = async (formData: unknown) => {
@@ -382,19 +337,12 @@ export function AgentSettings() {
     // Clear any previous errors
     setSaveError(null);
 
-    // Update the parsed profiles with the saved config
-    const updatedProfiles = {
-      ...localParsedProfiles,
-      executors: {
-        ...localParsedProfiles.executors,
-        [selectedExecutorType]: {
-          ...localParsedProfiles.executors[selectedExecutorType],
-          [selectedConfiguration]: {
-            [selectedExecutorType]: formData,
-          },
-        },
-      },
-    };
+    const updatedProfiles = withExecutorConfig(
+      localParsedProfiles,
+      selectedExecutorType,
+      selectedConfiguration,
+      formData
+    );
 
     // Update state
     setLocalParsedProfiles(updatedProfiles);
@@ -485,19 +433,11 @@ export function AgentSettings() {
             <div className="grid grid-cols-2 gap-2">
               <Select
                 value={executorDraft?.executor ?? ''}
-                onValueChange={(value: string) => {
-                  const variants = profiles?.[value];
-                  const keepCurrentVariant =
-                    variants &&
-                    executorDraft?.variant &&
-                    variants[executorDraft.variant];
-
-                  const newProfile: ExecutorProfileId = {
-                    executor: value as BaseCodingAgent,
-                    variant: keepCurrentVariant ? executorDraft!.variant : null,
-                  };
-                  updateExecutorDraft(newProfile);
-                }}
+                onValueChange={(value: string) =>
+                  updateExecutorDraft(
+                    selectExecutor(profiles, executorDraft, value)
+                  )
+                }
                 disabled={!profiles}
               >
                 <SelectTrigger id="executor">

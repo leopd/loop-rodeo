@@ -66,25 +66,8 @@ impl Opencode {
 
         let env = ExecutionEnv::new(RepoContext::default(), false, String::new());
         let server = self.spawn_server(current_dir, &env).await?;
-        let commands = sdk::discover_commands(&server, current_dir).await?;
-
-        let defaults = hardcoded_slash_commands();
-        let mut seen: HashSet<String> = defaults.iter().map(|cmd| cmd.name.clone()).collect();
-
-        let commands = commands
-            .into_iter()
-            .map(|cmd| {
-                let name = cmd.name.trim_start_matches('/').to_string();
-                SlashCommandDescription {
-                    name,
-                    description: cmd.description,
-                }
-            })
-            .filter(|cmd| seen.insert(cmd.name.clone()))
-            .chain(defaults)
-            .collect::<Vec<_>>();
-
-        let commands = reorder_slash_commands(commands);
+        let commands =
+            merge_discovered_commands(sdk::discover_commands(&server, current_dir).await?);
 
         SlashCommandCache::instance().put(key, commands.clone());
 
@@ -126,6 +109,30 @@ impl<'a> From<SlashCommandCall<'a>> for OpencodeSlashCommand {
             },
         }
     }
+}
+
+/// Combine the commands the OpenCode server reports with the hardcoded ones:
+/// leading slashes are dropped, the hardcoded entry wins over a discovered
+/// command of the same name, duplicates are removed, and `compact`/`review`
+/// are moved to the front.
+fn merge_discovered_commands(discovered: Vec<CommandInfo>) -> Vec<SlashCommandDescription> {
+    let defaults = hardcoded_slash_commands();
+    let mut seen: HashSet<String> = defaults.iter().map(|cmd| cmd.name.clone()).collect();
+
+    let commands = discovered
+        .into_iter()
+        .map(|cmd| {
+            let name = cmd.name.trim_start_matches('/').to_string();
+            SlashCommandDescription {
+                name,
+                description: cmd.description,
+            }
+        })
+        .filter(|cmd| seen.insert(cmd.name.clone()))
+        .chain(defaults)
+        .collect::<Vec<_>>();
+
+    reorder_slash_commands(commands)
 }
 
 /// Build the list of hardcoded slash commands for discovery.
@@ -578,4 +585,326 @@ pub async fn execute(
     log_writer.log_event(&OpencodeExecutorEvent::Done).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+    use crate::logs::utils::test_support::{entry_kind, run_normalizer};
+
+    fn describe(cmd: OpencodeSlashCommand) -> String {
+        match cmd {
+            OpencodeSlashCommand::Compact => "Compact".into(),
+            OpencodeSlashCommand::Commands => "Commands".into(),
+            OpencodeSlashCommand::Models { provider } => format!("Models({provider:?})"),
+            OpencodeSlashCommand::Agents => "Agents".into(),
+            OpencodeSlashCommand::Status => "Status".into(),
+            OpencodeSlashCommand::Mcp => "Mcp".into(),
+            OpencodeSlashCommand::Custom { name, arguments } => {
+                format!("Custom({name}, {arguments:?})")
+            }
+        }
+    }
+
+    #[test]
+    fn parse_builtin_and_custom_commands() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("/compact", Some("Compact")),
+            ("/summarize", Some("Compact")),
+            ("  /COMPACT now", Some("Compact")),
+            ("/commands", Some("Commands")),
+            ("/models", Some("Models(None)")),
+            (
+                "/models anthropic extra",
+                Some("Models(Some(\"anthropic\"))"),
+            ),
+            ("/agents", Some("Agents")),
+            ("/status", Some("Status")),
+            ("/mcp", Some("Mcp")),
+            ("/review", Some("Custom(review, \"\")")),
+            (
+                "/Fix-Issue  123 and more ",
+                Some("Custom(fix-issue, \"123 and more\")"),
+            ),
+            ("compact", None),
+            ("/", None),
+            ("", None),
+        ];
+        for (prompt, expected) in cases {
+            let got = OpencodeSlashCommand::parse(prompt).map(describe);
+            assert_eq!(got.as_deref(), *expected, "prompt {prompt:?}");
+        }
+    }
+
+    #[test]
+    fn only_compact_requires_a_session_and_all_fork() {
+        let all = [
+            OpencodeSlashCommand::Compact,
+            OpencodeSlashCommand::Commands,
+            OpencodeSlashCommand::Models { provider: None },
+            OpencodeSlashCommand::Agents,
+            OpencodeSlashCommand::Status,
+            OpencodeSlashCommand::Mcp,
+            OpencodeSlashCommand::Custom {
+                name: "x".into(),
+                arguments: String::new(),
+            },
+        ];
+        let requiring: Vec<_> = all
+            .iter()
+            .filter(|c| c.requires_existing_session())
+            .cloned()
+            .map(describe)
+            .collect();
+        assert_eq!(requiring, vec!["Compact"]);
+        assert!(all.iter().all(OpencodeSlashCommand::should_fork_session));
+    }
+
+    fn command(name: &str, description: Option<&str>) -> CommandInfo {
+        CommandInfo {
+            name: name.to_string(),
+            description: description.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn discovered_commands_merge_with_hardcoded_ones() {
+        let merged = merge_discovered_commands(vec![
+            command("/init", Some("create AGENTS.md")),
+            command("review", Some("review changes")),
+            command("/compact", Some("server's compact")),
+            command("init", Some("duplicate")),
+            command("status", None),
+        ]);
+        let names: Vec<_> = merged.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "compact", "review", "init", "commands", "models", "agents", "status", "mcp"
+            ]
+        );
+        let describe = |name: &str| {
+            merged
+                .iter()
+                .find(|c| c.name == name)
+                .and_then(|c| c.description.clone())
+        };
+        // Hardcoded descriptions win; the first discovered duplicate wins.
+        assert_eq!(describe("compact").as_deref(), Some("compact the session"));
+        assert_eq!(describe("status").as_deref(), Some("show status"));
+        assert_eq!(describe("init").as_deref(), Some("create AGENTS.md"));
+
+        let defaults_only = merge_discovered_commands(vec![]);
+        assert_eq!(defaults_only.len(), hardcoded_slash_commands().len());
+        assert_eq!(defaults_only[0].name, "compact");
+    }
+
+    #[test]
+    fn commands_markdown() {
+        assert_eq!(format_commands(&[]), "_No commands available._");
+        assert_eq!(
+            format_commands(&[
+                command("/review", Some("review changes")),
+                command("/init", Some("  ")),
+            ]),
+            "## Available Commands\n\n- `/init`\n- `/review` — review changes"
+        );
+    }
+
+    /// Minor: commands are sorted by their raw name, so a name reported with
+    /// a leading slash sorts before every name without one.
+    #[test]
+    #[ignore = "minor: sort ignores the leading slash that is stripped for display"]
+    fn commands_sort_by_displayed_name() {
+        assert_eq!(
+            format_commands(&[command("/review", None), command("init", None)]),
+            "## Available Commands\n\n- `/init`\n- `/review`"
+        );
+    }
+
+    #[test]
+    fn agents_markdown() {
+        let agent = |name: &str, description: Option<&str>| AgentInfo {
+            name: name.to_string(),
+            description: description.map(str::to_string),
+        };
+        assert_eq!(format_agents(&[]), "_No agents available._");
+        assert_eq!(
+            format_agents(&[agent("plan", Some("read-only")), agent("build", None)]),
+            "## Available Agents\n\n- **build**\n- **plan** — read-only"
+        );
+    }
+
+    fn providers() -> ConfigProvidersResponse {
+        serde_json::from_value(json!({
+            "providers": [
+                { "id": "openai", "name": "OpenAI", "models": { "gpt-5": {}, "gpt-4.1": {} } },
+                { "id": "anthropic", "name": "Anthropic", "models": { "claude-sonnet-4-5": {} } }
+            ],
+            "default": { "anthropic": "claude-sonnet-4-5" }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn models_markdown() {
+        let list: ProviderListResponse = serde_json::from_value(json!({
+            "all": [],
+            "default": {},
+            "connected": ["openai", "anthropic"]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            format_models(&providers(), Some(&list), None),
+            [
+                "## Models",
+                "",
+                "### anthropic (default: `claude-sonnet-4-5`)",
+                "",
+                "- `anthropic/claude-sonnet-4-5`",
+                "",
+                "### openai",
+                "",
+                "- `openai/gpt-4.1`",
+                "- `openai/gpt-5`",
+                "",
+                "**Connected:** anthropic, openai",
+            ]
+            .join("\n")
+        );
+
+        let filtered = format_models(&providers(), None, Some("openai"));
+        assert!(filtered.contains("### openai"), "{filtered}");
+        assert!(!filtered.contains("anthropic"), "{filtered}");
+        assert!(!filtered.contains("Connected"), "{filtered}");
+
+        assert_eq!(
+            format_models(&providers(), None, Some("mistral")),
+            "_Provider not found: `mistral`_"
+        );
+
+        let empty: ConfigProvidersResponse =
+            serde_json::from_value(json!({ "providers": [], "default": {} })).unwrap();
+        assert_eq!(format_models(&empty, None, None), "_No models available._");
+    }
+
+    #[test]
+    fn status_markdown() {
+        let mcp: HashMap<String, Value> = serde_json::from_value(json!({
+            "vibe_kanban": { "status": "connected" },
+            "github": { "status": "failed", "error": "401 Unauthorized" },
+            "weird": {}
+        }))
+        .unwrap();
+        let lsp: Vec<LspStatus> = serde_json::from_value(json!([
+            { "name": "typescript", "root": "/tmp/wt", "status": "connected" },
+            { "name": "rust-analyzer", "root": "/tmp/wt", "status": "starting" }
+        ]))
+        .unwrap();
+        let formatter: Vec<FormatterStatus> = serde_json::from_value(json!([
+            { "name": "prettier", "extensions": [".ts", ".tsx"], "enabled": true },
+            { "name": "black", "extensions": [], "enabled": false }
+        ]))
+        .unwrap();
+        let config: ConfigResponse =
+            serde_json::from_value(json!({ "plugin": ["a", "b"] })).unwrap();
+
+        assert_eq!(
+            format_status(&mcp, &lsp, &formatter, &config),
+            [
+                "### MCP Servers",
+                "",
+                "- **github**: failed — _401 Unauthorized_",
+                "- **vibe_kanban**: connected",
+                "- **weird**: unknown",
+                "",
+                "### LSP Servers",
+                "",
+                "- **rust-analyzer** (starting) — `/tmp/wt`",
+                "- **typescript** (connected) — `/tmp/wt`",
+                "",
+                "### Formatters",
+                "",
+                "- **black** [disabled]",
+                "- **prettier** [enabled] — .ts, .tsx",
+                "",
+                "**Plugins:** a, b",
+            ]
+            .join("\n")
+        );
+
+        let none: ConfigResponse = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            format_status(&HashMap::new(), &[], &[], &none),
+            [
+                "### MCP Servers",
+                "",
+                "_No MCP servers configured._",
+                "",
+                "### LSP Servers",
+                "",
+                "_No LSP servers active._",
+                "",
+                "### Formatters",
+                "",
+                "_No formatters configured._",
+                "",
+                "**Plugins:** _none_",
+            ]
+            .join("\n")
+        );
+        assert_eq!(
+            format_mcp(&HashMap::new()),
+            format_mcp_section(&HashMap::new())
+        );
+    }
+
+    #[test]
+    fn fixed_messages() {
+        assert_eq!(
+            format_command_not_found("deploy"),
+            "_Command not found: `/deploy`_"
+        );
+        assert_eq!(
+            format_no_session(),
+            "_No session available to run this command yet._"
+        );
+    }
+
+    /// What `execute` writes for a command result must come back out of the
+    /// OpenCode normalizer as an assistant message.
+    #[tokio::test]
+    async fn logged_result_round_trips_through_the_normalizer() {
+        let (writer, mut reader) = tokio::io::duplex(64 * 1024);
+        let log_writer = LogWriter::new(writer);
+        log_result_and_done(&log_writer, format_command_not_found("deploy"))
+            .await
+            .unwrap();
+        drop(log_writer);
+        let mut raw = String::new();
+        reader.read_to_string(&mut raw).await.unwrap();
+        let lines: Vec<&str> = raw.lines().collect();
+        assert_eq!(lines.len(), 2, "{raw}");
+
+        let run = run_normalizer(&lines, |store| {
+            crate::executors::opencode::normalize_logs::normalize_logs(store, Path::new("/tmp/wt"))
+        })
+        .await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![(
+                "assistant_message".to_string(),
+                "_Command not found: `/deploy`_"
+            )]
+        );
+    }
 }

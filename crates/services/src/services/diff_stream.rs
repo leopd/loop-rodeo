@@ -659,3 +659,470 @@ fn setup_git_watcher(
 
     Some((debouncer, rx))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use git2::{Repository, build::CheckoutBuilder};
+    use serde_json::Value;
+    use tempfile::TempDir;
+    use utils::diff::DiffChangeKind;
+
+    use super::*;
+
+    // --- temp repo helpers -------------------------------------------------
+
+    /// A repo whose `main` has `a.txt` and `gone.txt`, with `feature` checked
+    /// out one commit ahead (a.txt edited). `main` then moves on separately
+    /// (main.txt), so the merge-base is the first `main` commit.
+    struct TestRepo {
+        _dir: TempDir,
+        path: PathBuf,
+        git: GitService,
+        merge_base: git2::Oid,
+    }
+
+    fn write(repo: &Path, rel: &str, content: &str) {
+        let path = repo.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn checkout(repo: &Path, branch: &str) {
+        let r = Repository::open(repo).unwrap();
+        r.set_head(&format!("refs/heads/{branch}")).unwrap();
+        r.checkout_head(Some(CheckoutBuilder::new().force()))
+            .unwrap();
+    }
+
+    fn head(repo: &Path) -> git2::Oid {
+        Repository::open(repo)
+            .unwrap()
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .id()
+    }
+
+    fn test_repo() -> TestRepo {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("repo");
+        let git = GitService::new();
+        git.initialize_repo_with_main_branch(&path).unwrap();
+        {
+            let r = Repository::open(&path).unwrap();
+            let mut cfg = r.config().unwrap();
+            cfg.set_str("user.name", "Test").unwrap();
+            cfg.set_str("user.email", "test@example.com").unwrap();
+        }
+        write(&path, "a.txt", "one\ntwo\n");
+        write(&path, "gone.txt", "bye\n");
+        git.commit(&path, "base").unwrap();
+        let merge_base = head(&path);
+
+        {
+            let r = Repository::open(&path).unwrap();
+            let c = r.find_commit(merge_base).unwrap();
+            r.branch("feature", &c, false).unwrap();
+        }
+        write(&path, "main.txt", "main only\n");
+        git.commit(&path, "main moves on").unwrap();
+
+        checkout(&path, "feature");
+        write(&path, "a.txt", "one\nTWO\nthree\n");
+        git.commit(&path, "feature work").unwrap();
+
+        TestRepo {
+            _dir: dir,
+            path,
+            git,
+            merge_base,
+        }
+    }
+
+    fn by_path(diffs: &[Diff]) -> Vec<(String, String)> {
+        let mut v: Vec<_> = diffs
+            .iter()
+            .map(|d| (GitService::diff_path(d), format!("{:?}", d.change)))
+            .collect();
+        v.sort();
+        v
+    }
+
+    // --- compute_repo_diff -------------------------------------------------
+
+    #[tokio::test]
+    async fn compute_repo_diff_is_worktree_against_merge_base() {
+        let r = test_repo();
+        // Uncommitted work on top: a new untracked file and a deletion.
+        write(&r.path, "new.txt", "fresh\n");
+        fs::remove_file(r.path.join("gone.txt")).unwrap();
+
+        let (base, diffs) = compute_repo_diff(&r.git, &r.path, &r.path, "feature", "main", None)
+            .await
+            .unwrap();
+
+        assert_eq!(base.as_oid(), r.merge_base);
+        // main.txt only exists on main after the fork: not part of this diff.
+        assert_eq!(
+            by_path(&diffs),
+            vec![
+                ("a.txt".to_string(), "Modified".to_string()),
+                ("gone.txt".to_string(), "Deleted".to_string()),
+                ("new.txt".to_string(), "Added".to_string()),
+            ]
+        );
+        let a = diffs
+            .iter()
+            .find(|d| GitService::diff_path(d) == "a.txt")
+            .unwrap();
+        assert_eq!(a.old_content.as_deref(), Some("one\ntwo\n"));
+        assert_eq!(a.new_content.as_deref(), Some("one\nTWO\nthree\n"));
+    }
+
+    #[tokio::test]
+    async fn compute_repo_diff_honours_the_path_filter() {
+        let r = test_repo();
+        write(&r.path, "new.txt", "fresh\n");
+
+        let (_, diffs) = compute_repo_diff(
+            &r.git,
+            &r.path,
+            &r.path,
+            "feature",
+            "main",
+            Some(vec!["new.txt".to_string()]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            by_path(&diffs),
+            vec![("new.txt".to_string(), "Added".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn compute_repo_diff_fails_for_an_unknown_target_branch() {
+        let r = test_repo();
+        let result =
+            compute_repo_diff(&r.git, &r.path, &r.path, "feature", "no-such-branch", None).await;
+        assert!(result.is_err());
+    }
+
+    // --- omit policy ---------------------------------------------------------
+
+    fn diff_with(old: Option<&str>, new: Option<&str>) -> Diff {
+        Diff {
+            change: DiffChangeKind::Modified,
+            old_path: Some("f".to_string()),
+            new_path: Some("f".to_string()),
+            old_content: old.map(str::to_string),
+            new_content: new.map(str::to_string),
+            content_omitted: false,
+            additions: None,
+            deletions: None,
+            repo_id: None,
+        }
+    }
+
+    #[test]
+    fn stats_only_strips_content_but_keeps_line_counts() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let mut d = diff_with(Some("a\nb\n"), Some("a\nB\nc\n"));
+        apply_stream_omit_policy(&mut d, &sent, true);
+
+        assert!(d.content_omitted);
+        assert_eq!((d.old_content, d.new_content), (None, None));
+        assert_eq!((d.additions, d.deletions), (Some(2), Some(1)));
+        assert_eq!(sent.load(Ordering::Relaxed), 0, "nothing was sent");
+    }
+
+    #[test]
+    fn omitting_keeps_precomputed_counts() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let mut d = diff_with(Some("x\n"), Some("y\n"));
+        d.additions = Some(40);
+        d.deletions = Some(7);
+        apply_stream_omit_policy(&mut d, &sent, true);
+        assert_eq!((d.additions, d.deletions), (Some(40), Some(7)));
+    }
+
+    #[test]
+    fn content_is_sent_and_counted_until_the_cumulative_cap() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let mut small = diff_with(Some("abc"), Some("de"));
+        apply_stream_omit_policy(&mut small, &sent, false);
+        assert!(!small.content_omitted);
+        assert_eq!(small.new_content.as_deref(), Some("de"));
+        assert_eq!(sent.load(Ordering::Relaxed), 5);
+
+        // Exactly reaching the cap is still allowed...
+        sent.store(MAX_CUMULATIVE_DIFF_BYTES - 5, Ordering::Relaxed);
+        let mut fits = diff_with(Some("abc"), Some("de"));
+        apply_stream_omit_policy(&mut fits, &sent, false);
+        assert!(!fits.content_omitted);
+        assert_eq!(sent.load(Ordering::Relaxed), MAX_CUMULATIVE_DIFF_BYTES);
+
+        // ...one byte over is not, and the budget is not charged for it.
+        let mut over = diff_with(Some("y\n"), Some("z\n"));
+        apply_stream_omit_policy(&mut over, &sent, false);
+        assert!(over.content_omitted);
+        assert_eq!((over.old_content, over.new_content), (None, None));
+        assert_eq!((over.additions, over.deletions), (Some(1), Some(1)));
+        assert_eq!(sent.load(Ordering::Relaxed), MAX_CUMULATIVE_DIFF_BYTES);
+    }
+
+    /// An added file has no old content. When its content is omitted
+    /// without precomputed counts, `omit_diff_contents` diffs "" against the
+    /// new text, and `compute_line_change_counts` pads "" to "\n", so the
+    /// file is reported with one phantom deletion (a deleted file likewise
+    /// gets a phantom addition). Latent today: `GitService::get_diffs` fills
+    /// in counts itself, so this path only sees diffs built elsewhere.
+    #[test]
+    #[ignore = "suspected bug: omitted added file counts one phantom deletion"]
+    fn omitting_an_added_file_counts_no_deletions() {
+        let sent = Arc::new(AtomicUsize::new(0));
+        let mut added = diff_with(None, Some("z\n"));
+        apply_stream_omit_policy(&mut added, &sent, true);
+        assert_eq!((added.additions, added.deletions), (Some(1), Some(0)));
+    }
+
+    #[test]
+    fn diffs_without_content_are_left_alone() {
+        // e.g. binary files, whose content git reports as None.
+        let sent = Arc::new(AtomicUsize::new(MAX_CUMULATIVE_DIFF_BYTES));
+        let mut d = diff_with(None, None);
+        apply_stream_omit_policy(&mut d, &sent, false);
+        assert!(!d.content_omitted);
+        assert_eq!((d.additions, d.deletions), (None, None));
+    }
+
+    // --- path helpers --------------------------------------------------------
+
+    #[test]
+    fn prefix_path_joins_with_a_slash_only_when_prefixed() {
+        assert_eq!(prefix_path("a/b.rs".to_string(), None), "a/b.rs");
+        assert_eq!(
+            prefix_path("a/b.rs".to_string(), Some("repo")),
+            "repo/a/b.rs"
+        );
+    }
+
+    fn event(paths: &[&Path]) -> DebouncedEvent {
+        let mut e = notify::Event::new(notify::EventKind::Any);
+        for p in paths {
+            e = e.add_path(p.to_path_buf());
+        }
+        DebouncedEvent::new(e, std::time::Instant::now())
+    }
+
+    #[test]
+    fn extract_changed_paths_makes_paths_worktree_relative() {
+        let canonical = Path::new("/real/wt");
+        let given = Path::new("/link/wt");
+        let events = vec![
+            event(&[Path::new("/real/wt/src/a.rs"), Path::new("/link/wt/b.rs")]),
+            // Outside the worktree, and the worktree root itself: dropped.
+            event(&[Path::new("/elsewhere/c.rs"), Path::new("/real/wt")]),
+        ];
+        assert_eq!(
+            extract_changed_paths(&events, canonical, given),
+            vec!["src/a.rs".to_string(), "b.rs".to_string()]
+        );
+    }
+
+    // --- process_file_changes ------------------------------------------------
+
+    struct Tracker {
+        cumulative: Arc<AtomicUsize>,
+        full_sent: Arc<std::sync::RwLock<HashSet<String>>>,
+        known: Arc<std::sync::RwLock<HashSet<String>>>,
+    }
+
+    impl Tracker {
+        fn new() -> Self {
+            Self {
+                cumulative: Arc::new(AtomicUsize::new(0)),
+                full_sent: Arc::new(std::sync::RwLock::new(HashSet::new())),
+                known: Arc::new(std::sync::RwLock::new(HashSet::new())),
+            }
+        }
+
+        fn process(
+            &self,
+            r: &TestRepo,
+            changed: &[&str],
+            stats_only: bool,
+            prefix: Option<&str>,
+            repo_id: Uuid,
+        ) -> Vec<Value> {
+            let changed: Vec<String> = changed.iter().map(|s| s.to_string()).collect();
+            process_file_changes(
+                &r.git,
+                &r.path,
+                &Commit::new(r.merge_base),
+                &changed,
+                &self.cumulative,
+                &self.full_sent,
+                &self.known,
+                stats_only,
+                prefix,
+                repo_id,
+            )
+            .unwrap()
+            .iter()
+            .map(|m| match m {
+                LogMsg::JsonPatch(p) => serde_json::to_value(p).unwrap()[0].clone(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+        }
+    }
+
+    #[test]
+    fn changed_files_become_prefixed_add_patches_and_reverted_files_removes() {
+        let r = test_repo();
+        let repo_id = Uuid::new_v4();
+        let tracker = Tracker::new();
+        write(&r.path, "dir/new file.txt", "hi\n");
+        // a.txt is changed on the branch; b-untouched.txt never differed.
+        let ops = tracker.process(
+            &r,
+            &["dir/new file.txt", "b-untouched.txt"],
+            false,
+            Some("my-repo"),
+            repo_id,
+        );
+
+        assert_eq!(ops.len(), 2, "{ops:?}");
+        assert_eq!(ops[0]["op"], "add");
+        // The prefixed path is one pointer segment, so its slashes are escaped.
+        assert_eq!(ops[0]["path"], "/entries/my-repo~1dir~1new file.txt");
+        let content = &ops[0]["value"]["content"];
+        assert_eq!(content["newPath"], "my-repo/dir/new file.txt");
+        assert_eq!(content["repoId"], repo_id.to_string());
+        assert_eq!(content["newContent"], "hi\n");
+        // A changed path with no diff is removed from the client's view.
+        assert_eq!(
+            ops[1],
+            serde_json::json!({ "op": "remove", "path": "/entries/my-repo~1b-untouched.txt" })
+        );
+        assert!(tracker.known.read().unwrap().contains("dir/new file.txt"));
+        assert!(
+            tracker
+                .full_sent
+                .read()
+                .unwrap()
+                .contains("dir/new file.txt")
+        );
+
+        // Reverting the file: now it has no diff, so it is removed and forgotten.
+        fs::remove_file(r.path.join("dir/new file.txt")).unwrap();
+        let ops = tracker.process(&r, &["dir/new file.txt"], false, Some("my-repo"), repo_id);
+        assert_eq!(
+            ops,
+            vec![serde_json::json!({
+                "op": "remove",
+                "path": "/entries/my-repo~1dir~1new file.txt"
+            })]
+        );
+        assert!(!tracker.known.read().unwrap().contains("dir/new file.txt"));
+    }
+
+    #[test]
+    fn an_omitted_update_does_not_replace_content_the_client_already_has() {
+        let r = test_repo();
+        let tracker = Tracker::new();
+        let ops = tracker.process(&r, &["a.txt"], false, None, Uuid::new_v4());
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["path"], "/entries/a.txt");
+        assert_eq!(ops[0]["value"]["content"]["contentOmitted"], false);
+
+        // Budget exhausted: the next change to the same file would arrive
+        // without content, which would blank the full diff the client shows.
+        tracker
+            .cumulative
+            .store(MAX_CUMULATIVE_DIFF_BYTES, Ordering::Relaxed);
+        write(&r.path, "a.txt", "changed again\n");
+        assert!(
+            tracker
+                .process(&r, &["a.txt"], false, None, Uuid::new_v4())
+                .is_empty()
+        );
+
+        // A file never sent in full does get its omitted (stats-only) entry.
+        write(&r.path, "big.txt", "x\n");
+        let ops = tracker.process(&r, &["big.txt"], false, None, Uuid::new_v4());
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["value"]["content"]["contentOmitted"], true);
+        assert_eq!(ops[0]["value"]["content"]["additions"], 1);
+    }
+
+    // --- the whole stream ------------------------------------------------------
+
+    async fn next_msg(handle: &mut DiffStreamHandle) -> LogMsg {
+        tokio::time::timeout(Duration::from_secs(10), handle.next())
+            .await
+            .expect("no message within 10s")
+            .expect("stream ended")
+            .expect("stream error")
+    }
+
+    #[tokio::test]
+    async fn stream_sends_initial_diffs_then_ready_then_live_changes() {
+        let r = test_repo();
+        let repo_id = Uuid::new_v4();
+        let args = DiffStreamArgs {
+            git_service: r.git.clone(),
+            db: DBService {
+                pool: db::test_support::migrated_pool().await,
+            },
+            workspace_id: Uuid::new_v4(),
+            repo_id,
+            repo_path: r.path.clone(),
+            worktree_path: r.path.clone(),
+            branch: "feature".to_string(),
+            target_branch: "main".to_string(),
+            base_commit: Commit::new(r.merge_base),
+            stats_only: false,
+            path_prefix: Some("repo".to_string()),
+        };
+        let mut handle = create(args).await.unwrap();
+
+        let first = match next_msg(&mut handle).await {
+            LogMsg::JsonPatch(p) => serde_json::to_value(p).unwrap(),
+            other => panic!("expected the initial diff, got {other:?}"),
+        };
+        assert_eq!(first[0]["op"], "add");
+        assert_eq!(first[0]["path"], "/entries/repo~1a.txt");
+        assert_eq!(first[0]["value"]["content"]["repoId"], repo_id.to_string());
+        assert!(matches!(next_msg(&mut handle).await, LogMsg::Ready));
+
+        // Give the watcher a moment to start, then change a file.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        write(&r.path, "live.txt", "now\n");
+        let live = loop {
+            if let LogMsg::JsonPatch(p) = next_msg(&mut handle).await {
+                let v = serde_json::to_value(p).unwrap();
+                if v[0]["path"] == "/entries/repo~1live.txt" {
+                    break v;
+                }
+            }
+        };
+        assert_eq!(live[0]["op"], "add");
+        assert_eq!(live[0]["value"]["content"]["newContent"], "now\n");
+
+        fs::remove_file(r.path.join("live.txt")).unwrap();
+        let removed = loop {
+            if let LogMsg::JsonPatch(p) = next_msg(&mut handle).await {
+                let v = serde_json::to_value(p).unwrap();
+                if v[0]["path"] == "/entries/repo~1live.txt" && v[0]["op"] == "remove" {
+                    break v;
+                }
+            }
+        };
+        assert_eq!(removed[0]["op"], "remove");
+    }
+}

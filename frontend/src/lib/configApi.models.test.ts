@@ -45,9 +45,7 @@ describe('configApi.getDiscoveredModels', () => {
     const models = [
       model({ variant: 'GPT_5_2_CODEX_HIGH', label: 'gpt-5.2-codex High' }),
     ];
-    fetchMock.mockResolvedValue(
-      jsonResponse({ success: true, data: models })
-    );
+    fetchMock.mockResolvedValue(jsonResponse({ success: true, data: models }));
 
     const result = await configApi.getDiscoveredModels();
 

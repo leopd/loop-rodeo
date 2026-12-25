@@ -58,4 +58,7 @@ default = []
 qa-mode = ["services/qa-mode", "executors/qa-mode"]
 
 [dev-dependencies]
+db = { path = "../db", features = ["test-support"] }
 futures-channel = { version = "0.3", features = ["sink"] }
+tempfile = "3.21"
+tokio-tungstenite = "0.28"

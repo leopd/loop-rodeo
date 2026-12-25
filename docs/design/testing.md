@@ -1,0 +1,164 @@
+# Testing
+
+Status: current
+Scope: everything under `pnpm run test`, `pnpm run test:e2e`, `pnpm run coverage`,
+and `.github/workflows/{test,coverage}.yml`
+
+How the test suite is laid out, how to run each layer, and the rules that keep
+the slow layers from touching a real install. The plan that produced most of
+this is in `docs/design/test-plan.md`; `CLAUDE.md` has the day-to-day
+conventions for writing frontend tests.
+
+## The layers
+
+| Layer | Where | Runs against | Speed | Command |
+| --- | --- | --- | --- | --- |
+| Frontend unit and component tests | `frontend/src/**/*.test.ts(x)` | jsdom, mocked API | ~1 min for all | `pnpm run frontend:test` |
+| Frontend integration tests | `*.integration.test.ts(x)` | real hooks, stores and lists; only the network faked | in the above | same |
+| Rust unit tests | `#[cfg(test)]` modules, `crates/{git,services}/tests` | in-memory SQLite, temp git repos | seconds | `cargo test --workspace` |
+| API tests | `crates/server/tests/api/` | the real `server` binary, one per test, sandboxed | ~1.5 s for all | `cargo test -p server --test api` |
+| API tests with agent runs | `crates/server/tests/api/attempts.rs` | as above, `qa-mode` build (mock agent) | ~3 s | `pnpm run backend:test:agents` |
+| Browser tests | `e2e/tests/*.spec.ts` | Chromium + the real server, `qa-mode`, one per test | ~20 s, plus builds | `pnpm run test:e2e` |
+
+`pnpm run test` runs the first five. The browser tests are separate because
+they need a frontend build and a `qa-mode` server build first; run them when
+you touch the conversation view, layout, the phone UI, or anything an agent run
+goes through.
+
+## The sandbox (API and browser tests)
+
+Both start the real server as a child process and talk to it over HTTP. Each
+test gets a fresh directory (under `/var/tmp`, which is on disk; `/tmp` is tmpfs
+on Linux, where fsync is free and SQLite commit races never show up). The
+server is pointed into it with:
+
+- `VK_ASSET_DIR`: config, database, profiles (`utils::assets::asset_dir`)
+- `VK_TEMP_DIR`: worktrees (`utils::path::get_vibe_kanban_temp_dir`)
+- `VK_CACHE_DIR`: image cache (`utils::cache_dir`)
+- `HOME` / `XDG_*`: anything an agent or git would read from home
+- `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under VK**, where the
+  shell inherits `BACKEND_PORT` set to the user's live server port.
+- No `DBUS_SESSION_BUS_ADDRESS` / `DISPLAY`: otherwise a finished run pops a real
+  desktop notification.
+- `VK_*` variables of the agent running the tests are removed.
+
+The starting `config.json` is the server's own default (a throwaway server
+writes it once per run), with onboarding done and analytics, sounds and
+notifications off.
+
+### Agents are always the mock
+
+Agent runs use the QA mock (`crates/executors/src/executors/qa_mock.rs`), which
+only exists in a `qa-mode` build: with `--features qa-mode`, every executor is
+replaced by it. It prints ten Claude-format log lines, creates
+`qa_created_<uuid>.txt`, and, if it finds at least two files with a source
+extension (`rs ts js txt md json`), deletes one and edits another at random.
+Test repos therefore hold only extension-less or `.csv` files, so the mock's only
+change is the new file and merges stay predictable.
+
+- `VK_QA_MOCK_LINE_DELAY_SECS` sets the gap between log lines (default 1 s).
+  The harnesses set 0; a test that needs to watch output stream in sets it
+  higher (`test.use({ vkEnv: … })` in Playwright, `TestServer::start_with` in
+  Rust).
+- The Rust agent tests are compiled only with `qa-mode`, so a normal build
+  can't run a real agent from them.
+- The browser tests run `target/e2e/server`, a copy made by
+  `scripts/e2e.sh` right after the `qa-mode` build, so a later ordinary
+  `cargo build` can't swap in a binary with real agents. As a second guard the
+  server's `PATH` has no `npx`, which every real agent needs.
+- `qa-mode` also replaces repo discovery (`list_git_repos`) with cloning two
+  BloopAI repos from GitHub. Tests create projects through the API with a local
+  repo path and never open the repo picker.
+
+### Never against the live server
+
+None of this connects to the server on :3333. A few dozen automated page loads
+against it once exhausted its file descriptors and took the user's UI down (see
+the websocket fd leak notes). If you need real data, copy the database into a
+sandbox and point `VK_ASSET_DIR` at the copy.
+
+## Browser tests
+
+`e2e/` is its own pnpm workspace package (Playwright 1.65.1, Chromium only).
+
+- `support/server.ts`: `VkServer` starts and stops the sandboxed server, and
+  has API helpers (`createProject`, `createTask`, `startAttempt`, `followUp`,
+  `waitForIdle`, `git`).
+- `support/fixtures.ts`: the `vk` fixture, one server per test; its log is
+  attached to the report when a test fails. `vkEnv` passes extra environment.
+- Two projects: `desktop` (1440×900) and `phone` (390×844, touch, mobile).
+  `phone.spec.ts` runs only on `phone`. It is Chromium emulating a phone, not
+  Safari, so the iOS keyboard notes in `phone-layout.md` still need a device.
+- In CI: one retry, so a flake is reported as "flaky" instead of failing the
+  run; traces, screenshots and video are kept for failures and uploaded with
+  the HTML report.
+
+Writing them:
+
+- Wait for what the user would see (`expect(…).toBeVisible()`), never for a
+  fixed time. The scroll tests are the exception: they let the list settle
+  before measuring, because "nothing moved" has no event to wait for.
+- Click by coordinates (`page.mouse.click`) when measuring scroll:
+  `locator.click()` first scrolls its target into view, which looks exactly
+  like the app jumping.
+- Kanban columns carry `data-column-id="<status>"`.
+- The task form has no dialog role; find its fields by placeholder.
+- Check the test can fail. For the scroll tests that meant rebuilding the
+  frontend with the follow-output logic broken both ways; the first version of
+  the "stays pinned" test passed either way, because a zero-delay reply lands
+  in one burst while earlier turns collapse.
+- `E2E_SKIP_BUILD=1 pnpm run test:e2e` reuses the last build;
+  `pnpm run test:e2e -- -g merge` passes arguments to Playwright.
+- In debug builds the server serves `frontend/dist` from disk at runtime
+  (rust-embed), from the checkout it was built in. It doesn't follow a
+  symlinked `dist`.
+
+## CI
+
+`.github/workflows/test.yml` runs on every pull request and on every push to
+`main`:
+
+- **test**: frontend lint, i18n check, prettier, tsc (frontend and e2e),
+  Vitest; `cargo fmt`, generated types and SQLx cache checks, clippy (with and
+  without `qa-mode`), `cargo test --workspace`, the agent API tests.
+- **e2e**: builds the frontend and the `qa-mode` server, installs Chromium, runs
+  Playwright, and uploads the report.
+
+The jobs run in parallel on `ubuntu-latest`. Nothing is a *required* check
+unless branch protection makes it one. The repo is private, so these use the
+account's Actions minutes, roughly two Rust builds per run.
+
+`.github/workflows/coverage.yml` runs on pushes to `main` and on demand. It
+writes the numbers to the job summary and uploads HTML reports, and never fails
+on a low number.
+
+## Coverage
+
+`pnpm run coverage` (or `-- frontend` / `-- rust`) produces:
+
+- `frontend/coverage/index.html`: V8 coverage of `frontend/src`, without tests
+  and `ui-new`.
+- `target/coverage/html/index.html`: `cargo llvm-cov` over the workspace tests
+  plus the `qa-mode` API tests. The server those tests spawn is instrumented
+  too, so route handlers count.
+
+There is no threshold, on purpose.
+
+## Known gaps recorded as skipped tests
+
+These are real behaviours found while writing the suite, left as `it.skip` /
+`#[ignore]` tests that fail when enabled, so a fix has a ready-made check:
+
+- Board drops its tasks while the task stream reconnects
+  (`useProjectTasks.integration.test.ts`).
+- Settings: a failed save reports success and loses the edit
+  (`GeneralSettings`, `AgentSettings`); ProjectSettings can restore the old
+  name if the projects stream lags; McpSettings can save one agent's servers
+  into another's file after a failed load.
+- Event streams: tasks, execution-process, scratch and workspace streams never
+  resync after the event channel overflows (16,384 messages; the projects
+  stream does): `streams.rs`, `tasks_stream_resyncs_after_lagging`.
+- Diff stream: dropping content from a diff without line counts reports a
+  phantom +1/-1 (`diff_stream.rs`).
+- Log normalizers: see the `#[ignore]` tests in
+  `crates/executors/src/executors/{codex,droid,acp}/normalize_logs.rs`.

@@ -53,6 +53,15 @@ import TaskKanbanBoard from '@/components/tasks/TaskKanbanBoard';
 import TaskStatusList from '@/components/tasks/TaskStatusList';
 import { useProjectTasks } from '@/hooks/useProjectTasks';
 import { buildKanbanColumns } from '@/utils/kanbanBoard';
+import {
+  TASK_STATUSES,
+  cycleLayoutMode,
+  latestAttemptId as pickLatestAttemptId,
+  parseLayoutMode,
+  taskToSelect,
+  truncateTitle,
+  type BoardMove,
+} from '@/utils/taskNavigation';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useHotkeysContext } from 'react-hotkeys-hook';
 import { TasksLayout, type LayoutMode } from '@/components/layout/TasksLayout';
@@ -84,17 +93,6 @@ import type {
 } from 'shared/types';
 
 type Task = TaskWithAttemptStatus;
-
-const TASK_STATUSES = [
-  'todo',
-  'inprogress',
-  'inreview',
-  'done',
-  'cancelled',
-] as const;
-
-const normalizeStatus = (status: string): TaskStatus =>
-  status.toLowerCase() as TaskStatus;
 
 function GitErrorBanner() {
   const { error: gitError } = useGitOperationsError();
@@ -244,15 +242,10 @@ export function ProjectTasks() {
     }
   );
 
-  const latestAttemptId = useMemo(() => {
-    if (!attempts?.length) return undefined;
-    return [...attempts].sort((a, b) => {
-      const diff =
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-      if (diff !== 0) return diff;
-      return a.id.localeCompare(b.id);
-    })[0].id;
-  }, [attempts]);
+  const latestAttemptId = useMemo(
+    () => pickLatestAttemptId(attempts ?? []),
+    [attempts]
+  );
 
   const navigateWithSearch = useCallback(
     (pathname: string, options?: { replace?: boolean }) => {
@@ -300,9 +293,7 @@ export function ProjectTasks() {
     attempt?.id
   );
 
-  const rawMode = searchParams.get('view') as LayoutMode;
-  const mode: LayoutMode =
-    rawMode === 'preview' || rawMode === 'diffs' ? rawMode : null;
+  const mode: LayoutMode = parseLayoutMode(searchParams.get('view'));
 
   // TODO: Remove this redirect after v0.1.0 (legacy URL support for bookmarked links)
   // Migrates old `view=logs` to `view=diffs`
@@ -434,13 +425,7 @@ export function ProjectTasks() {
    */
   const cycleView = useCallback(
     (direction: 'forward' | 'backward' = 'forward') => {
-      const order: LayoutMode[] = [null, 'preview', 'diffs'];
-      const idx = order.indexOf(mode);
-      const next =
-        direction === 'forward'
-          ? order[(idx + 1) % order.length]
-          : order[(idx - 1 + order.length) % order.length];
-      setMode(next);
+      setMode(cycleLayoutMode(mode, direction));
     },
     [mode, setMode]
   );
@@ -458,9 +443,7 @@ export function ProjectTasks() {
     () => {
       if (isPanelOpen) {
         // Track keyboard shortcut before cycling view
-        const order: LayoutMode[] = [null, 'preview', 'diffs'];
-        const idx = order.indexOf(mode);
-        const next = order[(idx + 1) % order.length];
+        const next = cycleLayoutMode(mode, 'forward');
 
         if (next === 'preview') {
           posthog?.capture('preview_navigated', {
@@ -491,9 +474,7 @@ export function ProjectTasks() {
     () => {
       if (isPanelOpen) {
         // Track keyboard shortcut before cycling view
-        const order: LayoutMode[] = [null, 'preview', 'diffs'];
-        const idx = order.indexOf(mode);
-        const next = order[(idx - 1 + order.length) % order.length];
+        const next = cycleLayoutMode(mode, 'backward');
 
         if (next === 'preview') {
           posthog?.capture('preview_navigated', {
@@ -553,95 +534,29 @@ export function ProjectTasks() {
     [projectId, navigateWithSearch, config?.beta_workspaces]
   );
 
-  const selectNextTask = useCallback(() => {
-    if (selectedTask) {
-      const statusKey = normalizeStatus(selectedTask.status);
-      const tasksInStatus = visibleTasksByStatus[statusKey] || [];
-      const currentIndex = tasksInStatus.findIndex(
-        (task) => task.id === selectedTask.id
-      );
-      if (currentIndex >= 0 && currentIndex < tasksInStatus.length - 1) {
-        handleViewTaskDetails(tasksInStatus[currentIndex + 1]);
-      }
-    } else {
-      for (const status of TASK_STATUSES) {
-        const tasks = visibleTasksByStatus[status];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          break;
-        }
-      }
-    }
-  }, [selectedTask, visibleTasksByStatus, handleViewTaskDetails]);
-
-  const selectPreviousTask = useCallback(() => {
-    if (selectedTask) {
-      const statusKey = normalizeStatus(selectedTask.status);
-      const tasksInStatus = visibleTasksByStatus[statusKey] || [];
-      const currentIndex = tasksInStatus.findIndex(
-        (task) => task.id === selectedTask.id
-      );
-      if (currentIndex > 0) {
-        handleViewTaskDetails(tasksInStatus[currentIndex - 1]);
-      }
-    } else {
-      for (const status of TASK_STATUSES) {
-        const tasks = visibleTasksByStatus[status];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          break;
-        }
-      }
-    }
-  }, [selectedTask, visibleTasksByStatus, handleViewTaskDetails]);
-
-  const selectNextColumn = useCallback(() => {
-    if (selectedTask) {
-      const currentStatus = normalizeStatus(selectedTask.status);
-      const currentIndex = TASK_STATUSES.findIndex(
-        (status) => status === currentStatus
-      );
-      for (let i = currentIndex + 1; i < TASK_STATUSES.length; i++) {
-        const tasks = visibleTasksByStatus[TASK_STATUSES[i]];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          return;
-        }
-      }
-    } else {
-      for (const status of TASK_STATUSES) {
-        const tasks = visibleTasksByStatus[status];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          break;
-        }
-      }
-    }
-  }, [selectedTask, visibleTasksByStatus, handleViewTaskDetails]);
-
-  const selectPreviousColumn = useCallback(() => {
-    if (selectedTask) {
-      const currentStatus = normalizeStatus(selectedTask.status);
-      const currentIndex = TASK_STATUSES.findIndex(
-        (status) => status === currentStatus
-      );
-      for (let i = currentIndex - 1; i >= 0; i--) {
-        const tasks = visibleTasksByStatus[TASK_STATUSES[i]];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          return;
-        }
-      }
-    } else {
-      for (const status of TASK_STATUSES) {
-        const tasks = visibleTasksByStatus[status];
-        if (tasks && tasks.length > 0) {
-          handleViewTaskDetails(tasks[0]);
-          break;
-        }
-      }
-    }
-  }, [selectedTask, visibleTasksByStatus, handleViewTaskDetails]);
+  const selectOnBoard = useCallback(
+    (move: BoardMove) => {
+      const next = taskToSelect(selectedTask, visibleTasksByStatus, move);
+      if (next) handleViewTaskDetails(next);
+    },
+    [selectedTask, visibleTasksByStatus, handleViewTaskDetails]
+  );
+  const selectNextTask = useCallback(
+    () => selectOnBoard('down'),
+    [selectOnBoard]
+  );
+  const selectPreviousTask = useCallback(
+    () => selectOnBoard('up'),
+    [selectOnBoard]
+  );
+  const selectNextColumn = useCallback(
+    () => selectOnBoard('right'),
+    [selectOnBoard]
+  );
+  const selectPreviousColumn = useCallback(
+    () => selectOnBoard('left'),
+    [selectOnBoard]
+  );
 
   const handleReorder = useCallback(
     (taskId: string, placement: ReorderTask) =>
@@ -670,18 +585,6 @@ export function ProjectTasks() {
   if (projectLoading && isInitialTasksLoad) {
     return <Loader message={t('loading')} size={32} className="py-8" />;
   }
-
-  const truncateTitle = (title: string | undefined, maxLength = 20) => {
-    if (!title) return 'Task';
-    if (title.length <= maxLength) return title;
-
-    const truncated = title.substring(0, maxLength);
-    const lastSpace = truncated.lastIndexOf(' ');
-
-    return lastSpace > 0
-      ? `${truncated.substring(0, lastSpace)}...`
-      : `${truncated}...`;
-  };
 
   const kanbanContent =
     tasks.length === 0 ? (

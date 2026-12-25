@@ -46,7 +46,13 @@ pub fn is_wsl2() -> bool {
     })
 }
 
+/// Overrides [`cache_dir`]. See [`assets::ASSET_DIR_ENV`].
+pub const CACHE_DIR_ENV: &str = "VK_CACHE_DIR";
+
 pub fn cache_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os(CACHE_DIR_ENV).filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
     let proj = if cfg!(debug_assertions) {
         ProjectDirs::from("ai", "bloop-dev", env!("CARGO_PKG_NAME"))
             .expect("OS didn't give us a home directory")

@@ -577,3 +577,328 @@ fn format_mcp_auth_status(status: &codex_app_server_protocol::McpAuthStatus) -> 
         codex_app_server_protocol::McpAuthStatus::OAuth => "oauth",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use codex_app_server_protocol::{McpAuthStatus, McpServerStatus};
+    use codex_core::protocol::{SessionConfiguredEvent, TokenCountEvent};
+    use serde_json::Value;
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+    use crate::logs::{
+        NormalizedEntryType,
+        utils::test_support::{entry_kind, run_normalizer},
+    };
+
+    #[test]
+    fn parse_recognizes_codex_commands() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("/init", Some("Init")),
+            ("  /INIT  ", Some("Init")),
+            ("/status", Some("Status")),
+            ("/mcp", Some("Mcp")),
+            ("/compact", Some("Compact(None)")),
+            ("/compact   ", Some("Compact(None)")),
+            ("/compact x", Some("Compact(x)")),
+            (
+                "/compact keep the API notes\nand tests",
+                Some("Compact(keep the API notes\nand tests)"),
+            ),
+            ("/review", None),
+            ("/unknown arg", None),
+            ("init", None),
+            ("please /init", None),
+            ("/", None),
+            ("/ init", None),
+            ("", None),
+        ];
+        for (prompt, expected) in cases {
+            let got = CodexSlashCommand::parse(prompt).map(|cmd| match cmd {
+                CodexSlashCommand::Init => "Init".to_string(),
+                CodexSlashCommand::Status => "Status".to_string(),
+                CodexSlashCommand::Mcp => "Mcp".to_string(),
+                CodexSlashCommand::Compact { instructions: None } => "Compact(None)".to_string(),
+                CodexSlashCommand::Compact {
+                    instructions: Some(i),
+                } => format!("Compact({i})"),
+            });
+            assert_eq!(got.as_deref(), *expected, "prompt {prompt:?}");
+        }
+    }
+
+    fn server(name: &str, auth_status: McpAuthStatus, with_extras: bool) -> McpServerStatus {
+        let mut tools = std::collections::HashMap::new();
+        if with_extras {
+            for tool in ["zeta", "alpha"] {
+                tools.insert(
+                    tool.to_string(),
+                    serde_json::from_value(serde_json::json!({
+                        "name": tool,
+                        "inputSchema": { "type": "object" }
+                    }))
+                    .unwrap(),
+                );
+            }
+        }
+        let resources = if with_extras {
+            vec![
+                serde_json::from_value(serde_json::json!({ "name": "readme", "uri": "file:///r" }))
+                    .unwrap(),
+                serde_json::from_value(serde_json::json!({ "name": "docs", "uri": "file:///d" }))
+                    .unwrap(),
+            ]
+        } else {
+            vec![]
+        };
+        let resource_templates = if with_extras {
+            vec![
+                serde_json::from_value(
+                    serde_json::json!({ "name": "issue", "uriTemplate": "gh://{id}" }),
+                )
+                .unwrap(),
+            ]
+        } else {
+            vec![]
+        };
+        McpServerStatus {
+            name: name.to_string(),
+            tools,
+            resources,
+            resource_templates,
+            auth_status,
+        }
+    }
+
+    #[test]
+    fn mcp_status_markdown() {
+        assert_eq!(format_mcp_status(&[]), "_No MCP servers configured._");
+
+        let text = format_mcp_status(&[
+            server("github", McpAuthStatus::OAuth, true),
+            server("local", McpAuthStatus::NotLoggedIn, false),
+        ]);
+        let expected = [
+            "# MCP Servers (2)\n",
+            "## github",
+            "- **Auth**: `oauth`",
+            "- **Tools**: `alpha`, `zeta`",
+            "- **Resources**: `docs`, `readme`",
+            "- **Resource Templates**: `issue`",
+            "",
+            "## local",
+            "- **Auth**: `not logged in`",
+            "- **Tools**: _none_",
+            "",
+        ]
+        .join("\n");
+        assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn mcp_auth_status_labels() {
+        let cases = [
+            (McpAuthStatus::Unsupported, "unsupported"),
+            (McpAuthStatus::NotLoggedIn, "not logged in"),
+            (McpAuthStatus::BearerToken, "bearer token"),
+            (McpAuthStatus::OAuth, "oauth"),
+        ];
+        for (status, label) in cases {
+            assert_eq!(format_mcp_auth_status(&status), label);
+        }
+    }
+
+    #[test]
+    fn ask_for_approval_maps_to_codex_policy() {
+        let cases = [
+            (
+                AskForApproval::UnlessTrusted,
+                CodexAskForApproval::UnlessTrusted,
+            ),
+            (AskForApproval::OnFailure, CodexAskForApproval::OnFailure),
+            (AskForApproval::OnRequest, CodexAskForApproval::OnRequest),
+            (AskForApproval::Never, CodexAskForApproval::Never),
+        ];
+        for (ours, theirs) in cases {
+            assert_eq!(Codex::map_ask_for_approval(&ours), theirs);
+        }
+    }
+
+    fn rollout_item(value: Value) -> RolloutItem {
+        serde_json::from_value(value).expect("rollout item")
+    }
+
+    fn turn_context(model: &str) -> RolloutItem {
+        rollout_item(serde_json::json!({
+            "type": "turn_context",
+            "payload": {
+                "cwd": "/tmp/wt",
+                "approval_policy": "on-request",
+                "sandbox_policy": { "type": "read-only" },
+                "model": model,
+                "effort": "high",
+                "summary": "auto"
+            }
+        }))
+    }
+
+    fn token_count(total: i64, last: i64, window: Option<i64>) -> RolloutItem {
+        let usage = |t: i64| {
+            serde_json::json!({
+                "input_tokens": t - 3,
+                "cached_input_tokens": 1,
+                "output_tokens": 2,
+                "reasoning_output_tokens": 1,
+                "total_tokens": t
+            })
+        };
+        rollout_item(serde_json::json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": usage(total),
+                    "last_token_usage": usage(last),
+                    "model_context_window": window
+                },
+                "rate_limits": null
+            }
+        }))
+    }
+
+    #[test]
+    fn latest_turn_context_and_token_usage_pick_the_last_one() {
+        let items = vec![
+            turn_context("gpt-5"),
+            token_count(100, 100, Some(1000)),
+            turn_context("gpt-5-codex"),
+            token_count(250, 150, Some(1000)),
+            rollout_item(serde_json::json!({
+                "type": "event_msg",
+                "payload": { "type": "token_count", "info": null, "rate_limits": null }
+            })),
+        ];
+        assert_eq!(
+            Codex::latest_turn_context(&items).map(|c| c.model),
+            Some("gpt-5-codex".to_string())
+        );
+        let usage = Codex::latest_token_usage(&items).expect("usage");
+        assert_eq!(usage.total_token_usage.total_tokens, 250);
+        assert_eq!(usage.last_token_usage.total_tokens, 150);
+
+        assert!(Codex::latest_turn_context(&[]).is_none());
+        assert!(Codex::latest_token_usage(&[turn_context("m")]).is_none());
+    }
+
+    #[test]
+    fn token_usage_markdown() {
+        let RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+            info: Some(info), ..
+        })) = token_count(250, 150, Some(1000))
+        else {
+            panic!("expected token count");
+        };
+        assert_eq!(
+            Codex::format_token_usage(&info),
+            vec![
+                "**Total**: `250`".to_string(),
+                "  - Input: `247` | Output: `2` | Reasoning: `1` | Cached: `1`".to_string(),
+                "\n**Last Turn**: `150`".to_string(),
+                "  - Input: `147` | Output: `2` | Reasoning: `1` | Cached: `1`".to_string(),
+                "\n**Context Window**: `1000`".to_string(),
+            ]
+        );
+
+        let RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+            info: Some(info), ..
+        })) = token_count(5, 5, None)
+        else {
+            panic!("expected token count");
+        };
+        assert!(
+            !Codex::format_token_usage(&info)
+                .iter()
+                .any(|l| l.contains("Context Window"))
+        );
+    }
+
+    /// Write events the way a slash command's static reply does, then feed
+    /// what was written to the Codex normalizer: the two must agree.
+    async fn written_lines(events: Vec<EventMsg>) -> Vec<String> {
+        let (writer, mut reader) = tokio::io::duplex(64 * 1024);
+        let log_writer = LogWriter::new(writer);
+        for event in events {
+            log_event_notification(&log_writer, event).await.unwrap();
+        }
+        drop(log_writer);
+        let mut out = String::new();
+        reader.read_to_string(&mut out).await.unwrap();
+        out.lines().map(str::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn static_replies_round_trip_through_the_normalizer() {
+        let session: SessionConfiguredEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "0199a213-81c0-7800-8aa1-bbab2a035a53",
+            "model": "gpt-5-codex",
+            "model_provider_id": "openai",
+            "approval_policy": "on-request",
+            "sandbox_policy": { "type": "read-only" },
+            "cwd": "/tmp/wt",
+            "history_log_id": 0,
+            "history_entry_count": 0,
+            "initial_messages": [{ "type": "agent_message", "message": "old history" }],
+            "rollout_path": "/tmp/rollout.jsonl"
+        }))
+        .unwrap();
+
+        let lines = written_lines(vec![
+            EventMsg::SessionConfigured(session),
+            EventMsg::AgentMessage(AgentMessageEvent {
+                message: "# Session Status".to_string(),
+            }),
+            EventMsg::Error(ErrorEvent {
+                message: "Status unavailable: no rollout".to_string(),
+                codex_error_info: None,
+            }),
+        ])
+        .await;
+
+        assert_eq!(lines.len(), 3);
+        assert!(
+            !lines[0].contains("old history"),
+            "initial_messages must be stripped: {}",
+            lines[0]
+        );
+
+        let run = run_normalizer(&lines, |store| {
+            crate::executors::codex::normalize_logs::normalize_logs(store, Path::new("/tmp/wt"))
+        })
+        .await;
+        assert_eq!(
+            run.session_ids,
+            vec!["0199a213-81c0-7800-8aa1-bbab2a035a53".to_string()]
+        );
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.clone()))
+            .collect();
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0].1, "model: gpt-5-codex");
+        assert_eq!(
+            got[1],
+            (
+                "assistant_message".to_string(),
+                "# Session Status".to_string()
+            )
+        );
+        assert!(matches!(
+            run.entries[2].entry_type,
+            NormalizedEntryType::ErrorMessage { .. }
+        ));
+        assert!(got[2].1.contains("Status unavailable: no rollout"));
+    }
+}

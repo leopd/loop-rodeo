@@ -1,6 +1,7 @@
 packages:
   - frontend
   - remote-frontend
+  - e2e
 
 allowBuilds:
   core-js: true

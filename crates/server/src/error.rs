@@ -319,6 +319,14 @@ impl IntoResponse for ApiError {
                 "GitServiceError",
                 "A rebase is already in progress. Resolve conflicts or abort the rebase, then retry.",
             ),
+            // Things the user can fix (rebase, commit, pick another branch):
+            // show git's own message rather than "an internal error".
+            ApiError::GitService(
+                err @ (GitServiceError::BranchesDiverged(_) | GitServiceError::WorktreeDirty(_, _)),
+            ) => ErrorInfo::conflict("GitServiceError", err.to_string()),
+            ApiError::GitService(err @ GitServiceError::BranchNotFound(_)) => {
+                ErrorInfo::not_found("GitServiceError", err.to_string())
+            }
             ApiError::GitService(_) => ErrorInfo::internal("GitServiceError"),
             ApiError::GitHost(_) => ErrorInfo::internal("GitHostError"),
 
@@ -380,6 +388,11 @@ impl IntoResponse for ApiError {
             ApiError::Container(_) => ErrorInfo::internal("ContainerError"),
             ApiError::Executor(_) => ErrorInfo::internal("ExecutorError"),
             ApiError::CommandBuilder(_) => ErrorInfo::internal("CommandBuildError"),
+            // Handlers look rows up with `.ok_or(sqlx::Error::RowNotFound)?`, so
+            // this is almost always an id in the request that doesn't exist.
+            ApiError::Database(sqlx::Error::RowNotFound) => {
+                ErrorInfo::not_found("DatabaseError", "Not found.")
+            }
             ApiError::Database(_) => ErrorInfo::internal("DatabaseError"),
             ApiError::Worktree(_) => ErrorInfo::internal("WorktreeError"),
             ApiError::Config(_) => ErrorInfo::internal("ConfigError"),
@@ -520,5 +533,217 @@ impl From<ProjectRepoError> for ApiError {
                 ApiError::Conflict("Repository already exists in project".to_string())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use axum::body::to_bytes;
+
+    use super::*;
+
+    async fn respond(err: ApiError) -> (StatusCode, serde_json::Value) {
+        let response = err.into_response();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    async fn status_of(err: ApiError) -> StatusCode {
+        respond(err).await.0
+    }
+
+    #[tokio::test]
+    async fn body_is_a_failed_api_response_with_the_message() {
+        let (status, body) = respond(ApiError::BadRequest("Title is required".into())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["success"], false);
+        assert_eq!(body["message"], "Title is required");
+        assert_eq!(body["data"], serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn internal_errors_hide_their_details() {
+        let (status, body) = respond(ApiError::Io(std::io::Error::other(
+            "/home/someone/secret: permission denied",
+        )))
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let message = body["message"].as_str().unwrap();
+        assert_eq!(message, "An internal error occurred. Please try again.");
+    }
+
+    #[tokio::test]
+    async fn missing_rows_are_not_found_rather_than_server_errors() {
+        let (status, body) = respond(ApiError::Database(sqlx::Error::RowNotFound)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["message"], "Not found.");
+        assert_eq!(
+            status_of(ApiError::Database(sqlx::Error::PoolTimedOut)).await,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[tokio::test]
+    async fn not_found_variants_are_404() {
+        for err in [
+            ApiError::Project(ProjectError::ProjectNotFound),
+            ApiError::Repo(RepoError::NotFound),
+            ApiError::Workspace(WorkspaceError::TaskNotFound),
+            ApiError::Workspace(WorkspaceError::BranchNotFound("feature".into())),
+            ApiError::Session(SessionError::NotFound),
+            ApiError::ExecutionProcess(ExecutionProcessError::ExecutionProcessNotFound),
+            ApiError::Image(ImageError::NotFound),
+        ] {
+            let label = format!("{err:?}");
+            assert_eq!(status_of(err).await, StatusCode::NOT_FOUND, "{label}");
+        }
+    }
+
+    #[tokio::test]
+    async fn git_conflicts_are_409_with_the_git_message() {
+        let (status, body) = respond(ApiError::GitService(GitServiceError::MergeConflicts {
+            message: "Merge failed due to conflicts.".into(),
+            conflicted_files: vec!["a.txt".into()],
+        }))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["message"], "Merge failed due to conflicts.");
+
+        assert_eq!(
+            status_of(ApiError::GitService(GitServiceError::RebaseInProgress)).await,
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[tokio::test]
+    async fn git_errors_the_user_can_fix_keep_their_message() {
+        let (status, body) = respond(ApiError::GitService(GitServiceError::BranchesDiverged(
+            "Cannot merge: base branch 'main' is 1 commits ahead".into(),
+        )))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            body["message"],
+            "Branches diverged: Cannot merge: base branch 'main' is 1 commits ahead"
+        );
+
+        let (status, body) = respond(ApiError::GitService(GitServiceError::WorktreeDirty(
+            "main".into(),
+            "a.txt".into(),
+        )))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["message"], "main has uncommitted changes: a.txt");
+
+        assert_eq!(
+            status_of(ApiError::GitService(GitServiceError::BranchNotFound(
+                "feature".into()
+            )))
+            .await,
+            StatusCode::NOT_FOUND
+        );
+        // Anything else from git stays an opaque 500.
+        assert_eq!(
+            status_of(ApiError::GitService(GitServiceError::InvalidRepository(
+                "/x".into()
+            )))
+            .await,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[tokio::test]
+    async fn session_executor_mismatch_names_both_executors() {
+        let (status, body) = respond(ApiError::Session(SessionError::ExecutorMismatch {
+            expected: "CLAUDE_CODE".into(),
+            actual: "CODEX".into(),
+        }))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let message = body["message"].as_str().unwrap();
+        assert!(
+            message.contains("CLAUDE_CODE") && message.contains("CODEX"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn image_too_large_reports_sizes_in_megabytes() {
+        let (status, body) = respond(ApiError::Image(ImageError::TooLarge(
+            15 * 1_048_576,
+            10 * 1_048_576,
+        )))
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(
+            body["message"],
+            "This image is too large (15.0 MB). Maximum file size is 10.0 MB."
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_http_errors_keep_status_and_prefer_the_json_error_field() {
+        let (status, body) = respond(ApiError::RemoteClient(RemoteClientError::Http {
+            status: 429,
+            body: r#"{"error":"Slow down"}"#.into(),
+        }))
+        .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body["message"], "Slow down");
+
+        let (status, body) = respond(ApiError::RemoteClient(RemoteClientError::Http {
+            status: 503,
+            body: "plain text".into(),
+        }))
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["message"], "plain text");
+
+        // A status that isn't valid HTTP falls back to Bad Gateway.
+        assert_eq!(
+            status_of(ApiError::RemoteClient(RemoteClientError::Http {
+                status: 42,
+                body: String::new(),
+            }))
+            .await,
+            StatusCode::BAD_GATEWAY
+        );
+    }
+
+    #[test]
+    fn project_service_errors_map_to_client_errors() {
+        let path = PathBuf::from("/nowhere");
+        let cases: Vec<(ProjectServiceError, &str)> = vec![
+            (
+                ProjectServiceError::PathNotFound(path.clone()),
+                "Bad request: Path does not exist: /nowhere",
+            ),
+            (
+                ProjectServiceError::NotGitRepository(path),
+                "Bad request: Path is not a git repository: /nowhere",
+            ),
+            (
+                ProjectServiceError::DuplicateGitRepoPath,
+                "Conflict: A project with this git repository path already exists",
+            ),
+        ];
+        for (err, expected) in cases {
+            assert_eq!(ApiError::from(err).to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn project_repo_errors_map_to_client_errors() {
+        assert!(matches!(
+            ApiError::from(ProjectRepoError::NotFound),
+            ApiError::BadRequest(_)
+        ));
+        assert!(matches!(
+            ApiError::from(ProjectRepoError::AlreadyExists),
+            ApiError::Conflict(_)
+        ));
     }
 }

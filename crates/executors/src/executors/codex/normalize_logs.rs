@@ -1276,3 +1276,926 @@ impl ToNormalizedEntryOpt for Approval {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Fixtures are the JSON lines the Codex app server writes to stdout
+    //! (`codex/event/*` notifications, JSON-RPC responses) plus the lines VK
+    //! itself writes into the same log (`Error`, `Approval`). They are
+    //! synthetic, shaped after `codex_protocol`'s serde types.
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::logs::{
+        CommandExitStatus,
+        utils::test_support::{NormalizedRun, entry_kind, run_normalizer},
+    };
+
+    const WT: &str = "/tmp/wt";
+
+    async fn run(lines: &[String]) -> NormalizedRun {
+        run_normalizer(lines, |store| normalize_logs(store, Path::new(WT))).await
+    }
+
+    /// A `codex/event/<type>` notification carrying `msg`, as the app server
+    /// sends it.
+    fn ev(msg: Value) -> String {
+        let kind = msg["type"].as_str().unwrap_or_default().to_string();
+        json!({ "method": format!("codex/event/{kind}"), "params": { "msg": msg } }).to_string()
+    }
+
+    fn duration() -> Value {
+        json!({ "secs": 0, "nanos": 5_000_000 })
+    }
+
+    fn exec_begin(call_id: &str, command: &[&str]) -> String {
+        ev(json!({
+            "type": "exec_command_begin",
+            "call_id": call_id,
+            "turn_id": "t1",
+            "command": command,
+            "cwd": WT,
+            "parsed_cmd": [],
+        }))
+    }
+
+    fn exec_end(call_id: &str, exit_code: i32, formatted_output: &str) -> String {
+        ev(json!({
+            "type": "exec_command_end",
+            "call_id": call_id,
+            "turn_id": "t1",
+            "command": ["bash", "-lc", "ls"],
+            "cwd": WT,
+            "parsed_cmd": [],
+            "stdout": "",
+            "stderr": "",
+            "aggregated_output": formatted_output,
+            "exit_code": exit_code,
+            "duration": duration(),
+            "formatted_output": formatted_output,
+        }))
+    }
+
+    fn mcp_begin(call_id: &str) -> String {
+        ev(json!({
+            "type": "mcp_tool_call_begin",
+            "call_id": call_id,
+            "invocation": {
+                "server": "vibe_kanban",
+                "tool": "list_tasks",
+                "arguments": { "project_id": "p1" }
+            }
+        }))
+    }
+
+    fn mcp_end(call_id: &str, result: Value) -> String {
+        ev(json!({
+            "type": "mcp_tool_call_end",
+            "call_id": call_id,
+            "invocation": {
+                "server": "vibe_kanban",
+                "tool": "list_tasks",
+                "arguments": { "project_id": "p1" }
+            },
+            "duration": duration(),
+            "result": result,
+        }))
+    }
+
+    fn tool_use(entry: &NormalizedEntry) -> (&str, &ActionType, &ToolStatus) {
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type,
+                status,
+            } => (tool_name, action_type, status),
+            other => panic!("expected a tool use, got {other:?}"),
+        }
+    }
+
+    fn status_name(status: &ToolStatus) -> String {
+        serde_json::to_value(status).unwrap()["status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn tool_call_id(entry: &NormalizedEntry) -> Option<String> {
+        entry
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("tool_call_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
+    #[tokio::test]
+    async fn streamed_message_deltas_build_one_assistant_entry() {
+        let run = run(&[
+            ev(json!({ "type": "agent_message_delta", "delta": "Hel" })),
+            ev(json!({ "type": "agent_message_delta", "delta": "lo" })),
+            ev(json!({ "type": "agent_message", "message": "Hello!" })),
+            ev(json!({ "type": "agent_message_delta", "delta": "Second" })),
+        ])
+        .await;
+
+        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
+        assert_eq!(contents, vec!["Hello!", "Second"]);
+        assert!(
+            run.entries
+                .iter()
+                .all(|e| matches!(e.entry_type, NormalizedEntryType::AssistantMessage))
+        );
+        // The first entry grew through the deltas before the final message set it.
+        let first: Vec<_> = run.versions[&0]
+            .iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        assert_eq!(first, vec!["Hel", "Hello", "Hello!"]);
+    }
+
+    #[tokio::test]
+    async fn reasoning_becomes_thinking_and_is_split_by_section_breaks() {
+        let run = run(&[
+            ev(json!({ "type": "agent_reasoning_delta", "delta": "Look at " })),
+            ev(json!({ "type": "agent_reasoning_delta", "delta": "the code" })),
+            ev(json!({ "type": "agent_reasoning_section_break", "item_id": "", "summary_index": 0 })),
+            ev(json!({ "type": "agent_reasoning", "text": "Then fix it" })),
+            ev(json!({ "type": "agent_message_delta", "delta": "Done" })),
+        ])
+        .await;
+
+        let kinds: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("thinking".to_string(), "Look at the code"),
+                ("thinking".to_string(), "Then fix it"),
+                ("assistant_message".to_string(), "Done"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn exec_command_goes_from_created_to_success_with_output() {
+        let run = run(&[
+            exec_begin("call_1", &["bash", "-lc", "echo hi"]),
+            ev(json!({
+                "type": "exec_command_output_delta",
+                "call_id": "call_1",
+                "stream": "stdout",
+                "chunk": "aGkK", // base64("hi\n")
+            })),
+            ev(json!({
+                "type": "exec_command_output_delta",
+                "call_id": "call_1",
+                "stream": "stderr",
+                "chunk": "d2Fybgo=", // base64("warn\n")
+            })),
+            exec_end("call_1", 0, "hi\nwarn"),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 1);
+        let versions = &run.versions[&0];
+        let statuses: Vec<_> = versions
+            .iter()
+            .map(|e| status_name(tool_use(e).2))
+            .collect();
+        assert_eq!(statuses, vec!["created", "created", "created", "success"]);
+
+        // Live output is assembled from the deltas while running...
+        let ActionType::CommandRun { result, .. } = tool_use(&versions[2]).1 else {
+            panic!("expected command run");
+        };
+        assert_eq!(
+            result.as_ref().unwrap().output.as_deref(),
+            Some("stdout:\nhi\n\nstderr:\nwarn")
+        );
+
+        // ...and replaced by Codex's formatted output when it ends.
+        let last = &run.entries[0];
+        let (tool_name, action, _) = tool_use(last);
+        assert_eq!(tool_name, "bash");
+        assert_eq!(last.content, "bash -lc echo hi");
+        assert_eq!(tool_call_id(last).as_deref(), Some("call_1"));
+        let ActionType::CommandRun { command, result } = action else {
+            panic!("expected command run, got {action:?}");
+        };
+        assert_eq!(command, "bash -lc echo hi");
+        let result = result.as_ref().unwrap();
+        assert_eq!(result.output.as_deref(), Some("hi\nwarn"));
+        assert!(matches!(
+            result.exit_status,
+            Some(CommandExitStatus::ExitCode { code: 0 })
+        ));
+    }
+
+    #[tokio::test]
+    async fn exec_command_with_nonzero_exit_fails() {
+        let run = run(&[exec_begin("call_1", &["false"]), exec_end("call_1", 2, "")]).await;
+        let (_, action, status) = tool_use(&run.entries[0]);
+        assert!(matches!(status, ToolStatus::Failed));
+        let ActionType::CommandRun { result, .. } = action else {
+            panic!("expected command run");
+        };
+        assert!(matches!(
+            result.as_ref().unwrap().exit_status,
+            Some(CommandExitStatus::ExitCode { code: 2 })
+        ));
+    }
+
+    #[tokio::test]
+    async fn exec_end_without_begin_and_empty_command_are_ignored() {
+        let run = run(&[exec_end("nope", 0, "x"), exec_begin("call_2", &[])]).await;
+        assert!(run.entries.is_empty(), "{:?}", run.entries);
+    }
+
+    #[tokio::test]
+    async fn exec_approval_request_adds_an_awaiting_command_entry() {
+        let run = run(&[ev(json!({
+            "type": "exec_approval_request",
+            "call_id": "call_9",
+            "turn_id": "t1",
+            "command": ["rm", "-rf", "build"],
+            "cwd": WT,
+            "reason": "needs write access",
+            "parsed_cmd": [],
+        }))])
+        .await;
+        assert_eq!(run.entries.len(), 1);
+        let entry = &run.entries[0];
+        assert_eq!(entry.content, "rm -rf build");
+        assert!(matches!(tool_use(entry).2, ToolStatus::Created));
+    }
+
+    /// Suspected bug: the entry created for `exec_approval_request` comes from
+    /// `CommandState::default()`, so its `tool_call_id` metadata is `""`. The
+    /// approvals service (`find_matching_tool_use` in
+    /// `crates/services/src/services/approvals.rs`) matches the pending
+    /// approval to an entry by that id, so it cannot find this one.
+    #[tokio::test]
+    #[ignore = "suspected bug: approval entry has an empty tool_call_id"]
+    async fn exec_approval_request_entry_carries_the_call_id() {
+        let run = run(&[ev(json!({
+            "type": "exec_approval_request",
+            "call_id": "call_9",
+            "turn_id": "t1",
+            "command": ["rm", "-rf", "build"],
+            "cwd": WT,
+            "parsed_cmd": [],
+        }))])
+        .await;
+        assert_eq!(tool_call_id(&run.entries[0]).as_deref(), Some("call_9"));
+    }
+
+    #[tokio::test]
+    async fn exec_approval_request_without_command_uses_reason() {
+        let run = run(&[ev(json!({
+            "type": "exec_approval_request",
+            "call_id": "call_9",
+            "turn_id": "t1",
+            "command": [],
+            "cwd": WT,
+            "reason": "network access",
+            "parsed_cmd": [],
+        }))])
+        .await;
+        assert_eq!(run.entries[0].content, "network access");
+    }
+
+    /// Suspected bug: when Codex asks for approval before running a command
+    /// (`exec_approval_request` then `exec_command_begin` with the same
+    /// `call_id`), `ExecCommandBegin` inserts a fresh `CommandState` instead of
+    /// reusing the one the approval created, so the conversation shows the
+    /// command twice and the first copy never leaves `created`.
+    #[tokio::test]
+    #[ignore = "suspected bug: approved commands are shown twice"]
+    async fn approved_command_reuses_the_approval_entry() {
+        let run = run(&[
+            ev(json!({
+                "type": "exec_approval_request",
+                "call_id": "call_9",
+                "turn_id": "t1",
+                "command": ["cargo", "build"],
+                "cwd": WT,
+                "parsed_cmd": [],
+            })),
+            exec_begin("call_9", &["cargo", "build"]),
+            exec_end("call_9", 0, "ok"),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
+        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Success));
+    }
+
+    #[tokio::test]
+    async fn mcp_tool_call_with_text_result_succeeds() {
+        let run = run(&[
+            mcp_begin("mcp_1"),
+            mcp_end(
+                "mcp_1",
+                json!({ "Ok": { "content": [
+                    { "type": "text", "text": "task A" },
+                    { "type": "text", "text": "task B" }
+                ] } }),
+            ),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 1);
+        let statuses: Vec<_> = run.versions[&0]
+            .iter()
+            .map(|e| status_name(tool_use(e).2))
+            .collect();
+        assert_eq!(statuses, vec!["created", "success"]);
+
+        let entry = &run.entries[0];
+        assert_eq!(entry.content, "list_tasks");
+        let (tool_name, action, _) = tool_use(entry);
+        assert_eq!(tool_name, "mcp:vibe_kanban:list_tasks");
+        let ActionType::Tool {
+            arguments, result, ..
+        } = action
+        else {
+            panic!("expected generic tool, got {action:?}");
+        };
+        assert_eq!(arguments, &Some(json!({ "project_id": "p1" })));
+        let result = result.as_ref().unwrap();
+        assert!(matches!(result.r#type, ToolResultValueType::Markdown));
+        assert_eq!(result.value, json!("task A\ntask B"));
+    }
+
+    #[tokio::test]
+    async fn mcp_tool_call_errors_fail() {
+        let run = run(&[
+            mcp_begin("a"),
+            mcp_end(
+                "a",
+                json!({ "Ok": { "content": [{ "type": "text", "text": "boom" }], "isError": true } }),
+            ),
+            mcp_begin("b"),
+            mcp_end("b", json!({ "Err": "server unavailable" })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 2);
+        for entry in &run.entries {
+            assert!(matches!(tool_use(entry).2, ToolStatus::Failed));
+        }
+        let ActionType::Tool { result, .. } = tool_use(&run.entries[1]).1 else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(result.as_ref().unwrap().value, json!("server unavailable"));
+    }
+
+    #[tokio::test]
+    async fn mcp_tool_call_with_non_text_content_is_json() {
+        let run = run(&[
+            mcp_begin("a"),
+            mcp_end(
+                "a",
+                json!({ "Ok": {
+                    "content": [{ "type": "image", "data": "AAAA", "mimeType": "image/png" }],
+                    "structuredContent": { "count": 2 }
+                } }),
+            ),
+        ])
+        .await;
+        let ActionType::Tool { result, .. } = tool_use(&run.entries[0]).1 else {
+            panic!("expected generic tool");
+        };
+        let result = result.as_ref().unwrap();
+        assert!(matches!(result.r#type, ToolResultValueType::Json));
+        assert_eq!(result.value, json!({ "count": 2 }));
+    }
+
+    #[tokio::test]
+    async fn patch_apply_maps_each_file_and_its_change_kind() {
+        let run = run(&[
+            ev(json!({
+                "type": "patch_apply_begin",
+                "call_id": "patch_1",
+                "turn_id": "t1",
+                "auto_approved": true,
+                "changes": {
+                    format!("{WT}/src/new.rs"): { "type": "add", "content": "fn main() {}\n" },
+                }
+            })),
+            ev(json!({
+                "type": "patch_apply_end",
+                "call_id": "patch_1",
+                "turn_id": "t1",
+                "stdout": "Success",
+                "stderr": "",
+                "success": true,
+            })),
+            ev(json!({
+                "type": "patch_apply_begin",
+                "call_id": "patch_2",
+                "turn_id": "t1",
+                "auto_approved": true,
+                "changes": {
+                    format!("{WT}/old.txt"): { "type": "delete", "content": "bye\n" },
+                }
+            })),
+            ev(json!({
+                "type": "patch_apply_begin",
+                "call_id": "patch_3",
+                "turn_id": "t1",
+                "auto_approved": true,
+                "changes": {
+                    format!("{WT}/a.rs"): {
+                        "type": "update",
+                        "unified_diff": "@@ -1 +1 @@\n-a\n+b\n",
+                        "move_path": format!("{WT}/b.rs"),
+                    },
+                }
+            })),
+            ev(json!({
+                "type": "patch_apply_end",
+                "call_id": "patch_3",
+                "turn_id": "t1",
+                "stdout": "",
+                "stderr": "conflict",
+                "success": false,
+            })),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 3);
+
+        let (tool_name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(tool_name, "edit");
+        assert!(matches!(status, ToolStatus::Success));
+        assert_eq!(run.entries[0].content, "src/new.rs");
+        assert_eq!(tool_call_id(&run.entries[0]).as_deref(), Some("patch_1"));
+        let ActionType::FileEdit { path, changes } = action else {
+            panic!("expected file edit");
+        };
+        assert_eq!(path, "src/new.rs");
+        assert!(matches!(
+            changes.as_slice(),
+            [FileChange::Write { content }] if content == "fn main() {}\n"
+        ));
+
+        // No patch_apply_end for patch_2: still in progress.
+        let (_, action, status) = tool_use(&run.entries[1]);
+        assert!(matches!(status, ToolStatus::Created));
+        assert!(matches!(
+            action,
+            ActionType::FileEdit { path, changes }
+                if path == "old.txt" && matches!(changes.as_slice(), [FileChange::Delete])
+        ));
+
+        let (_, action, status) = tool_use(&run.entries[2]);
+        assert!(matches!(status, ToolStatus::Failed));
+        let ActionType::FileEdit { path, changes } = action else {
+            panic!("expected file edit");
+        };
+        assert_eq!(path, "a.rs");
+        match changes.as_slice() {
+            [
+                FileChange::Rename { new_path },
+                FileChange::Edit {
+                    unified_diff,
+                    has_line_numbers: true,
+                },
+            ] => {
+                assert_eq!(new_path, "b.rs");
+                assert!(unified_diff.contains("-a\n+b"), "{unified_diff}");
+            }
+            other => panic!("unexpected changes {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn patch_approval_then_apply_reuses_the_same_entry() {
+        let changes = json!({
+            format!("{WT}/lib.rs"): { "type": "add", "content": "x" },
+        });
+        let run = run(&[
+            ev(json!({
+                "type": "apply_patch_approval_request",
+                "call_id": "patch_1",
+                "turn_id": "t1",
+                "changes": changes,
+            })),
+            ev(json!({
+                "type": "patch_apply_begin",
+                "call_id": "patch_1",
+                "turn_id": "t1",
+                "auto_approved": false,
+                "changes": changes,
+            })),
+            ev(json!({
+                "type": "patch_apply_end",
+                "call_id": "patch_1",
+                "turn_id": "t1",
+                "stdout": "",
+                "stderr": "",
+                "success": true,
+            })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
+        assert_eq!(run.versions[&0].len(), 3);
+        assert!(matches!(tool_use(&run.entries[0]).2, ToolStatus::Success));
+    }
+
+    #[tokio::test]
+    async fn web_search_fills_in_query_on_end() {
+        let run = run(&[
+            ev(json!({ "type": "web_search_begin", "call_id": "ws_1" })),
+            ev(json!({ "type": "web_search_end", "call_id": "ws_1", "query": "rust serde flatten" })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 1);
+        let first = &run.versions[&0][0];
+        assert_eq!(first.content, "Web search");
+        assert!(matches!(tool_use(first).2, ToolStatus::Created));
+
+        let entry = &run.entries[0];
+        let (tool_name, action, status) = tool_use(entry);
+        assert_eq!(tool_name, "web_search");
+        assert!(matches!(status, ToolStatus::Success));
+        assert!(matches!(action, ActionType::WebFetch { url } if url == "rust serde flatten"));
+        assert_eq!(entry.content, "rust serde flatten");
+    }
+
+    #[tokio::test]
+    async fn view_image_is_a_relative_file_read() {
+        let run = run(&[ev(json!({
+            "type": "view_image_tool_call",
+            "call_id": "img",
+            "path": format!("{WT}/docs/shot.png"),
+        }))])
+        .await;
+        let (tool_name, action, status) = tool_use(&run.entries[0]);
+        assert_eq!(tool_name, "view_image");
+        assert!(matches!(status, ToolStatus::Success));
+        assert!(matches!(action, ActionType::FileRead { path } if path == "docs/shot.png"));
+    }
+
+    #[tokio::test]
+    async fn plan_update_becomes_todo_list() {
+        let run = run(&[
+            ev(json!({
+                "type": "plan_update",
+                "explanation": "  Fixing the parser  ",
+                "plan": [
+                    { "step": "Write test", "status": "completed" },
+                    { "step": "Fix bug", "status": "in_progress" },
+                    { "step": "Ship", "status": "pending" }
+                ]
+            })),
+            ev(json!({
+                "type": "plan_update",
+                "plan": [{ "step": "Only step", "status": "pending" }]
+            })),
+            ev(json!({ "type": "plan_update", "explanation": "   ", "plan": [] })),
+        ])
+        .await;
+
+        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
+        assert_eq!(
+            contents,
+            vec![
+                "Fixing the parser",
+                "Plan updated (1 steps)",
+                "Plan updated"
+            ]
+        );
+        let (tool_name, action, _) = tool_use(&run.entries[0]);
+        assert_eq!(tool_name, "plan");
+        let ActionType::TodoManagement { todos, operation } = action else {
+            panic!("expected todo management");
+        };
+        assert_eq!(operation, "update");
+        let todos: Vec<_> = todos
+            .iter()
+            .map(|t| (t.content.as_str(), t.status.as_str()))
+            .collect();
+        assert_eq!(
+            todos,
+            vec![
+                ("Write test", "completed"),
+                ("Fix bug", "in_progress"),
+                ("Ship", "pending")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn warnings_errors_and_background_events() {
+        let run = run(&[
+            ev(json!({ "type": "warning", "message": "slow down" })),
+            ev(json!({ "type": "error", "message": "quota exceeded" })),
+            ev(json!({ "type": "stream_error", "message": "reconnecting" })),
+            ev(json!({ "type": "background_event", "message": "indexing" })),
+            ev(json!({ "type": "context_compacted" })),
+        ])
+        .await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.clone()))
+            .collect();
+        assert_eq!(got.len(), 5, "{got:?}");
+        assert_eq!(got[0], ("error_message".into(), "slow down".into()));
+        assert_eq!(got[1].0, "error_message");
+        assert!(
+            got[1].1.starts_with("Error: quota exceeded"),
+            "{}",
+            got[1].1
+        );
+        assert_eq!(got[2].0, "error_message");
+        assert!(got[2].1.starts_with("Stream error: reconnecting"));
+        assert_eq!(
+            got[3],
+            ("system_message".into(), "Background event: indexing".into())
+        );
+        assert_eq!(
+            got[4],
+            ("system_message".into(), "Context compacted".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn token_count_reports_last_turn_usage() {
+        let usage = |total: i64| {
+            json!({
+                "input_tokens": total - 10,
+                "cached_input_tokens": 0,
+                "output_tokens": 10,
+                "reasoning_output_tokens": 0,
+                "total_tokens": total
+            })
+        };
+        let run = run(&[
+            ev(json!({ "type": "token_count", "info": null, "rate_limits": null })),
+            ev(json!({
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": usage(90_000),
+                    "last_token_usage": usage(12_345),
+                    "model_context_window": 272_000
+                },
+                "rate_limits": null
+            })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 1);
+        let NormalizedEntryType::TokenUsageInfo(info) = &run.entries[0].entry_type else {
+            panic!("expected token usage, got {:?}", run.entries[0]);
+        };
+        assert_eq!(info.total_tokens, 12_345);
+        assert_eq!(info.model_context_window, 272_000);
+    }
+
+    #[tokio::test]
+    async fn session_configured_event_records_session_and_model() {
+        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+        let run = run(&[ev(json!({
+            "type": "session_configured",
+            "session_id": session_id,
+            "model": "gpt-5-codex",
+            "model_provider_id": "openai",
+            "approval_policy": "on-request",
+            "sandbox_policy": { "type": "read-only" },
+            "cwd": WT,
+            "reasoning_effort": "high",
+            "history_log_id": 0,
+            "history_entry_count": 0,
+            "rollout_path": "/tmp/rollout.jsonl"
+        }))])
+        .await;
+        assert_eq!(run.session_ids, vec![session_id.to_string()]);
+        assert_eq!(run.entries.len(), 1);
+        assert_eq!(
+            run.entries[0].content,
+            "model: gpt-5-codex  reasoning effort: high"
+        );
+    }
+
+    #[tokio::test]
+    async fn session_configured_server_notification_records_session() {
+        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+        let run = run(&[json!({
+            "method": "sessionConfigured",
+            "params": {
+                "sessionId": session_id,
+                "model": "gpt-5",
+                "reasoningEffort": null,
+                "historyLogId": 1,
+                "historyEntryCount": 2,
+                "initialMessages": null,
+                "rolloutPath": "/tmp/rollout.jsonl"
+            }
+        })
+        .to_string()])
+        .await;
+        assert_eq!(run.session_ids, vec![session_id.to_string()]);
+        assert_eq!(run.entries.len(), 1);
+        assert_eq!(run.entries[0].content, "model: gpt-5");
+    }
+
+    #[tokio::test]
+    async fn truncated_session_configured_line_still_yields_session_id() {
+        let session_id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+        // Cut off mid-way, as happens when the line holds a long history.
+        let line = format!(
+            r#"{{"method":"sessionConfigured","params":{{"sessionId":"{session_id}","model":"gpt-5","initialMessages":[{{"type":"user_mess"#
+        );
+        let run = run(&[
+            line,
+            r#"{"method":"sessionConfigured","params":{"sessionId":"not-a-uuid"#.to_string(),
+        ])
+        .await;
+        assert_eq!(run.session_ids, vec![session_id.to_string()]);
+        assert!(run.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn new_conversation_response_takes_session_id_from_rollout_path() {
+        let run = run(&[json!({
+            "id": 1,
+            "result": {
+                "conversationId": "0199a213-81c0-7800-8aa1-bbab2a035a53",
+                "model": "gpt-5-codex",
+                "reasoningEffort": "low",
+                "rolloutPath": "/home/u/.codex/sessions/2025/10/01/rollout-2025-10-01T10-00-00-0199a213-81c0-7800-8aa1-bbab2a035a54.jsonl"
+            }
+        })
+        .to_string()])
+        .await;
+        assert_eq!(
+            run.session_ids,
+            vec!["0199a213-81c0-7800-8aa1-bbab2a035a54".to_string()]
+        );
+        assert_eq!(
+            run.entries[0].content,
+            "model: gpt-5-codex  reasoning effort: low"
+        );
+    }
+
+    #[tokio::test]
+    async fn vk_written_errors_and_approvals() {
+        let run = run(&[
+            Error::launch_error("codex not found".into()).raw(),
+            Error::auth_required("run codex login".into()).raw(),
+            Approval::approval_response(
+                "c1".into(),
+                "codex.exec_command".into(),
+                ApprovalStatus::Denied {
+                    reason: Some("  not that one  ".into()),
+                },
+            )
+            .raw(),
+            Approval::approval_response(
+                "c2".into(),
+                "codex.apply_patch".into(),
+                ApprovalStatus::Denied { reason: None },
+            )
+            .raw(),
+            Approval::approval_response("c3".into(), "x".into(), ApprovalStatus::Approved).raw(),
+            Approval::approval_response("c4".into(), "x".into(), ApprovalStatus::Pending).raw(),
+            Approval::approval_response(
+                "c5".into(),
+                "custom_tool".into(),
+                ApprovalStatus::TimedOut,
+            )
+            .raw(),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 5, "{:#?}", run.entries);
+        assert!(matches!(
+            run.entries[0].entry_type,
+            NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::Other
+            }
+        ));
+        assert_eq!(run.entries[0].content, "codex not found");
+        assert!(matches!(
+            run.entries[1].entry_type,
+            NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::SetupRequired
+            }
+        ));
+        assert!(matches!(
+            &run.entries[2].entry_type,
+            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "Exec Command"
+        ));
+        assert_eq!(run.entries[2].content, "not that one");
+        assert!(matches!(
+            &run.entries[3].entry_type,
+            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "Edit"
+        ));
+        assert_eq!(run.entries[3].content, "User denied this tool use request");
+        assert_eq!(
+            run.entries[4].content,
+            "Approval timed out for tool custom_tool"
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_and_unknown_lines_are_skipped() {
+        let run = run(&[
+            "not json at all".to_string(),
+            "{}".to_string(),
+            r#"{"method":"codex/event/agent_message","params":{"msg":{"type":"agent_message""#
+                .to_string(),
+            json!({ "method": "account/updated", "params": {} }).to_string(),
+            json!({ "method": "codex/event/x", "params": { "msg": { "type": "brand_new_event" } } })
+                .to_string(),
+            json!({ "method": "codex/event/x", "params": { "no_msg": true } }).to_string(),
+            ev(json!({ "type": "turn_started", "model_context_window": 1000 })),
+            ev(json!({ "type": "agent_message", "message": "still here" })),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 1, "{:#?}", run.entries);
+        assert_eq!(run.entries[0].content, "still here");
+    }
+
+    #[tokio::test]
+    async fn stderr_is_normalized_inline_as_error() {
+        let store = Arc::new(MsgStore::new());
+        store.push_stdout(format!(
+            "{}\n",
+            ev(json!({ "type": "agent_message", "message": "before" }))
+        ));
+        store.push_stderr("\u{1b}[31mpanic: oh no\u{1b}[0m\n");
+        store.push_finished();
+        let run = crate::logs::utils::test_support::run_normalizer_on(store, |s| {
+            normalize_logs(s, Path::new(WT))
+        })
+        .await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.trim().to_string()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("assistant_message".into(), "before".into()),
+                ("error_message".into(), "panic: oh no".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_command_output_sections() {
+        let cases: &[(Option<&str>, Option<&str>, Option<&str>)] = &[
+            (None, None, None),
+            (Some("  \n"), Some(""), None),
+            (Some(" out \n"), None, Some("stdout:\nout")),
+            (None, Some("err\n"), Some("stderr:\nerr")),
+            (Some("o"), Some("e"), Some("stdout:\no\n\nstderr:\ne")),
+        ];
+        for (stdout, stderr, expected) in cases {
+            assert_eq!(
+                build_command_output(*stdout, *stderr).as_deref(),
+                *expected,
+                "stdout={stdout:?} stderr={stderr:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn todo_status_strings() {
+        assert_eq!(format_todo_status(&StepStatus::Pending), "pending");
+        assert_eq!(format_todo_status(&StepStatus::InProgress), "in_progress");
+        assert_eq!(format_todo_status(&StepStatus::Completed), "completed");
+    }
+
+    #[test]
+    fn approval_display_tool_names() {
+        let name = |tool: &str| {
+            Approval::approval_response("c".into(), tool.into(), ApprovalStatus::Approved)
+                .display_tool_name()
+        };
+        assert_eq!(name("codex.exec_command"), "Exec Command");
+        assert_eq!(name("codex.apply_patch"), "Edit");
+        assert_eq!(name("mcp.foo"), "mcp.foo");
+    }
+
+    #[test]
+    fn file_changes_outside_worktree_keep_absolute_path() {
+        let mut changes = HashMap::new();
+        changes.insert(
+            PathBuf::from("/elsewhere/x.txt"),
+            CodexProtoFileChange::Add {
+                content: "x".into(),
+            },
+        );
+        let normalized = normalize_file_changes(WT, &changes);
+        assert_eq!(normalized.len(), 1);
+        assert_eq!(normalized[0].0, "/elsewhere/x.txt");
+    }
+}

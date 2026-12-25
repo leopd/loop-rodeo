@@ -769,3 +769,559 @@ struct EditInput {
     #[serde(default)]
     new_string: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    //! Fixtures are the `AcpEvent` JSON lines VK's ACP harness writes to the
+    //! log for Gemini, Qwen and Copilot (see `acp/harness.rs`). They are
+    //! synthetic, built from the `agent_client_protocol` serde shapes; tool
+    //! ids follow Gemini's `<tool_name>-<timestamp>` convention.
+
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::logs::{
+        CommandExitStatus,
+        utils::test_support::{NormalizedRun, entry_kind, run_normalizer},
+    };
+
+    const WT: &str = "/tmp/wt";
+
+    async fn run(events: &[Value]) -> NormalizedRun {
+        let lines: Vec<String> = events.iter().map(Value::to_string).collect();
+        run_normalizer(&lines, |store| normalize_logs(store, Path::new(WT))).await
+    }
+
+    fn text(t: &str) -> Value {
+        json!({ "type": "text", "text": t })
+    }
+
+    fn text_content(t: &str) -> Value {
+        json!({ "type": "content", "content": text(t) })
+    }
+
+    fn tool_call(id: &str, kind: &str, title: &str, extra: Value) -> Value {
+        let mut tc = json!({ "toolCallId": id, "title": title, "kind": kind, "status": "pending" });
+        for (k, v) in extra.as_object().unwrap() {
+            tc[k] = v.clone();
+        }
+        json!({ "ToolCall": tc })
+    }
+
+    fn tool_update(id: &str, fields: Value) -> Value {
+        let mut update = json!({ "toolCallId": id });
+        for (k, v) in fields.as_object().unwrap() {
+            update[k] = v.clone();
+        }
+        json!({ "ToolUpdate": update })
+    }
+
+    fn tool_use(entry: &NormalizedEntry) -> (&str, &ActionType, &LogToolStatus) {
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type,
+                status,
+            } => (tool_name, action_type, status),
+            other => panic!("expected a tool use, got {other:?}"),
+        }
+    }
+
+    fn tool_call_id(entry: &NormalizedEntry) -> Option<String> {
+        entry
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("tool_call_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    }
+
+    #[tokio::test]
+    async fn message_and_thought_chunks_stream_into_entries() {
+        let run = run(&[
+            json!({ "SessionStart": "sess-1" }),
+            json!({ "SessionStart": "sess-2" }),
+            json!({ "User": "fix the bug" }),
+            json!({ "Thought": text("Let me ") }),
+            json!({ "Thought": text("look.") }),
+            json!({ "Message": text("\n") }),
+            json!({ "Message": text("Found ") }),
+            json!({ "Message": text("it.") }),
+            json!({ "Done": "end_turn" }),
+            json!({ "Message": text("Next turn") }),
+        ])
+        .await;
+
+        assert_eq!(run.session_ids, vec!["sess-1".to_string()]);
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("thinking".to_string(), "Let me look."),
+                ("assistant_message".to_string(), "Found it."),
+                ("assistant_message".to_string(), "Next turn"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn interleaved_thoughts_and_messages_start_new_entries() {
+        let run = run(&[
+            json!({ "Message": text("one") }),
+            json!({ "Thought": text("hmm") }),
+            json!({ "Message": text("two") }),
+            tool_call("glob-1", "search", "*.rs", json!({})),
+            json!({ "Message": text("three") }),
+        ])
+        .await;
+        let contents: Vec<_> = run.entries.iter().map(|e| e.content.as_str()).collect();
+        assert_eq!(contents, vec!["one", "hmm", "two", "*.rs", "three"]);
+    }
+
+    #[tokio::test]
+    async fn read_tool_goes_from_created_to_success_with_relative_path() {
+        let run = run(&[
+            tool_call(
+                "read_file-1717000000000",
+                "read",
+                "src/main.rs",
+                json!({ "locations": [{ "path": format!("{WT}/src/main.rs") }] }),
+            ),
+            tool_update(
+                "read_file-1717000000000",
+                json!({ "status": "completed", "content": [text_content("fn main() {}")] }),
+            ),
+        ])
+        .await;
+
+        assert_eq!(run.entries.len(), 1);
+        let statuses: Vec<_> = run.versions[&0]
+            .iter()
+            .map(|e| matches!(tool_use(e).2, LogToolStatus::Success))
+            .collect();
+        assert_eq!(statuses, vec![false, true]);
+
+        let entry = &run.entries[0];
+        let (name, action, _) = tool_use(entry);
+        assert_eq!(
+            name, "src/main.rs",
+            "the title is kept when the update has none"
+        );
+        assert!(matches!(action, ActionType::FileRead { path } if path == "src/main.rs"));
+        assert_eq!(entry.content, "src/main.rs");
+        assert_eq!(
+            tool_call_id(entry).as_deref(),
+            Some("read_file-1717000000000")
+        );
+    }
+
+    #[tokio::test]
+    async fn read_many_files_is_a_generic_tool_with_text_result() {
+        let run = run(&[
+            tool_call("read_many_files-1", "read", "Will read src/**", json!({})),
+            tool_update(
+                "read_many_files-1",
+                json!({ "status": "completed", "content": [text_content("a"), text_content("b\n")] }),
+            ),
+        ])
+        .await;
+        let entry = &run.entries[0];
+        assert_eq!(entry.content, "Read files");
+        let ActionType::Tool {
+            tool_name,
+            arguments,
+            result,
+        } = tool_use(entry).1
+        else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(tool_name, "read_many_files");
+        assert_eq!(arguments, &Some(json!("Will read src/**")));
+        assert_eq!(result.as_ref().unwrap().value, json!("a\nb\n"));
+    }
+
+    #[tokio::test]
+    async fn execute_tool_command_output_and_exit_status() {
+        let run = run(&[
+            tool_call(
+                "run_shell_command-1",
+                "execute",
+                "cargo test [current working directory /tmp/wt]",
+                json!({}),
+            ),
+            tool_update("run_shell_command-1", json!({ "status": "in_progress" })),
+            tool_update(
+                "run_shell_command-1",
+                json!({ "status": "failed", "content": [text_content("1 test failed")] }),
+            ),
+            tool_call(
+                "run_shell_command-2",
+                "execute",
+                "ignored title",
+                json!({ "rawInput": { "command": "ls -la" }, "status": "completed" }),
+            ),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 2);
+
+        let (_, action, status) = tool_use(&run.entries[0]);
+        assert!(matches!(status, LogToolStatus::Failed));
+        assert_eq!(run.entries[0].content, "cargo test");
+        let ActionType::CommandRun { command, result } = action else {
+            panic!("expected command");
+        };
+        assert_eq!(command, "cargo test");
+        let result = result.as_ref().unwrap();
+        assert_eq!(result.output.as_deref(), Some("1 test failed\n"));
+        assert!(matches!(
+            result.exit_status,
+            Some(CommandExitStatus::Success { success: false })
+        ));
+        // While running there is no exit status yet.
+        let ActionType::CommandRun { result, .. } = tool_use(&run.versions[&0][1]).1 else {
+            panic!("expected command");
+        };
+        assert!(result.as_ref().unwrap().exit_status.is_none());
+
+        let (_, action, status) = tool_use(&run.entries[1]);
+        assert!(matches!(status, LogToolStatus::Success));
+        assert!(matches!(
+            action,
+            ActionType::CommandRun { command, result: Some(r) }
+                if command == "ls -la"
+                    && matches!(r.exit_status, Some(CommandExitStatus::Success { success: true }))
+        ));
+    }
+
+    /// Suspected bug: `parse_execute_command` means to strip a trailing
+    /// " (description)" from the title, but its first branch
+    /// (`split(" [current working directory ").next()`) always matches, so
+    /// the " (" branch is dead and the description stays in the command.
+    #[tokio::test]
+    #[ignore = "suspected bug: \" (description)\" is never stripped from execute titles"]
+    async fn execute_title_description_is_stripped() {
+        let run = run(&[tool_call(
+            "run_shell_command-1",
+            "execute",
+            "npm test (Run the unit tests)",
+            json!({}),
+        )])
+        .await;
+        assert_eq!(run.entries[0].content, "npm test");
+    }
+
+    #[tokio::test]
+    async fn edit_tool_changes_from_diff_content_and_raw_input() {
+        let run = run(&[
+            tool_call(
+                "replace-1",
+                "edit",
+                "a.rs",
+                json!({
+                    "locations": [{ "path": format!("{WT}/a.rs") }],
+                    "content": [{ "type": "diff", "path": format!("{WT}/a.rs"), "oldText": "old\n", "newText": "new\n" }]
+                }),
+            ),
+            tool_call(
+                "write_file-2",
+                "edit",
+                "b.rs",
+                json!({
+                    "locations": [{ "path": format!("{WT}/b.rs") }],
+                    "content": [{ "type": "diff", "path": format!("{WT}/b.rs"), "oldText": null, "newText": "fresh\n" }]
+                }),
+            ),
+            tool_call(
+                "edit-3",
+                "edit",
+                "c.rs",
+                json!({ "rawInput": { "filePath": "c.rs", "oldString": "x", "newString": "y" } }),
+            ),
+            tool_call(
+                "edit-4",
+                "edit",
+                "d.rs",
+                json!({ "rawInput": { "filePath": "d.rs", "diff": "@@ -1 +1 @@\n-p\n+q\n" } }),
+            ),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 4);
+        let changes = |i: usize| match tool_use(&run.entries[i]).1 {
+            ActionType::FileEdit { path, changes } => (path.clone(), changes.clone()),
+            other => panic!("expected file edit, got {other:?}"),
+        };
+
+        let (path, c) = changes(0);
+        assert_eq!(path, "a.rs");
+        assert!(matches!(
+            c.as_slice(),
+            [FileChange::Edit { unified_diff, has_line_numbers: false }]
+                if unified_diff.contains("-old") && unified_diff.contains("+new")
+        ));
+
+        let (path, c) = changes(1);
+        assert_eq!(path, "b.rs");
+        assert!(matches!(c.as_slice(), [FileChange::Write { content }] if content == "fresh\n"));
+
+        let (_, c) = changes(2);
+        assert!(matches!(
+            c.as_slice(),
+            [FileChange::Edit { unified_diff, has_line_numbers: false }]
+                if unified_diff.contains("-x") && unified_diff.contains("+y")
+        ));
+
+        let (_, c) = changes(3);
+        assert!(matches!(
+            c.as_slice(),
+            [FileChange::Edit { unified_diff, has_line_numbers: true }] if unified_diff.contains("+q")
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_search_fetch_and_switch_mode() {
+        let run = run(&[
+            tool_call(
+                "delete-1",
+                "delete",
+                "old.txt",
+                json!({ "locations": [{ "path": format!("{WT}/old.txt") }] }),
+            ),
+            tool_call(
+                "search_file_content-2",
+                "search",
+                "'TODO' in src",
+                json!({ "rawInput": { "query": "TODO" } }),
+            ),
+            tool_call("glob-3", "search", "**/*.rs", json!({})),
+            tool_call(
+                "web_fetch-4",
+                "fetch",
+                "Fetch",
+                json!({ "rawInput": { "url": "https://a.example/x" } }),
+            ),
+            tool_call(
+                "web_fetch-5",
+                "fetch",
+                "Fetching \"https://b.example/y\" now",
+                json!({}),
+            ),
+            tool_call("exit_plan_mode-6", "switch_mode", "Ready", json!({})),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 6);
+        assert!(matches!(
+            tool_use(&run.entries[0]).1,
+            ActionType::FileEdit { path, changes }
+                if path == "old.txt" && matches!(changes.as_slice(), [FileChange::Delete])
+        ));
+        assert!(
+            matches!(tool_use(&run.entries[1]).1, ActionType::Search { query } if query == "TODO")
+        );
+        assert!(
+            matches!(tool_use(&run.entries[2]).1, ActionType::Search { query } if query == "**/*.rs")
+        );
+        assert!(matches!(
+            tool_use(&run.entries[3]).1,
+            ActionType::WebFetch { url } if url == "https://a.example/x"
+        ));
+        assert!(matches!(
+            tool_use(&run.entries[4]).1,
+            ActionType::WebFetch { url } if url == "https://b.example/y"
+        ));
+        assert!(matches!(
+            tool_use(&run.entries[5]).1,
+            ActionType::Other { description } if description == "switch_mode"
+        ));
+    }
+
+    #[tokio::test]
+    async fn think_and_other_tools_are_generic() {
+        let run = run(&[
+            tool_call(
+                "save_memory-1",
+                "think",
+                "Remember the port",
+                json!({ "content": [text_content("port is 3000")] }),
+            ),
+            tool_call(
+                "mcp_vibe_kanban_list_tasks-1717",
+                "other",
+                "list_tasks",
+                json!({ "rawInput": { "project_id": "p1" } }),
+            ),
+            tool_update(
+                "mcp_vibe_kanban_list_tasks-1717",
+                json!({ "status": "completed", "rawOutput": { "tasks": [] } }),
+            ),
+            tool_call("custom_call", "other", "{\"a\": 1}", json!({})),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 3);
+
+        assert_eq!(run.entries[0].content, "Saving memory");
+        let ActionType::Tool {
+            tool_name,
+            arguments,
+            result,
+        } = tool_use(&run.entries[0]).1
+        else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(tool_name, "save_memory");
+        assert_eq!(
+            arguments,
+            &Some(json!({ "title": "Remember the port", "content": "port is 3000\n" }))
+        );
+        assert!(matches!(
+            result.as_ref().unwrap().r#type,
+            ToolResultValueType::Markdown
+        ));
+
+        let entry = &run.entries[1];
+        assert_eq!(entry.content, "mcp_vibe_kanban_list_tasks: list_tasks");
+        let (_, action, status) = tool_use(entry);
+        assert!(matches!(status, LogToolStatus::Success));
+        let ActionType::Tool {
+            tool_name,
+            arguments,
+            result,
+        } = action
+        else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(tool_name, "mcp_vibe_kanban_list_tasks");
+        assert_eq!(arguments, &Some(json!({ "project_id": "p1" })));
+        let result = result.as_ref().unwrap();
+        assert!(matches!(result.r#type, ToolResultValueType::Json));
+        assert_eq!(result.value, json!({ "tasks": [] }));
+
+        // No `name-<digits>` id: fall back to the title, and parse JSON titles as arguments.
+        let entry = &run.entries[2];
+        assert_eq!(entry.content, "tool: {\"a\": 1}");
+        let ActionType::Tool {
+            tool_name,
+            arguments,
+            ..
+        } = tool_use(entry).1
+        else {
+            panic!("expected generic tool");
+        };
+        assert_eq!(tool_name, "{\"a\": 1}");
+        assert_eq!(arguments, &Some(json!({ "a": 1 })));
+    }
+
+    #[tokio::test]
+    async fn permission_request_and_denial() {
+        let run = run(&[
+            json!({ "RequestPermission": {
+                "sessionId": "sess-1",
+                "toolCall": {
+                    "toolCallId": "run_shell_command-9",
+                    "title": "rm -rf build",
+                    "kind": "execute",
+                    "status": "pending"
+                },
+                "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+            } }),
+            json!({ "ApprovalResponse": {
+                "tool_call_id": "run_shell_command-9",
+                "status": { "status": "denied", "reason": "  too risky " }
+            } }),
+            json!({ "ApprovalResponse": {
+                "tool_call_id": "run_shell_command-9",
+                "status": { "status": "approved" }
+            } }),
+        ])
+        .await;
+        assert_eq!(run.entries.len(), 2, "{:#?}", run.entries);
+        assert_eq!(run.entries[0].content, "rm -rf build");
+        assert_eq!(
+            tool_call_id(&run.entries[0]).as_deref(),
+            Some("run_shell_command-9")
+        );
+        assert!(matches!(
+            &run.entries[1].entry_type,
+            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "run_shell_command"
+        ));
+        assert_eq!(run.entries[1].content, "too risky");
+    }
+
+    #[tokio::test]
+    async fn plan_commands_mode_and_errors() {
+        let run = run(&[
+            json!({ "Plan": { "entries": [
+                { "content": "Write test", "priority": "high", "status": "completed" },
+                { "content": "Fix bug", "priority": "low", "status": "in_progress" }
+            ] } }),
+            json!({ "AvailableCommands": [
+                { "name": "init", "description": "Create GEMINI.md", "input": null },
+                { "name": "compress", "description": "Compress context", "input": null }
+            ] }),
+            json!({ "CurrentMode": "plan" }),
+            json!({ "Error": "quota exceeded" }),
+        ])
+        .await;
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("tool_use".to_string(), "Plan updated"),
+                (
+                    "system_message".to_string(),
+                    "Available commands:\n- init\n- compress\n"
+                ),
+                ("system_message".to_string(), "Current mode: plan"),
+                ("error_message".to_string(), "quota exceeded"),
+            ]
+        );
+        let ActionType::TodoManagement { todos, .. } = tool_use(&run.entries[0]).1 else {
+            panic!("expected todos");
+        };
+        let todos: Vec<_> = todos
+            .iter()
+            .map(|t| (t.content.as_str(), t.status.as_str(), t.priority.as_deref()))
+            .collect();
+        assert_eq!(
+            todos,
+            vec![
+                ("Write test", "completed", Some("high")),
+                ("Fix bug", "in_progress", Some("low")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_lines_are_skipped() {
+        let lines = [
+            "plain text".to_string(),
+            "{}".to_string(),
+            r#"{"Message":{"type":"text""#.to_string(),
+            r#"{"NoSuchEvent":1}"#.to_string(),
+            json!({ "Message": text("ok") }).to_string(),
+        ];
+        let run = run_normalizer(&lines, |store| normalize_logs(store, Path::new(WT))).await;
+        assert_eq!(run.entries.len(), 1);
+        assert_eq!(run.entries[0].content, "ok");
+    }
+
+    #[test]
+    fn acp_event_round_trips_through_its_log_line() {
+        // The harness writes `AcpEvent::to_string()`; the parser must read it back.
+        let event =
+            AcpEvent::ToolCall(acp::ToolCall::new("read_file-1", "a.rs").kind(acp::ToolKind::Read));
+        let parsed = AcpEventParser::parse_line(&format!("  {event}  ")).expect("parses");
+        assert!(matches!(
+            parsed,
+            AcpEvent::ToolCall(tc) if tc.title == "a.rs" && tc.kind == acp::ToolKind::Read
+        ));
+        assert!(AcpEventParser::parse_line("nope").is_none());
+    }
+}

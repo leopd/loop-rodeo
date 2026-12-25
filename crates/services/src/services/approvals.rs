@@ -580,12 +580,15 @@ fn created_tool_use_names(store: &MsgStore) -> Vec<String> {
 mod tests {
     use std::{collections::HashMap, sync::Arc};
 
-    use db::models::{
-        execution_process::{CreateExecutionProcess, ExecutionProcessRunReason},
-        project::{CreateProject, Project},
-        session::{CreateSession, Session},
-        task::CreateTask,
-        workspace::{CreateWorkspace, Workspace},
+    use db::{
+        models::{
+            execution_process::{CreateExecutionProcess, ExecutionProcessRunReason},
+            project::{CreateProject, Project},
+            session::{CreateSession, Session},
+            task::CreateTask,
+            workspace::{CreateWorkspace, Workspace},
+        },
+        test_support::migrated_pool,
     };
     use executors::{
         actions::{
@@ -594,30 +597,12 @@ mod tests {
         },
         logs::{ActionType, NormalizedEntry, NormalizedEntryType, ToolStatus},
     };
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use utils::{
         approvals::{CreateApprovalRequest, QuestionAnswer, QuestionOption},
         msg_store::MsgStore,
     };
 
     use super::*;
-
-    /// Fresh in-memory DB with the real schema applied.
-    async fn test_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(":memory:")
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .expect("in-memory sqlite");
-        sqlx::migrate!("../db/migrations")
-            .run(&pool)
-            .await
-            .expect("migrations");
-        pool
-    }
 
     /// Seed a project/task/workspace/session plus a running coding-agent process,
     /// with the task already `InProgress` (as it is once an attempt is running).
@@ -742,7 +727,7 @@ mod tests {
     /// same way executor-native approvals do: InProgress -> InReview.
     #[tokio::test]
     async fn mcp_question_moves_task_from_in_progress_to_in_review() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let (task_id, process_id) = seed_in_progress_task(&pool).await;
 
         let _ = ask_question_for(&pool, process_id).await;
@@ -754,7 +739,7 @@ mod tests {
     /// longer looks like it needs attention.
     #[tokio::test]
     async fn answering_mcp_question_moves_task_back_to_in_progress() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let (task_id, process_id) = seed_in_progress_task(&pool).await;
 
         let (approvals, request) = ask_question_for(&pool, process_id).await;
@@ -788,7 +773,7 @@ mod tests {
     /// agent back to "in progress". This pins that decision.
     #[tokio::test]
     async fn cancelling_mcp_question_leaves_task_in_review() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let (task_id, process_id) = seed_in_progress_task(&pool).await;
 
         let (approvals, request) = ask_question_for(&pool, process_id).await;

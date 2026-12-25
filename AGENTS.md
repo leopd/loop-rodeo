@@ -51,6 +51,10 @@ Rules of thumb for agents working in this repo:
   layers (VK system / project / agent prompts) or how an executor receives them.
   Read `docs/design/mcp-registration.md` before changing how agents are given
   the `vibe_kanban` MCP server (per-launch `--mcp-config` vs config-file entries).
+  Read `docs/design/testing.md` before adding a test layer or touching the
+  API/browser test harnesses: it describes the sandbox (`VK_ASSET_DIR`,
+  `VK_TEMP_DIR`, `VK_CACHE_DIR`), why agents there are always the QA mock, and
+  why none of it may connect to the live server.
   Read `docs/design/phone-layout.md` before changing how the classic UI lays
   out on phones (`useIsPhone`, the `touch:` variant, viewport height and the
   on-screen keyboard); it also lists what still needs checking on a real device.
@@ -80,7 +84,17 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
 - Keep functions small, add `Debug`/`Serialize`/`Deserialize` where useful.
 
 ## Testing Guidelines
-- Everything: `pnpm run test` (frontend Vitest suite + `cargo test --workspace`).
+- Everything except the browser: `pnpm run test` (Vitest, `cargo test --workspace`,
+  and the API tests that run the mock agent).
+- Browser tests (Playwright, `e2e/`): `pnpm run test:e2e`. Builds the frontend and
+  a `qa-mode` server first; run them when touching the conversation view, layout,
+  the phone UI, or the agent-run lifecycle.
+- API tests: `crates/server/tests/api/` start the real server per test in a
+  sandbox. Add HTTP-level behaviour there; agent runs go in `attempts.rs`
+  (`qa-mode` only, `pnpm run backend:test:agents`).
+- Coverage, reported but not enforced: `pnpm run coverage`.
+- In-memory SQLite for Rust tests: `db::test_support::{empty_pool, migrated_pool}`
+  (enable the db crate's `test-support` feature in `[dev-dependencies]`).
 - Rust: prefer unit tests alongside code (`#[cfg(test)]`), run `cargo test --workspace`. Add tests for new logic and edge cases.
 - **All new frontend code should have unit tests.** Add them in the same commit as
   the code, next to it. The existing suite is thin, so treat every new or touched
@@ -134,7 +148,14 @@ Do not manually edit shared/types.ts, instead edit crates/server/src/bin/generat
   passing vacuously (e.g. a "does not retry" test whose wait window is shorter
   than react-query's 1s retry backoff; set `retryDelay: 0` on the test's
   `QueryClient` so a retry would be observable immediately).
-- CI runs the suite in the `Test frontend` step of `.github/workflows/test.yml`.
+- Shared helpers live in `src/test/`: `renderWithProviders` / `makeQueryClient`
+  (`render.ts`), `makeTask` (`fixtures.ts`), `makeProject` / `makeRepo` /
+  `makeConfig` (`settingsFixtures.ts`), and `SelectStub.tsx` for the Radix select
+  (`vi.mock('@/components/ui/select', () => import('@/test/SelectStub'))`).
+- A known bug you aren't fixing goes in as `it.skip` (Rust: `#[ignore]`) with a
+  comment saying what is wrong, so the fix comes with its test.
+- CI (`.github/workflows/test.yml`) runs on every PR and push to main; see
+  `docs/design/testing.md`.
 
 ## Security & Config Tips
 - Use `.env` for local overrides; never commit secrets. Key envs: `FRONTEND_PORT`, `BACKEND_PORT`, `HOST` 

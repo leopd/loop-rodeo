@@ -774,3 +774,915 @@ impl ExecutionProcess {
         Ok(rows.into_iter().collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ExecutionProcessRunReason as R;
+    use ExecutionProcessStatus as S;
+    use chrono::Duration;
+    use executors::{
+        actions::{
+            ExecutorAction, ExecutorActionType,
+            coding_agent_follow_up::CodingAgentFollowUpRequest,
+            coding_agent_initial::CodingAgentInitialRequest,
+            script::{ScriptContext, ScriptRequest, ScriptRequestLanguage},
+        },
+        executors::BaseCodingAgent,
+        profile::ExecutorProfileId,
+    };
+    use sqlx::SqlitePool;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        models::{
+            execution_process_repo_state::CreateExecutionProcessRepoState,
+            project::{CreateProject, Project},
+            repo::Repo,
+            session::{CreateSession, Session},
+            task::{CreateTask, Task},
+            workspace::{CreateWorkspace, Workspace},
+            workspace_repo::{CreateWorkspaceRepo, WorkspaceRepo},
+        },
+        test_support::migrated_pool,
+    };
+
+    struct Seeded {
+        project_id: Uuid,
+        workspace_id: Uuid,
+        session_id: Uuid,
+    }
+
+    async fn seed_project(pool: &SqlitePool) -> Uuid {
+        let project_id = Uuid::new_v4();
+        Project::create(
+            pool,
+            &CreateProject {
+                name: format!("project-{project_id}"),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .expect("project");
+        project_id
+    }
+
+    async fn seed_workspace_in(pool: &SqlitePool, project_id: Uuid) -> Seeded {
+        let task_id = Uuid::new_v4();
+        Task::create(
+            pool,
+            &CreateTask::from_title_description(project_id, "task".to_string(), None),
+            task_id,
+        )
+        .await
+        .expect("task");
+        let workspace_id = Uuid::new_v4();
+        Workspace::create(
+            pool,
+            &CreateWorkspace {
+                branch: "vk/branch".to_string(),
+                agent_working_dir: None,
+            },
+            workspace_id,
+            task_id,
+        )
+        .await
+        .expect("workspace");
+        let session_id = add_session(pool, workspace_id).await;
+        Seeded {
+            project_id,
+            workspace_id,
+            session_id,
+        }
+    }
+
+    async fn seed(pool: &SqlitePool) -> Seeded {
+        let project_id = seed_project(pool).await;
+        seed_workspace_in(pool, project_id).await
+    }
+
+    async fn add_session(pool: &SqlitePool, workspace_id: Uuid) -> Uuid {
+        let id = Uuid::new_v4();
+        Session::create(pool, &CreateSession { executor: None }, id, workspace_id)
+            .await
+            .expect("session");
+        id
+    }
+
+    fn profile(executor: BaseCodingAgent) -> ExecutorProfileId {
+        ExecutorProfileId::new(executor)
+    }
+
+    fn action_for(reason: &ExecutionProcessRunReason) -> ExecutorAction {
+        let script = |context| {
+            ExecutorActionType::ScriptRequest(ScriptRequest {
+                script: "echo hi".to_string(),
+                language: ScriptRequestLanguage::Bash,
+                context,
+                working_dir: None,
+            })
+        };
+        let typ = match reason {
+            R::CodingAgent => {
+                ExecutorActionType::CodingAgentInitialRequest(CodingAgentInitialRequest {
+                    prompt: "do it".to_string(),
+                    executor_profile_id: profile(BaseCodingAgent::ClaudeCode),
+                    working_dir: None,
+                })
+            }
+            R::SetupScript => script(ScriptContext::SetupScript),
+            R::CleanupScript => script(ScriptContext::CleanupScript),
+            R::ArchiveScript => script(ScriptContext::ArchiveScript),
+            R::DevServer => script(ScriptContext::DevServer),
+        };
+        ExecutorAction::new(typ, None)
+    }
+
+    /// Base timestamp; `t(n)` is `n` seconds after it. Processes get explicit
+    /// `created_at` values so ordering never depends on clock resolution.
+    fn t(n: i64) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+            + Duration::seconds(n)
+    }
+
+    async fn create_with_action(
+        pool: &SqlitePool,
+        session_id: Uuid,
+        reason: ExecutionProcessRunReason,
+        action: ExecutorAction,
+        created_at: DateTime<Utc>,
+    ) -> Uuid {
+        let id = Uuid::new_v4();
+        ExecutionProcess::create(
+            pool,
+            &CreateExecutionProcess {
+                session_id,
+                executor_action: action,
+                run_reason: reason,
+            },
+            id,
+            &[],
+        )
+        .await
+        .expect("create process");
+        sqlx::query("UPDATE execution_processes SET created_at = ? WHERE id = ?")
+            .bind(created_at)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    async fn create(
+        pool: &SqlitePool,
+        session_id: Uuid,
+        reason: ExecutionProcessRunReason,
+        created_at: DateTime<Utc>,
+    ) -> Uuid {
+        let action = action_for(&reason);
+        create_with_action(pool, session_id, reason, action, created_at).await
+    }
+
+    async fn finish(pool: &SqlitePool, id: Uuid, status: ExecutionProcessStatus) {
+        ExecutionProcess::update_completion(pool, id, status, Some(0))
+            .await
+            .unwrap();
+    }
+
+    async fn get(pool: &SqlitePool, id: Uuid) -> ExecutionProcess {
+        ExecutionProcess::find_by_id(pool, id)
+            .await
+            .unwrap()
+            .expect("process exists")
+    }
+
+    fn ids(processes: &[ExecutionProcess]) -> Vec<Uuid> {
+        processes.iter().map(|p| p.id).collect()
+    }
+
+    // --- create / state transitions -------------------------------------
+
+    #[tokio::test]
+    async fn create_starts_running_with_no_completion_and_round_trips_the_action() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+
+        let p = get(&pool, id).await;
+        assert_eq!(p.status, S::Running);
+        assert_eq!(p.session_id, s.session_id);
+        assert_eq!(p.run_reason, R::CodingAgent);
+        assert_eq!(p.exit_code, None);
+        assert_eq!(p.completed_at, None);
+        assert!(!p.dropped);
+        assert_eq!(
+            p.executor_action().unwrap().typ,
+            action_for(&R::CodingAgent).typ
+        );
+    }
+
+    #[tokio::test]
+    async fn create_for_missing_session_fails_on_the_foreign_key() {
+        let pool = migrated_pool().await;
+        let err = ExecutionProcess::create(
+            &pool,
+            &CreateExecutionProcess {
+                session_id: Uuid::new_v4(),
+                executor_action: action_for(&R::SetupScript),
+                run_reason: R::SetupScript,
+            },
+            Uuid::new_v4(),
+            &[],
+        )
+        .await;
+        assert!(err.is_err(), "orphan process must be rejected");
+    }
+
+    #[tokio::test]
+    async fn update_completion_records_terminal_state_and_reopening_clears_it() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+
+        for (status, code) in [
+            (S::Completed, Some(0)),
+            (S::Failed, Some(1)),
+            (S::Killed, None),
+        ] {
+            let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+            ExecutionProcess::update_completion(&pool, id, status.clone(), code)
+                .await
+                .unwrap();
+            let p = get(&pool, id).await;
+            assert_eq!(p.status, status);
+            assert_eq!(p.exit_code, code);
+            assert!(p.completed_at.is_some(), "{status:?} must set completed_at");
+
+            ExecutionProcess::update_completion(&pool, id, S::Running, None)
+                .await
+                .unwrap();
+            let p = get(&pool, id).await;
+            assert_eq!(p.status, S::Running);
+            assert_eq!(
+                p.completed_at, None,
+                "running again must clear completed_at"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn was_stopped_is_true_only_for_completed_or_killed() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+
+        let running = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+        assert!(!ExecutionProcess::was_stopped(&pool, running).await);
+
+        let mut expect = vec![];
+        for (status, stopped) in [(S::Completed, true), (S::Killed, true), (S::Failed, false)] {
+            let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+            finish(&pool, id, status.clone()).await;
+            expect.push((
+                status,
+                ExecutionProcess::was_stopped(&pool, id).await,
+                stopped,
+            ));
+        }
+        for (status, got, want) in expect {
+            assert_eq!(got, want, "was_stopped for {status:?}");
+        }
+
+        assert!(
+            !ExecutionProcess::was_stopped(&pool, Uuid::new_v4()).await,
+            "an unknown id is not stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn executor_action_rejects_json_that_is_not_an_executor_action() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+        sqlx::query("UPDATE execution_processes SET executor_action = ? WHERE id = ?")
+            .bind(r#"{"legacy": true}"#)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let p = get(&pool, id).await;
+        assert!(matches!(p.executor_action.0, ExecutorActionField::Other(_)));
+        assert!(p.executor_action().is_err());
+    }
+
+    // --- running finders ------------------------------------------------
+
+    #[tokio::test]
+    async fn find_running_lists_only_running_processes_oldest_first() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let later = create(&pool, s.session_id, R::CodingAgent, t(2)).await;
+        let earlier = create(&pool, s.session_id, R::DevServer, t(1)).await;
+        let done = create(&pool, s.session_id, R::SetupScript, t(0)).await;
+        finish(&pool, done, S::Completed).await;
+
+        let running = ExecutionProcess::find_running(&pool).await.unwrap();
+        assert_eq!(ids(&running), vec![earlier, later]);
+    }
+
+    #[tokio::test]
+    async fn dev_server_finders_scope_to_workspace_and_project_and_ignore_finished() {
+        let pool = migrated_pool().await;
+        let a = seed(&pool).await;
+        // Second workspace in the same project, and one in another project.
+        let a2 = seed_workspace_in(&pool, a.project_id).await;
+        let b = seed(&pool).await;
+
+        let a_dev_old = create(&pool, a.session_id, R::DevServer, t(1)).await;
+        let a_dev_new = create(
+            &pool,
+            add_session(&pool, a.workspace_id).await,
+            R::DevServer,
+            t(3),
+        )
+        .await;
+        let a2_dev = create(&pool, a2.session_id, R::DevServer, t(2)).await;
+        let _b_dev = create(&pool, b.session_id, R::DevServer, t(0)).await;
+        let a_dev_done = create(&pool, a.session_id, R::DevServer, t(4)).await;
+        finish(&pool, a_dev_done, S::Killed).await;
+        let _a_agent = create(&pool, a.session_id, R::CodingAgent, t(5)).await;
+
+        // By workspace: across sessions, newest first, running dev servers only.
+        let by_ws = ExecutionProcess::find_running_dev_servers_by_workspace(&pool, a.workspace_id)
+            .await
+            .unwrap();
+        assert_eq!(ids(&by_ws), vec![a_dev_new, a_dev_old]);
+
+        // By project: every workspace of the project, oldest first.
+        let by_project = ExecutionProcess::find_running_dev_servers_by_project(&pool, a.project_id)
+            .await
+            .unwrap();
+        assert_eq!(ids(&by_project), vec![a_dev_old, a2_dev, a_dev_new]);
+    }
+
+    #[tokio::test]
+    async fn has_running_non_dev_server_processes_ignores_dev_servers_and_finished() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other = seed(&pool).await;
+
+        create(&pool, s.session_id, R::DevServer, t(0)).await;
+        let agent = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        finish(&pool, agent, S::Completed).await;
+        create(&pool, other.session_id, R::CodingAgent, t(2)).await;
+        assert!(
+            !ExecutionProcess::has_running_non_dev_server_processes_for_workspace(
+                &pool,
+                s.workspace_id
+            )
+            .await
+            .unwrap()
+        );
+
+        // A running setup script in a second session of the same workspace counts.
+        let second = add_session(&pool, s.workspace_id).await;
+        create(&pool, second, R::SetupScript, t(3)).await;
+        assert!(
+            ExecutionProcess::has_running_non_dev_server_processes_for_workspace(
+                &pool,
+                s.workspace_id
+            )
+            .await
+            .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn find_running_coding_agent_for_workspace_picks_newest_running_agent() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other = seed(&pool).await;
+
+        assert!(
+            ExecutionProcess::find_running_coding_agent_for_workspace(&pool, s.workspace_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let old_agent = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        let second = add_session(&pool, s.workspace_id).await;
+        let new_agent = create(&pool, second, R::CodingAgent, t(2)).await;
+        // Newer, but not candidates: finished agent, dev server, other workspace.
+        let finished = create(&pool, s.session_id, R::CodingAgent, t(3)).await;
+        finish(&pool, finished, S::Completed).await;
+        create(&pool, s.session_id, R::DevServer, t(4)).await;
+        create(&pool, other.session_id, R::CodingAgent, t(5)).await;
+
+        let found =
+            ExecutionProcess::find_running_coding_agent_for_workspace(&pool, s.workspace_id)
+                .await
+                .unwrap()
+                .expect("running agent");
+        assert_eq!(found.id, new_agent);
+
+        finish(&pool, new_agent, S::Failed).await;
+        let found =
+            ExecutionProcess::find_running_coding_agent_for_workspace(&pool, s.workspace_id)
+                .await
+                .unwrap()
+                .expect("older running agent");
+        assert_eq!(found.id, old_agent);
+    }
+
+    // --- per-session history and soft delete ----------------------------
+
+    #[tokio::test]
+    async fn find_by_session_id_orders_by_creation_and_hides_dropped_unless_asked() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other_session = add_session(&pool, s.workspace_id).await;
+
+        let p2 = create(&pool, s.session_id, R::CodingAgent, t(2)).await;
+        let p0 = create(&pool, s.session_id, R::SetupScript, t(0)).await;
+        let p1 = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        create(&pool, other_session, R::CodingAgent, t(1)).await;
+
+        let all = ExecutionProcess::find_by_session_id(&pool, s.session_id, false)
+            .await
+            .unwrap();
+        assert_eq!(ids(&all), vec![p0, p1, p2]);
+
+        let dropped = ExecutionProcess::drop_at_and_after(&pool, s.session_id, p1)
+            .await
+            .unwrap();
+        assert_eq!(dropped, 2);
+
+        let visible = ExecutionProcess::find_by_session_id(&pool, s.session_id, false)
+            .await
+            .unwrap();
+        assert_eq!(ids(&visible), vec![p0]);
+
+        let with_deleted = ExecutionProcess::find_by_session_id(&pool, s.session_id, true)
+            .await
+            .unwrap();
+        assert_eq!(ids(&with_deleted), vec![p0, p1, p2]);
+        assert_eq!(
+            with_deleted.iter().map(|p| p.dropped).collect::<Vec<_>>(),
+            vec![false, true, true]
+        );
+    }
+
+    #[tokio::test]
+    async fn drop_at_and_after_is_inclusive_scoped_to_session_and_idempotent() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other_session = add_session(&pool, s.workspace_id).await;
+
+        let before = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+        let boundary = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        let after = create(&pool, s.session_id, R::CodingAgent, t(2)).await;
+        // Same time window, different session: must survive.
+        let elsewhere = create(&pool, other_session, R::CodingAgent, t(5)).await;
+
+        assert_eq!(
+            ExecutionProcess::drop_at_and_after(&pool, s.session_id, boundary)
+                .await
+                .unwrap(),
+            2
+        );
+        assert!(!get(&pool, before).await.dropped);
+        assert!(get(&pool, boundary).await.dropped);
+        assert!(get(&pool, after).await.dropped);
+        assert!(!get(&pool, elsewhere).await.dropped);
+
+        // Already-dropped rows are not counted again.
+        assert_eq!(
+            ExecutionProcess::drop_at_and_after(&pool, s.session_id, boundary)
+                .await
+                .unwrap(),
+            0
+        );
+        // An unknown boundary drops nothing.
+        assert_eq!(
+            ExecutionProcess::drop_at_and_after(&pool, s.session_id, Uuid::new_v4())
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!get(&pool, before).await.dropped);
+    }
+
+    #[tokio::test]
+    async fn latest_by_session_and_run_reason_skips_other_reasons_and_dropped() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other_session = add_session(&pool, s.workspace_id).await;
+
+        assert!(
+            ExecutionProcess::find_latest_by_session_and_run_reason(
+                &pool,
+                s.session_id,
+                &R::CodingAgent
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+
+        let a0 = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+        let a1 = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        create(&pool, s.session_id, R::CleanupScript, t(2)).await;
+        create(&pool, other_session, R::CodingAgent, t(3)).await;
+
+        let latest = |reason: R| {
+            let pool = pool.clone();
+            let session_id = s.session_id;
+            async move {
+                ExecutionProcess::find_latest_by_session_and_run_reason(&pool, session_id, &reason)
+                    .await
+                    .unwrap()
+                    .map(|p| p.id)
+            }
+        };
+        assert_eq!(latest(R::CodingAgent).await, Some(a1));
+
+        ExecutionProcess::drop_at_and_after(&pool, s.session_id, a1)
+            .await
+            .unwrap();
+        assert_eq!(latest(R::CodingAgent).await, Some(a0));
+        // The cleanup script was dropped along with a1.
+        assert_eq!(latest(R::CleanupScript).await, None);
+    }
+
+    #[tokio::test]
+    async fn latest_by_workspace_and_run_reason_spans_sessions_but_not_workspaces() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let other = seed(&pool).await;
+        let second = add_session(&pool, s.workspace_id).await;
+
+        create(&pool, s.session_id, R::SetupScript, t(0)).await;
+        let newest = create(&pool, second, R::SetupScript, t(1)).await;
+        create(&pool, other.session_id, R::SetupScript, t(9)).await;
+        create(&pool, s.session_id, R::CodingAgent, t(5)).await;
+
+        let found = ExecutionProcess::find_latest_by_workspace_and_run_reason(
+            &pool,
+            s.workspace_id,
+            &R::SetupScript,
+        )
+        .await
+        .unwrap()
+        .expect("setup script");
+        assert_eq!(found.id, newest);
+
+        ExecutionProcess::drop_at_and_after(&pool, second, newest)
+            .await
+            .unwrap();
+        let found = ExecutionProcess::find_latest_by_workspace_and_run_reason(
+            &pool,
+            s.workspace_id,
+            &R::SetupScript,
+        )
+        .await
+        .unwrap()
+        .expect("older setup script");
+        assert_ne!(found.id, newest);
+        assert_eq!(found.session_id, s.session_id);
+    }
+
+    #[tokio::test]
+    async fn latest_executor_profile_comes_from_newest_visible_coding_agent() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+
+        assert_eq!(
+            ExecutionProcess::latest_executor_profile_for_session(&pool, s.session_id)
+                .await
+                .unwrap(),
+            None
+        );
+
+        create(&pool, s.session_id, R::CodingAgent, t(0)).await; // ClaudeCode
+        let follow_up = ExecutorAction::new(
+            ExecutorActionType::CodingAgentFollowUpRequest(CodingAgentFollowUpRequest {
+                prompt: "more".to_string(),
+                session_id: "agent-session".to_string(),
+                reset_to_message_id: None,
+                executor_profile_id: profile(BaseCodingAgent::Codex),
+                working_dir: None,
+            }),
+            None,
+        );
+        let follow_up_id =
+            create_with_action(&pool, s.session_id, R::CodingAgent, follow_up, t(1)).await;
+        // A newer non-agent process must not be considered.
+        create(&pool, s.session_id, R::CleanupScript, t(2)).await;
+
+        assert_eq!(
+            ExecutionProcess::latest_executor_profile_for_session(&pool, s.session_id)
+                .await
+                .unwrap(),
+            Some(profile(BaseCodingAgent::Codex))
+        );
+
+        ExecutionProcess::drop_at_and_after(&pool, s.session_id, follow_up_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            ExecutionProcess::latest_executor_profile_for_session(&pool, s.session_id)
+                .await
+                .unwrap(),
+            Some(profile(BaseCodingAgent::ClaudeCode))
+        );
+    }
+
+    #[tokio::test]
+    async fn latest_executor_profile_errors_on_unusable_action() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        // A coding-agent row whose action is a script has no profile.
+        create_with_action(
+            &pool,
+            s.session_id,
+            R::CodingAgent,
+            action_for(&R::SetupScript),
+            t(0),
+        )
+        .await;
+        assert!(matches!(
+            ExecutionProcess::latest_executor_profile_for_session(&pool, s.session_id).await,
+            Err(ExecutionProcessError::ValidationError(_))
+        ));
+
+        // Unparseable JSON is a validation error too, not a panic.
+        let id = create(&pool, s.session_id, R::CodingAgent, t(1)).await;
+        sqlx::query("UPDATE execution_processes SET executor_action = '[1,2]' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            ExecutionProcess::latest_executor_profile_for_session(&pool, s.session_id).await,
+            Err(ExecutionProcessError::ValidationError(_))
+        ));
+    }
+
+    // --- workspace summaries (sidebar) ----------------------------------
+
+    #[tokio::test]
+    async fn find_latest_for_workspaces_one_entry_per_workspace_excluding_dev_servers_and_dropped()
+    {
+        let pool = migrated_pool().await;
+        let a = seed(&pool).await;
+        let b = seed(&pool).await;
+        let archived = seed(&pool).await;
+        let idle = seed(&pool).await; // no processes at all
+        Workspace::set_archived(&pool, archived.workspace_id, true)
+            .await
+            .unwrap();
+
+        // a: agent (completed), then newer dev server and archive script — those don't count.
+        let a_second = add_session(&pool, a.workspace_id).await;
+        let a_agent = create(&pool, a_second, R::CodingAgent, t(1)).await;
+        finish(&pool, a_agent, S::Completed).await;
+        create(&pool, a.session_id, R::SetupScript, t(0)).await;
+        create(&pool, a.session_id, R::DevServer, t(5)).await;
+        create(&pool, a.session_id, R::ArchiveScript, t(6)).await;
+
+        // b: latest is dropped, so the one before it wins.
+        let b_setup = create(&pool, b.session_id, R::SetupScript, t(0)).await;
+        let b_agent = create(&pool, b.session_id, R::CodingAgent, t(1)).await;
+        ExecutionProcess::drop_at_and_after(&pool, b.session_id, b_agent)
+            .await
+            .unwrap();
+
+        let arch_agent = create(&pool, archived.session_id, R::CodingAgent, t(0)).await;
+
+        let active = ExecutionProcess::find_latest_for_workspaces(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 2, "{active:?}");
+        let a_info = &active[&a.workspace_id];
+        assert_eq!(a_info.execution_process_id, a_agent);
+        assert_eq!(a_info.session_id, a_second);
+        assert_eq!(a_info.status, S::Completed);
+        assert!(a_info.completed_at.is_some());
+        assert_eq!(active[&b.workspace_id].execution_process_id, b_setup);
+        assert!(!active.contains_key(&idle.workspace_id));
+
+        let archived_map = ExecutionProcess::find_latest_for_workspaces(&pool, true)
+            .await
+            .unwrap();
+        assert_eq!(archived_map.len(), 1);
+        assert_eq!(
+            archived_map[&archived.workspace_id].execution_process_id,
+            arch_agent
+        );
+    }
+
+    #[tokio::test]
+    async fn find_workspaces_with_running_dev_servers_filters_by_archived_and_status() {
+        let pool = migrated_pool().await;
+        let a = seed(&pool).await;
+        let stopped = seed(&pool).await;
+        let archived = seed(&pool).await;
+        let agent_only = seed(&pool).await;
+        Workspace::set_archived(&pool, archived.workspace_id, true)
+            .await
+            .unwrap();
+
+        create(&pool, a.session_id, R::DevServer, t(0)).await;
+        create(
+            &pool,
+            add_session(&pool, a.workspace_id).await,
+            R::DevServer,
+            t(1),
+        )
+        .await;
+        let s = create(&pool, stopped.session_id, R::DevServer, t(0)).await;
+        finish(&pool, s, S::Killed).await;
+        create(&pool, archived.session_id, R::DevServer, t(0)).await;
+        create(&pool, agent_only.session_id, R::CodingAgent, t(0)).await;
+
+        let active = ExecutionProcess::find_workspaces_with_running_dev_servers(&pool, false)
+            .await
+            .unwrap();
+        assert_eq!(active, HashSet::from([a.workspace_id]));
+        let archived_set = ExecutionProcess::find_workspaces_with_running_dev_servers(&pool, true)
+            .await
+            .unwrap();
+        assert_eq!(archived_set, HashSet::from([archived.workspace_id]));
+    }
+
+    // --- repo-state lookups and context loading -------------------------
+
+    async fn add_repo(pool: &SqlitePool, workspace_id: Uuid, name: &str) -> Uuid {
+        let repo = Repo::find_or_create(pool, std::path::Path::new(&format!("/tmp/{name}")), name)
+            .await
+            .unwrap();
+        WorkspaceRepo::create_many(
+            pool,
+            workspace_id,
+            &[CreateWorkspaceRepo {
+                repo_id: repo.id,
+                target_branch: "main".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+        repo.id
+    }
+
+    async fn create_with_state(
+        pool: &SqlitePool,
+        session_id: Uuid,
+        created_at: DateTime<Utc>,
+        repo_id: Uuid,
+        before: Option<&str>,
+        after: Option<&str>,
+    ) -> Uuid {
+        let id = Uuid::new_v4();
+        ExecutionProcess::create(
+            pool,
+            &CreateExecutionProcess {
+                session_id,
+                executor_action: action_for(&R::CodingAgent),
+                run_reason: R::CodingAgent,
+            },
+            id,
+            &[CreateExecutionProcessRepoState {
+                repo_id,
+                before_head_commit: before.map(str::to_string),
+                after_head_commit: after.map(str::to_string),
+                merge_commit: None,
+            }],
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE execution_processes SET created_at = ? WHERE id = ?")
+            .bind(created_at)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn find_prev_after_head_commit_uses_the_closest_earlier_process_for_that_repo() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let repo_a = add_repo(&pool, s.workspace_id, "repo-a").await;
+        let repo_b = add_repo(&pool, s.workspace_id, "repo-b").await;
+        let other_session = add_session(&pool, s.workspace_id).await;
+
+        let first = create_with_state(&pool, s.session_id, t(0), repo_a, None, Some("a0")).await;
+        create_with_state(&pool, s.session_id, t(1), repo_a, Some("a0"), Some("a1")).await;
+        create_with_state(&pool, s.session_id, t(2), repo_b, None, Some("b2")).await;
+        create_with_state(&pool, other_session, t(3), repo_a, None, Some("other")).await;
+        let boundary = create_with_state(&pool, s.session_id, t(4), repo_a, None, Some("a4")).await;
+
+        let prev = |boundary, repo| {
+            let pool = pool.clone();
+            let session_id = s.session_id;
+            async move {
+                ExecutionProcess::find_prev_after_head_commit(&pool, session_id, boundary, repo)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(prev(boundary, repo_a).await.as_deref(), Some("a1"));
+        assert_eq!(prev(boundary, repo_b).await.as_deref(), Some("b2"));
+        assert_eq!(prev(first, repo_a).await, None, "nothing before the first");
+    }
+
+    #[tokio::test]
+    async fn list_missing_before_context_finds_rows_with_after_but_no_before() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let repo = add_repo(&pool, s.workspace_id, "repo-missing").await;
+
+        let first = create_with_state(&pool, s.session_id, t(0), repo, None, Some("c0")).await;
+        // Complete row: has both commits, not listed.
+        create_with_state(&pool, s.session_id, t(1), repo, Some("c0"), Some("c1")).await;
+        let missing = create_with_state(&pool, s.session_id, t(2), repo, None, Some("c2")).await;
+        // Never finished: no after commit, not listed.
+        create_with_state(&pool, s.session_id, t(3), repo, None, None).await;
+
+        let mut rows = ExecutionProcess::list_missing_before_context(&pool)
+            .await
+            .unwrap();
+        rows.sort_by_key(|r| r.id == missing);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].id, first);
+        assert_eq!(rows[0].prev_after_head_commit, None);
+        assert_eq!(rows[1].id, missing);
+        assert_eq!(rows[1].prev_after_head_commit.as_deref(), Some("c1"));
+        assert_eq!(rows[1].workspace_id, s.workspace_id);
+        assert_eq!(rows[1].repo_id, repo);
+        assert_eq!(rows[1].target_branch, "main");
+        assert_eq!(rows[1].repo_path.as_deref(), Some("/tmp/repo-missing"));
+    }
+
+    #[tokio::test]
+    async fn load_context_joins_the_whole_chain_and_reports_missing_rows() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let repo = add_repo(&pool, s.workspace_id, "repo-ctx").await;
+        let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+
+        let ctx = ExecutionProcess::load_context(&pool, id).await.unwrap();
+        assert_eq!(ctx.execution_process.id, id);
+        assert_eq!(ctx.session.id, s.session_id);
+        assert_eq!(ctx.workspace.id, s.workspace_id);
+        assert_eq!(ctx.task.id, ctx.workspace.task_id);
+        assert_eq!(ctx.project.id, s.project_id);
+        assert_eq!(ids_of_repos(&ctx.repos), vec![repo]);
+
+        let (ws, session) = get(&pool, id)
+            .await
+            .parent_workspace_and_session(&pool)
+            .await
+            .unwrap()
+            .expect("parents");
+        assert_eq!((ws.id, session.id), (s.workspace_id, s.session_id));
+
+        assert!(matches!(
+            ExecutionProcess::load_context(&pool, Uuid::new_v4()).await,
+            Err(sqlx::Error::RowNotFound)
+        ));
+    }
+
+    fn ids_of_repos(repos: &[Repo]) -> Vec<Uuid> {
+        repos.iter().map(|r| r.id).collect()
+    }
+
+    #[tokio::test]
+    async fn find_by_rowid_finds_the_row_the_update_hook_reports() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool).await;
+        let id = create(&pool, s.session_id, R::CodingAgent, t(0)).await;
+        let rowid: i64 = sqlx::query_scalar("SELECT rowid FROM execution_processes WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let found = ExecutionProcess::find_by_rowid(&pool, rowid)
+            .await
+            .unwrap()
+            .expect("row");
+        assert_eq!(found.id, id);
+        assert!(
+            ExecutionProcess::find_by_rowid(&pool, rowid + 1000)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}

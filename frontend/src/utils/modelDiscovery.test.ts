@@ -125,16 +125,14 @@ describe('summarize', () => {
   });
 
   it('reports only the non-zero halves', () => {
+    expect(summarize(summary({ total_added: 3, is_noop: false }))).toBe(
+      '3 added'
+    );
+    expect(summarize(summary({ total_removed: 2, is_noop: false }))).toBe(
+      '2 removed'
+    );
     expect(
-      summarize(summary({ total_added: 3, is_noop: false }))
-    ).toBe('3 added');
-    expect(
-      summarize(summary({ total_removed: 2, is_noop: false }))
-    ).toBe('2 removed');
-    expect(
-      summarize(
-        summary({ total_added: 3, total_removed: 2, is_noop: false })
-      )
+      summarize(summary({ total_added: 3, total_removed: 2, is_noop: false }))
     ).toBe('3 added, 2 removed');
   });
 });
@@ -155,7 +153,12 @@ describe('notableAgents', () => {
   it('shows failed agents even though they changed nothing', () => {
     const result = notableAgents(
       summary({
-        agents: [diff({ executor: BaseCodingAgent.CURSOR_AGENT, error: 'not logged in' })],
+        agents: [
+          diff({
+            executor: BaseCodingAgent.CURSOR_AGENT,
+            error: 'not logged in',
+          }),
+        ],
       })
     );
     expect(result).toHaveLength(1);

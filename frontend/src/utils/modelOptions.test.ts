@@ -40,14 +40,22 @@ describe('buildModelOptions', () => {
   });
 
   it('falls back to the prettified key for static variants', () => {
-    const options = buildModelOptions(['OPUS_5_HIGH'], BaseCodingAgent.CLAUDE_CODE, []);
+    const options = buildModelOptions(
+      ['OPUS_5_HIGH'],
+      BaseCodingAgent.CLAUDE_CODE,
+      []
+    );
     expect(options[0].label).toBe('Opus 5 High');
     expect(options[0].discovered).toBe(false);
     expect(options[0].description).toBeNull();
   });
 
   it('joins consecutive numeric segments with a dot, as toPrettyCase does', () => {
-    const options = buildModelOptions(['OPUS_4_8_HIGH'], BaseCodingAgent.CLAUDE_CODE, []);
+    const options = buildModelOptions(
+      ['OPUS_4_8_HIGH'],
+      BaseCodingAgent.CLAUDE_CODE,
+      []
+    );
     expect(options[0].label).toBe('Opus 4.8 High');
   });
 

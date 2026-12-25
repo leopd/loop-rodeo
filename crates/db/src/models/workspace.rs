@@ -720,34 +720,17 @@ impl Workspace {
 
 #[cfg(test)]
 mod resolve_container_ref_tests {
-    use sqlx::{
-        SqlitePool,
-        sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    };
+    use sqlx::SqlitePool;
     use uuid::Uuid;
 
     use super::*;
-    use crate::models::{
-        project::{CreateProject, Project},
-        task::{CreateTask, Task},
+    use crate::{
+        models::{
+            project::{CreateProject, Project},
+            task::{CreateTask, Task},
+        },
+        test_support::migrated_pool,
     };
-
-    async fn test_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(":memory:")
-            .create_if_missing(true);
-        // Single connection so all queries share the same in-memory DB.
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .expect("in-memory sqlite");
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .expect("migrations");
-        pool
-    }
 
     async fn seed_workspace(pool: &SqlitePool, container_ref: &str) -> ContainerInfo {
         let project_id = Uuid::new_v4();
@@ -797,7 +780,7 @@ mod resolve_container_ref_tests {
 
     #[tokio::test]
     async fn exact_match_resolves_workspace_root() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
 
         let info = Workspace::resolve_container_ref(&pool, "/tmp/vk-worktree")
@@ -813,7 +796,7 @@ mod resolve_container_ref_tests {
         // MCP and coding agents run with cwd = container_ref/agent_working_dir.
         // That used to 500 on attempt-context / questions when only exact match
         // was used.
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
 
         let info =
@@ -833,7 +816,7 @@ mod resolve_container_ref_tests {
 
     #[tokio::test]
     async fn prefix_resolve_miss_is_row_not_found() {
-        let pool = test_pool().await;
+        let pool = migrated_pool().await;
         seed_workspace(&pool, "/tmp/vk-worktree").await;
 
         let err = Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/other/path")

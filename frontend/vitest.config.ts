@@ -21,5 +21,20 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
     restoreMocks: true,
+    // `pnpm run test:coverage`. Reported, not enforced: there is no
+    // threshold on purpose.
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.test.{ts,tsx}',
+        'src/test/**',
+        // Deprecated-on-arrival Workspaces UI; see CLAUDE.md.
+        'src/components/ui-new/**',
+        'src/pages/ui-new/**',
+      ],
+      reporter: ['text-summary', 'html', 'json-summary'],
+      reportsDirectory: 'coverage',
+    },
   },
 });

@@ -105,7 +105,14 @@ pub fn normalize_macos_private_alias<P: AsRef<Path>>(p: P) -> PathBuf {
     p.to_path_buf()
 }
 
+/// Overrides [`get_vibe_kanban_temp_dir`] (worktrees live under it). See
+/// [`crate::assets::ASSET_DIR_ENV`].
+pub const TEMP_DIR_ENV: &str = "VK_TEMP_DIR";
+
 pub fn get_vibe_kanban_temp_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os(TEMP_DIR_ENV).filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
     let dir_name = if cfg!(debug_assertions) {
         "vibe-kanban-dev"
     } else {

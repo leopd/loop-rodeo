@@ -11,11 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useModelDiscoveryRun } from '@/hooks/useModelDiscoveryRun';
 import type { DiscoveryLogLevel } from 'shared/types';
-import {
-  hasFailures,
-  notableAgents,
-  summarize,
-} from '@/utils/modelDiscovery';
+import { hasFailures, notableAgents, summarize } from '@/utils/modelDiscovery';
 
 const LEVEL_CLASS: Record<DiscoveryLogLevel, string> = {
   info: 'text-muted-foreground',
@@ -110,10 +106,7 @@ export function ModelDiscoveryCard() {
                   <li key={agent.executor}>
                     <span className="font-medium">{agent.executor}</span>
                     {agent.error ? (
-                      <span className="text-destructive">
-                        {' '}
-                        — {agent.error}
-                      </span>
+                      <span className="text-destructive"> — {agent.error}</span>
                     ) : (
                       <span className="text-muted-foreground">
                         {agent.added.length > 0 &&
@@ -143,7 +136,9 @@ export function ModelDiscoveryCard() {
               </p>
             )}
 
-            <p className="text-sm font-medium">Should we take the new config?</p>
+            <p className="text-sm font-medium">
+              Should we take the new config?
+            </p>
             <div className="flex gap-2">
               <Button onClick={accept} disabled={isCommitting}>
                 {isCommitting && (

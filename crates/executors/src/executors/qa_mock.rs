@@ -58,7 +58,8 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
         // 3. Create shell script that reads file and outputs with delays
         // Using IFS= read -r to preserve exact content (no word splitting, no backslash interpretation)
         let script = format!(
-            r#"while IFS= read -r line; do echo "$line"; sleep 1; done < "{}"; rm -f "{}""#,
+            r#"while IFS= read -r line; do echo "$line"; sleep {}; done < "{}"; rm -f "{}""#,
+            line_delay_secs(),
             log_file.display(),
             log_file.display()
         );
@@ -101,6 +102,21 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
         None // QA mock doesn't need MCP config
     }
+}
+
+/// Seconds between mock log lines; 1 unless `VK_QA_MOCK_LINE_DELAY_SECS` says
+/// otherwise. Automated tests set it to 0 so a run takes milliseconds.
+pub const LINE_DELAY_ENV: &str = "VK_QA_MOCK_LINE_DELAY_SECS";
+
+fn line_delay_secs() -> f64 {
+    parse_line_delay(std::env::var(LINE_DELAY_ENV).ok().as_deref())
+}
+
+fn parse_line_delay(value: Option<&str>) -> f64 {
+    value
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .unwrap_or(1.0)
 }
 
 /// Perform random file operations in the worktree
