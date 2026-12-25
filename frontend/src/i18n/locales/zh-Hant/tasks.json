@@ -184,7 +184,8 @@
       "linesChanged": "{{count}} 行已變更",
       "loadAnyway": "仍然載入差異",
       "warning": "大型差異可能會降低瀏覽器速度。"
-    }
+    },
+    "viewFile": "在瀏覽器中檢視"
   },
   "taskPanel": {
     "statusSummary": "狀態",
@@ -453,7 +454,8 @@
     "copyBranchName": "複製分支名稱",
     "showDiffs": "顯示差異",
     "hideDiffs": "隱藏差異",
-    "backToBoard": "返回看板"
+    "backToBoard": "返回看板",
+    "openFile": "開啟檔案"
   },
   "actionsMenu": {
     "attempt": "嘗試",
@@ -811,5 +813,12 @@
     "tabsLabel": "任務狀態",
     "empty": "這裡沒有任務",
     "newTask": "新增任務"
+  },
+  "openFileDialog": {
+    "title": "開啟檔案",
+    "placeholder": "搜尋此嘗試中的檔案",
+    "openTyped": "開啟 {{path}}",
+    "noResults": "沒有符合的檔案",
+    "hint": "在新分頁中開啟；Markdown 會被轉譯。被 git 忽略的檔案不會列出：請直接輸入路徑。"
   }
 }

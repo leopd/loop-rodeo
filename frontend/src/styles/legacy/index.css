@@ -480,6 +480,12 @@ body,
   font-family: var(--font-prose);
 }
 
+/* Inline code naming a file that opens in a new tab (ClickableCodePlugin). */
+.legacy-design .wysiwyg .clickable-code {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
 /* iOS Safari zooms the page when a field with text under 16px takes focus,
    and does not zoom back out. */
 @media (pointer: coarse) {

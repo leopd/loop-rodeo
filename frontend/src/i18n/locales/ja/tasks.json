@@ -160,7 +160,8 @@
     "copyBranchName": "ブランチ名をコピー",
     "showDiffs": "差分を表示",
     "hideDiffs": "差分を隠す",
-    "backToBoard": "ボードに戻る"
+    "backToBoard": "ボードに戻る",
+    "openFile": "ファイルを開く"
   },
   "branches": {
     "changeTarget": {
@@ -231,7 +232,8 @@
       "linesChanged": "{{count}} 行が変更されました",
       "loadAnyway": "差分を読み込む",
       "warning": "大きな差分はブラウザを遅くする可能性があります。"
-    }
+    },
+    "viewFile": "ブラウザで表示"
   },
   "empty": {
     "createFirst": "最初のタスクを作成",
@@ -811,5 +813,12 @@
     "tabsLabel": "タスクの状態",
     "empty": "タスクはありません",
     "newTask": "新しいタスク"
+  },
+  "openFileDialog": {
+    "title": "ファイルを開く",
+    "placeholder": "この試行のファイルを検索",
+    "openTyped": "{{path}} を開く",
+    "noResults": "一致するファイルはありません",
+    "hint": "新しいタブで開きます。Markdown はレンダリングされます。git で無視されたファイルは表示されないので、パスを入力してください。"
   }
 }

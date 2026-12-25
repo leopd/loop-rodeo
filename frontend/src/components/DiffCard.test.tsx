@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Diff } from 'shared/types';
+import type { Diff, Workspace } from 'shared/types';
 
 // Building a diff is the expensive part of this card (it parses and
 // highlights both versions of the file), so the builder is a spy: what's
@@ -49,7 +49,12 @@ const makeDiff = (overrides: Partial<Diff> = {}): Diff =>
   }) as Diff;
 
 const setup = (
-  props: { diff?: Diff; expanded?: boolean; onToggle?: () => void } = {}
+  props: {
+    diff?: Diff;
+    expanded?: boolean;
+    onToggle?: () => void;
+    attemptId?: string;
+  } = {}
 ) => {
   const onToggle = props.onToggle ?? vi.fn();
   const tree = (expanded: boolean) => (
@@ -57,7 +62,9 @@ const setup = (
       diff={props.diff ?? makeDiff()}
       expanded={expanded}
       onToggle={onToggle}
-      selectedAttempt={null}
+      selectedAttempt={
+        props.attemptId ? ({ id: props.attemptId } as Workspace) : null
+      }
     />
   );
   const view = render(tree(props.expanded ?? false));
@@ -193,5 +200,47 @@ describe('DiffCard header', () => {
       file_path: 'src/app.ts',
     });
     expect(onToggle).not.toHaveBeenCalled();
+  });
+});
+
+describe('DiffCard view-in-browser link', () => {
+  const viewLink = () => screen.queryByRole('link', { name: 'diff.viewFile' });
+
+  it('opens a changed Markdown or HTML file from the worktree in a new tab', () => {
+    const onToggle = vi.fn();
+    setup({
+      attemptId: 'a1',
+      onToggle,
+      diff: makeDiff({ oldPath: null, newPath: 'repo/docs/report.md' }),
+    });
+
+    const link = viewLink()!;
+    expect(link.getAttribute('href')).toBe(
+      '/api/task-attempts/a1/files/repo/docs/report.md'
+    );
+    expect(link.getAttribute('target')).toBe('_blank');
+    // Following it doesn't also open or close the card.
+    fireEvent.click(link);
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('is absent for other files, deleted files and without an attempt', () => {
+    setup({ attemptId: 'a1' });
+    expect(viewLink()).toBeNull();
+    cleanup();
+
+    setup({
+      attemptId: 'a1',
+      diff: makeDiff({
+        change: 'deleted',
+        oldPath: 'repo/a.html',
+        newPath: null,
+      }),
+    });
+    expect(viewLink()).toBeNull();
+    cleanup();
+
+    setup({ diff: makeDiff({ newPath: 'repo/a.html' }) });
+    expect(viewLink()).toBeNull();
   });
 });

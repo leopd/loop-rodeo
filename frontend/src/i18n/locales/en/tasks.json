@@ -171,7 +171,8 @@
       "linesChanged": "{{count}} lines changed",
       "loadAnyway": "Load diff anyway",
       "warning": "Large diffs may slow down your browser."
-    }
+    },
+    "viewFile": "View in browser"
   },
   "taskPanel": {
     "statusSummary": "Status",
@@ -543,7 +544,8 @@
     "copyBranchName": "Copy branch name",
     "showDiffs": "Show diffs",
     "hideDiffs": "Hide diffs",
-    "backToBoard": "Back to board"
+    "backToBoard": "Back to board",
+    "openFile": "Open file"
   },
   "actionsMenu": {
     "attempt": "Attempt",
@@ -811,5 +813,12 @@
     "tabsLabel": "Task status",
     "empty": "No tasks here",
     "newTask": "New task"
+  },
+  "openFileDialog": {
+    "title": "Open file",
+    "placeholder": "Search files in this attempt",
+    "openTyped": "Open {{path}}",
+    "noResults": "No matching files",
+    "hint": "Opens in a new tab; Markdown is rendered. Files ignored by git are not listed: type their path instead."
   }
 }

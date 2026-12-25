@@ -52,6 +52,10 @@ vi.mock('@/components/dialogs/tasks/GitActionsDialog', () => ({
 vi.mock('@/components/dialogs/tasks/EditBranchNameDialog', () => ({
   EditBranchNameDialog: dialog(),
 }));
+const openFileDialog = vi.hoisted(() => ({ show: vi.fn() }));
+vi.mock('@/components/dialogs/tasks/OpenFileDialog', () => ({
+  OpenFileDialog: openFileDialog,
+}));
 
 const scroll = vi.hoisted(() => ({
   value: null as { scrollToBottom: () => void } | null,
@@ -147,11 +151,12 @@ describe('AttemptHeaderActions, compact', () => {
       .getAllByRole('menuitem')
       .map((el) => el.textContent);
 
-    expect(names.slice(0, 5)).toEqual([
+    expect(names.slice(0, 6)).toEqual([
       COLLAPSE,
       EXPAND,
       'attemptHeaderActions.showDiffs',
       'attemptHeaderActions.copyBranchName',
+      'attemptHeaderActions.openFile',
       'attemptHeaderActions.copyWorktreePath',
     ]);
     expect(names).toContain('actionsMenu.openInIde');
@@ -162,6 +167,15 @@ describe('AttemptHeaderActions, compact', () => {
       'Done',
       'Cancelled',
     ]);
+  });
+
+  it('opens the quick-open dialog for the attempt from the menu', () => {
+    openFileDialog.show.mockReset();
+    renderHeader();
+    choose('attemptHeaderActions.openFile');
+    expect(openFileDialog.show).toHaveBeenCalledWith({
+      attemptId: expect.any(String),
+    });
   });
 
   it('collapses and expands every turn from the menu', () => {

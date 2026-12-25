@@ -160,7 +160,8 @@
     "copyBranchName": "브랜치 이름 복사",
     "showDiffs": "변경 사항 표시",
     "hideDiffs": "변경 사항 숨기기",
-    "backToBoard": "보드로 돌아가기"
+    "backToBoard": "보드로 돌아가기",
+    "openFile": "파일 열기"
   },
   "branches": {
     "changeTarget": {
@@ -231,7 +232,8 @@
       "linesChanged": "{{count}} 줄 변경됨",
       "loadAnyway": "그래도 diff 로드",
       "warning": "큰 diff는 브라우저를 느리게 할 수 있습니다."
-    }
+    },
+    "viewFile": "브라우저에서 보기"
   },
   "empty": {
     "createFirst": "첫 번째 작업 생성",
@@ -811,5 +813,12 @@
     "tabsLabel": "작업 상태",
     "empty": "작업이 없습니다",
     "newTask": "새 작업"
+  },
+  "openFileDialog": {
+    "title": "파일 열기",
+    "placeholder": "이 시도의 파일 검색",
+    "openTyped": "{{path}} 열기",
+    "noResults": "일치하는 파일이 없습니다",
+    "hint": "새 탭에서 열립니다. Markdown은 렌더링됩니다. git에서 무시된 파일은 표시되지 않으니 경로를 입력하세요."
   }
 }

@@ -18,4 +18,6 @@ mod tasks;
 #[cfg(feature = "qa-mode")]
 mod attempts;
 #[cfg(feature = "qa-mode")]
+mod files;
+#[cfg(feature = "qa-mode")]
 mod mcp_workspace;

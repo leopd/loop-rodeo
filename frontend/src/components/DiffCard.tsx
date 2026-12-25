@@ -18,8 +18,11 @@ import {
   Copy,
   Key,
   ExternalLink,
+  Eye,
   MessageSquare,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { isViewablePath, workspaceFileUrl } from '@/utils/fileViewer';
 import '@/styles/diff-style-overrides.css';
 import { attemptsApi } from '@/lib/api';
 import type { Workspace } from 'shared/types';
@@ -88,6 +91,7 @@ export default function DiffCard({
   const ignoreWhitespace = useIgnoreWhitespaceDiff();
   const wrapText = useWrapTextDiff();
   const { projectId } = useProject();
+  const { t } = useTranslation('tasks');
 
   const oldName = diff.oldPath || undefined;
   const newName = diff.newPath || oldName || 'unknown';
@@ -306,6 +310,23 @@ export default function DiffCard({
         >
           <ExternalLink className="h-3 w-3" aria-hidden />
         </Button>
+        {/* The whole file as it is now, rendered, in a new tab. Diff paths
+            start with the repo name, as the file route expects. */}
+        {selectedAttempt?.id &&
+          diff.change !== 'deleted' &&
+          isViewablePath(newName) && (
+            <a
+              href={workspaceFileUrl(selectedAttempt.id, newName)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex h-6 w-6 items-center justify-center ml-1 rounded-sm hover:bg-accent"
+              title={t('diff.viewFile')}
+              aria-label={t('diff.viewFile')}
+            >
+              <Eye className="h-3 w-3" aria-hidden />
+            </a>
+          )}
       </div>
 
       {expanded && diffFile && (

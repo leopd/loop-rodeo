@@ -171,7 +171,8 @@
       "linesChanged": "{{count}} lignes modifiées",
       "loadAnyway": "Charger le diff quand même",
       "warning": "Les gros diffs peuvent ralentir votre navigateur."
-    }
+    },
+    "viewFile": "Voir dans le navigateur"
   },
   "taskPanel": {
     "statusSummary": "Statut",
@@ -542,7 +543,8 @@
     "copyBranchName": "Copier le nom de la branche",
     "showDiffs": "Afficher les diffs",
     "hideDiffs": "Masquer les diffs",
-    "backToBoard": "Retour au tableau"
+    "backToBoard": "Retour au tableau",
+    "openFile": "Ouvrir un fichier"
   },
   "actionsMenu": {
     "attempt": "Tentative",
@@ -811,5 +813,12 @@
     "tabsLabel": "Statut de la tâche",
     "empty": "Aucune tâche ici",
     "newTask": "Nouvelle tâche"
+  },
+  "openFileDialog": {
+    "title": "Ouvrir un fichier",
+    "placeholder": "Rechercher des fichiers dans cette tentative",
+    "openTyped": "Ouvrir {{path}}",
+    "noResults": "Aucun fichier correspondant",
+    "hint": "S'ouvre dans un nouvel onglet ; le Markdown est rendu. Les fichiers ignorés par git ne sont pas listés : saisissez leur chemin."
   }
 }

@@ -47,6 +47,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Check, Clipboard, Pencil, Trash2 } from 'lucide-react';
 import { writeClipboardViaBridge } from '@/vscode/bridge';
+import { viewablePathInCode, viewFileUrl } from '@/utils/fileViewer';
 import type { SendMessageShortcut } from 'shared/types';
 import type { BaseCodingAgent } from 'shared/types';
 
@@ -154,6 +155,20 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
         editorInstanceRef.current?.focus();
       },
     }));
+
+    // Inline code naming a viewable file (`docs/report.md`) opens it from the
+    // attempt's worktree in a new tab. See docs/design/file-viewer.md.
+    const openFileInNewTab = useCallback(
+      (path: string) => {
+        if (!taskAttemptId) return;
+        window.open(
+          viewFileUrl(taskAttemptId, path),
+          '_blank',
+          'noopener,noreferrer'
+        );
+      },
+      [taskAttemptId]
+    );
 
     // Anchor for the per-code-block copy button (read-only mode)
     const [contentAnchor, setContentAnchor] = useState<HTMLDivElement | null>(
@@ -347,6 +362,12 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                   <ClickableCodePlugin
                     findMatchingDiffPath={findMatchingDiffPath}
                     onCodeClick={onCodeClick}
+                  />
+                )}
+                {disabled && !findMatchingDiffPath && taskAttemptId && (
+                  <ClickableCodePlugin
+                    findMatchingDiffPath={viewablePathInCode}
+                    onCodeClick={openFileInNewTab}
                   />
                 )}
               </LexicalComposer>

@@ -23,7 +23,9 @@ You are working on a task in Vibe Kanban (VK), a kanban board where each card is
 
 If you have the vibe_kanban MCP tools:
 - Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.
-- When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.";
+- When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.
+
+To point the user at a file worth reading in a browser (a Markdown write-up, an HTML report, an image), link it by its path, e.g. `[the report](docs/report.md)`: VK opens it from your working copy in a new tab, with Markdown rendered.";
 
 /// A `{{name}}` placeholder that can be used in any of the prompts.
 #[derive(Debug, Clone, Copy, Serialize, TS)]

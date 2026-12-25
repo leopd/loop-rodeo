@@ -184,7 +184,8 @@
       "linesChanged": "{{count}} 行已更改",
       "loadAnyway": "仍然加载差异",
       "warning": "大型差异可能会降低浏览器速度。"
-    }
+    },
+    "viewFile": "在浏览器中查看"
   },
   "taskPanel": {
     "statusSummary": "状态",
@@ -453,7 +454,8 @@
     "copyBranchName": "复制分支名",
     "showDiffs": "显示差异",
     "hideDiffs": "隐藏差异",
-    "backToBoard": "返回看板"
+    "backToBoard": "返回看板",
+    "openFile": "打开文件"
   },
   "actionsMenu": {
     "attempt": "尝试",
@@ -811,5 +813,12 @@
     "tabsLabel": "任务状态",
     "empty": "这里没有任务",
     "newTask": "新建任务"
+  },
+  "openFileDialog": {
+    "title": "打开文件",
+    "placeholder": "搜索此尝试中的文件",
+    "openTyped": "打开 {{path}}",
+    "noResults": "没有匹配的文件",
+    "hint": "在新标签页中打开；Markdown 会被渲染。被 git 忽略的文件不会列出：请直接输入路径。"
   }
 }

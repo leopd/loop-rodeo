@@ -102,6 +102,10 @@ vi.mock('@/components/ui/actions-dropdown', () => ({
   ActionsDropdown: () => null,
 }));
 
+vi.mock('@/components/dialogs/tasks/OpenFileDialog', () => ({
+  OpenFileDialog: { show: () => {} },
+}));
+
 // The real row renderer pulls in the editor, diff viewer and half the app.
 // This one keeps the only part that matters here: a prompt reads its turn
 // through the real hook and renders the real toggle semantics.

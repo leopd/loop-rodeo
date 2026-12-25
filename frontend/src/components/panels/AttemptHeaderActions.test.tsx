@@ -23,7 +23,13 @@ vi.mock('@/contexts/ConversationScrollContext', () => ({
   useConversationScroll: () => scroll.value,
 }));
 
+const showOpenFile = vi.hoisted(() => vi.fn());
+vi.mock('@/components/dialogs/tasks/OpenFileDialog', () => ({
+  OpenFileDialog: { show: showOpenFile },
+}));
+
 import { AttemptHeaderActions } from './AttemptHeaderActions';
+import type { WorkspaceWithSession } from '@/types/attempt';
 
 const store = () => useTurnCollapseStore.getState();
 
@@ -162,5 +168,28 @@ describe('AttemptHeaderActions scroll-to-bottom', () => {
     act(() => screen.getByRole('button', { name: 'Scroll to bottom' }).click());
 
     expect(scrollToBottom).toHaveBeenCalled();
+  });
+});
+
+describe('AttemptHeaderActions open file', () => {
+  const openFile = () =>
+    screen.queryByRole('button', { name: 'attemptHeaderActions.openFile' });
+
+  it('opens the quick-open dialog for the attempt', () => {
+    showOpenFile.mockReset();
+    render(
+      <AttemptHeaderActions
+        onClose={() => {}}
+        task={task}
+        attempt={{ id: 'a1' } as WorkspaceWithSession}
+      />
+    );
+    act(() => openFile()!.click());
+    expect(showOpenFile).toHaveBeenCalledWith({ attemptId: 'a1' });
+  });
+
+  it('is not offered without an attempt', () => {
+    renderHeader();
+    expect(openFile()).toBeNull();
   });
 });

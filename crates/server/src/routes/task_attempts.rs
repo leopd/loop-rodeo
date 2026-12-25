@@ -1,5 +1,6 @@
 pub mod codex_setup;
 pub mod cursor_setup;
+pub mod files;
 pub mod gh_cli_setup;
 pub mod images;
 pub mod pr;
@@ -2118,6 +2119,8 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .route("/first-message", get(get_first_user_message))
                 .route("/mark-seen", put(mark_seen))
                 .route("/link", post(link_workspace))
+                .route("/view-file", get(files::view_file))
+                .route("/file-search", get(files::search_files))
                 .layer(from_fn_with_state(
                     deployment.clone(),
                     load_workspace_middleware,
@@ -2131,7 +2134,14 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         .route("/stream/ws", get(stream_workspaces_ws))
         .route("/summary", post(workspace_summary::get_workspace_summaries))
         .nest("/{id}", task_attempt_id_router)
-        .nest("/{id}/images", images::router(deployment));
+        .nest("/{id}/images", images::router(deployment))
+        .route(
+            "/{id}/files/{*path}",
+            get(files::serve_file).layer(from_fn_with_state(
+                deployment.clone(),
+                images::load_workspace_with_wildcard,
+            )),
+        );
 
     Router::new().nest("/task-attempts", task_attempts_router)
 }

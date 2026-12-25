@@ -603,6 +603,20 @@ export const attemptsApi = {
     return handleApiResponse<RepoWithTargetBranch[]>(response);
   },
 
+  /** Worktree files whose path contains every word of `query`, relative to
+   * the workspace root. For the quick-open box. */
+  searchFiles: async (
+    attemptId: string,
+    query: string,
+    signal?: AbortSignal
+  ): Promise<string[]> => {
+    const response = await makeRequest(
+      `/api/task-attempts/${attemptId}/file-search?q=${encodeURIComponent(query)}`,
+      { signal }
+    );
+    return handleApiResponse<string[]>(response);
+  },
+
   getFirstUserMessage: async (attemptId: string): Promise<string | null> => {
     const response = await makeRequest(
       `/api/task-attempts/${attemptId}/first-message`
