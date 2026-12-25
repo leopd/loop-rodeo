@@ -46,7 +46,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueApi } from '@/lib/api';
 import { imagesApi } from '@/lib/api';
 import type { Session } from 'shared/types';
-import { buildAgentPrompt } from '@/utils/promptMessage';
+import { buildAgentPrompt, buildQueuedPrompt } from '@/utils/promptMessage';
 import {
   SCHEDULED_FOLLOW_UP_KEY,
   useScheduledFollowUp,
@@ -420,40 +420,31 @@ export function TaskFollowUpSection({
   ]);
   const isEditable = !isRetryActive && !hasPendingApproval;
 
+  // The prompt the Queue button would queue. Conflict instructions are left
+  // out: the run being queued behind is usually the one resolving them.
+  const queuedPrompt = buildQueuedPrompt(localMessage, {
+    clickedMarkdown,
+    reviewMarkdown,
+  });
+
   // Handler to queue the current message for execution after agent finishes
   const handleQueueMessage = useCallback(async () => {
-    if (
-      !localMessage.trim() &&
-      !conflictResolutionInstructions &&
-      !reviewMarkdown &&
-      !clickedMarkdown
-    ) {
-      return;
-    }
+    if (!queuedPrompt) return;
 
     // Save immediately before queueing so a pending debounced save can't
     // fire after the queue consumes (and deletes) the draft
     await flushDraft(localMessage);
     markSaved();
 
-    // Combine all the content that would be sent (same as follow-up send)
-    const { prompt } = buildAgentPrompt(
-      localMessage,
-      [conflictResolutionInstructions, clickedMarkdown, reviewMarkdown].filter(
-        Boolean
-      )
-    );
     if (latestProfileId) {
-      await queueMessage(prompt, {
+      await queueMessage(queuedPrompt, {
         executor: latestProfileId.executor,
         variant: selectedVariant,
       });
     }
   }, [
+    queuedPrompt,
     localMessage,
-    conflictResolutionInstructions,
-    reviewMarkdown,
-    clickedMarkdown,
     latestProfileId,
     selectedVariant,
     queueMessage,
@@ -850,13 +841,7 @@ export function TaskFollowUpSection({
         <Button
           ref={primaryActionRef}
           onClick={handleQueueMessage}
-          disabled={
-            isQueueLoading ||
-            (!localMessage.trim() &&
-              !conflictResolutionInstructions &&
-              !reviewMarkdown &&
-              !clickedMarkdown)
-          }
+          disabled={isQueueLoading || !queuedPrompt}
           size="sm"
         >
           {isQueueLoading ? (
