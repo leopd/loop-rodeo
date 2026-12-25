@@ -10,10 +10,15 @@ import {
   columnOrderOf,
   compareBoardOrder,
   findColumn,
+  initialPhoneTab,
   moveAcrossColumns,
+  moveTargetsFor,
   moveWithinColumn,
+  PHONE_TAB_PRIORITY,
+  placementAtTopOf,
   placementIn,
   samePlacement,
+  TASK_STATUSES,
 } from './kanbanBoard';
 
 const ids = (tasks: TaskWithAttemptStatus[]) => tasks.map((t) => t.id);
@@ -382,5 +387,104 @@ describe('applyPendingMoves', () => {
 
     expect(ids(board.todo)).toEqual(['a', 'b', 'c']);
     expect(ids(board.done)).toEqual(['x']);
+  });
+});
+
+describe('moveTargetsFor', () => {
+  it('offers every status but the current one, in board order', () => {
+    expect(moveTargetsFor('inprogress')).toEqual([
+      'todo',
+      'inreview',
+      'done',
+      'cancelled',
+    ]);
+  });
+
+  it('never offers a move to where the task already is', () => {
+    for (const status of TASK_STATUSES) {
+      expect(moveTargetsFor(status)).not.toContain(status);
+      expect(moveTargetsFor(status)).toHaveLength(TASK_STATUSES.length - 1);
+    }
+  });
+
+  it('reads the status the way the board does, ignoring case', () => {
+    expect(moveTargetsFor('InReview')).not.toContain('inreview');
+  });
+
+  it('offers everything for a status it does not know', () => {
+    expect(moveTargetsFor('')).toEqual(TASK_STATUSES);
+  });
+});
+
+describe('placementAtTopOf', () => {
+  it('names the column and no neighbours, which the server reads as the top', () => {
+    expect(placementAtTopOf('done')).toEqual({
+      status: 'done',
+      above_task_id: null,
+      below_task_id: null,
+    });
+  });
+});
+
+describe('initialPhoneTab', () => {
+  const columns = (...tasks: TaskWithAttemptStatus[]) =>
+    buildKanbanColumns(tasks, '');
+
+  it('opens on work waiting for review when there is some', () => {
+    const board = columns(
+      makeTask({ id: 'a', status: 'todo' }),
+      makeTask({ id: 'b', status: 'inprogress' }),
+      makeTask({ id: 'c', status: 'inreview' })
+    );
+    expect(initialPhoneTab(board)).toBe('inreview');
+  });
+
+  it('falls through to work in progress, then the backlog', () => {
+    expect(
+      initialPhoneTab(
+        columns(
+          makeTask({ id: 'a', status: 'todo' }),
+          makeTask({ id: 'b', status: 'inprogress' })
+        )
+      )
+    ).toBe('inprogress');
+    expect(
+      initialPhoneTab(columns(makeTask({ id: 'a', status: 'todo' })))
+    ).toBe('todo');
+  });
+
+  it('prefers anything live over finished work', () => {
+    const board = columns(
+      makeTask({ id: 'a', status: 'done' }),
+      makeTask({ id: 'b', status: 'cancelled' }),
+      makeTask({ id: 'c', status: 'todo' })
+    );
+    expect(initialPhoneTab(board)).toBe('todo');
+  });
+
+  it('reaches finished work when that is all there is', () => {
+    expect(
+      initialPhoneTab(columns(makeTask({ id: 'a', status: 'cancelled' })))
+    ).toBe('cancelled');
+  });
+
+  it('opens on the first preference for an empty board', () => {
+    expect(initialPhoneTab(columns())).toBe(PHONE_TAB_PRIORITY[0]);
+  });
+
+  it('returns to the remembered tab even if it is now empty', () => {
+    const board = columns(makeTask({ id: 'a', status: 'inreview' }));
+    expect(initialPhoneTab(board, 'done')).toBe('done');
+  });
+
+  it('ignores a remembered value that is not a status', () => {
+    const board = columns(makeTask({ id: 'a', status: 'inprogress' }));
+    expect(initialPhoneTab(board, 'archived')).toBe('inprogress');
+    expect(initialPhoneTab(board, '')).toBe('inprogress');
+    expect(initialPhoneTab(board, null)).toBe('inprogress');
+  });
+
+  it('covers every status exactly once in its preferences', () => {
+    expect([...PHONE_TAB_PRIORITY].sort()).toEqual([...TASK_STATUSES].sort());
   });
 });

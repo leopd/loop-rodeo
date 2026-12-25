@@ -24,6 +24,7 @@ import { useProject } from '@/contexts/ProjectContext';
 import { useTaskAttempts } from '@/hooks/useTaskAttempts';
 import { useTaskAttemptWithSession } from '@/hooks/useTaskAttempt';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useBranchStatus, useAttemptExecution } from '@/hooks';
 import { paths } from '@/lib/paths';
 import { ExecutionProcessesProvider } from '@/contexts/ExecutionProcessesContext';
@@ -49,6 +50,7 @@ import {
 } from '@/keyboard';
 
 import TaskKanbanBoard from '@/components/tasks/TaskKanbanBoard';
+import TaskStatusList from '@/components/tasks/TaskStatusList';
 import { useProjectTasks } from '@/hooks/useProjectTasks';
 import { buildKanbanColumns } from '@/utils/kanbanBoard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -71,6 +73,8 @@ import {
 import { AttemptHeaderActions } from '@/components/panels/AttemptHeaderActions';
 import { CopyBranchNameButton } from '@/components/panels/CopyBranchNameButton';
 import { TaskPanelHeaderActions } from '@/components/panels/TaskPanelHeaderActions';
+import { PhoneTaskHeader } from '@/components/panels/PhoneTaskHeader';
+import { ScrollToBottomButton } from '@/components/panels/ScrollToBottomButton';
 import { useSelectedOrgId } from '@/stores/useOrganizationStore';
 
 import type {
@@ -145,6 +149,8 @@ export function ProjectTasks() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isXL = useMediaQuery('(min-width: 1280px)');
   const isMobile = !isXL;
+  // Narrower still: one column, one thing on screen at a time.
+  const isPhone = useIsPhone();
   const posthog = usePostHog();
 
   const {
@@ -700,6 +706,13 @@ export function ProjectTasks() {
           </CardContent>
         </Card>
       </div>
+    ) : isPhone ? (
+      <TaskStatusList
+        columns={kanbanColumns}
+        onViewTaskDetails={handleViewTaskDetails}
+        onCreateTask={handleCreateNewTask}
+        projectId={projectId!}
+      />
     ) : (
       <div className="w-full h-full overflow-x-auto overflow-y-auto overscroll-x-contain">
         <TaskKanbanBoard
@@ -713,16 +726,25 @@ export function ProjectTasks() {
       </div>
     );
 
-  const rightHeader = selectedTask ? (
-    <NewCardHeader
-      className="shrink-0"
+  const closePanel = () =>
+    navigate(`/local-projects/${projectId}/tasks`, { replace: true });
+
+  const rightHeader = !selectedTask ? null : isPhone ? (
+    <PhoneTaskHeader
+      title={selectedTask.title}
+      subtitle={isTaskView ? null : attempt?.branch}
+      onBack={closePanel}
+      onTitleClick={
+        isTaskView
+          ? undefined
+          : () => navigateWithSearch(paths.task(projectId!, taskId!))
+      }
       actions={
         isTaskView ? (
           <TaskPanelHeaderActions
             task={selectedTask}
-            onClose={() =>
-              navigate(`/local-projects/${projectId}/tasks`, { replace: true })
-            }
+            onClose={closePanel}
+            compact
           />
         ) : (
           <AttemptHeaderActions
@@ -730,9 +752,25 @@ export function ProjectTasks() {
             onModeChange={setMode}
             task={selectedTask}
             attempt={attempt ?? null}
-            onClose={() =>
-              navigate(`/local-projects/${projectId}/tasks`, { replace: true })
-            }
+            onClose={closePanel}
+            compact
+          />
+        )
+      }
+    />
+  ) : (
+    <NewCardHeader
+      className="shrink-0"
+      actions={
+        isTaskView ? (
+          <TaskPanelHeaderActions task={selectedTask} onClose={closePanel} />
+        ) : (
+          <AttemptHeaderActions
+            mode={mode}
+            onModeChange={setMode}
+            task={selectedTask}
+            attempt={attempt ?? null}
+            onClose={closePanel}
           />
         )
       }
@@ -773,7 +811,7 @@ export function ProjectTasks() {
         </Breadcrumb>
       </div>
     </NewCardHeader>
-  ) : null;
+  );
 
   const attemptContent = selectedTask ? (
     <NewCard className="h-full min-h-0 flex flex-col bg-muted border-0">
@@ -785,7 +823,10 @@ export function ProjectTasks() {
             <>
               <GitErrorBanner />
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex-1 min-h-0 flex flex-col">{logs}</div>
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                  {logs}
+                  {isPhone && <ScrollToBottomButton />}
+                </div>
 
                 <div className="shrink-0 border-t">
                   <div className="mx-auto w-full max-w-[50rem]">

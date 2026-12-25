@@ -126,6 +126,9 @@ module.exports = {
       },
       fontFamily: {
         'chivo-mono': ['Chivo Mono', 'Noto Emoji', 'monospace'],
+        // Running text: monospace on wide screens, proportional on phones.
+        // The variable is defined in src/styles/legacy/index.css.
+        prose: ['var(--font-prose)'],
       },
       keyframes: {
         "accordion-down": {
@@ -150,5 +153,13 @@ module.exports = {
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/container-queries")],
+  plugins: [
+    require("tailwindcss-animate"),
+    require("@tailwindcss/container-queries"),
+    // `touch:` — fingers rather than a mouse. Used to enlarge tap targets and
+    // to show controls that otherwise only appear on hover.
+    require("tailwindcss/plugin")(({ addVariant }) => {
+      addVariant('touch', '@media (pointer: coarse)');
+    }),
+  ],
 }

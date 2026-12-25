@@ -6,6 +6,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   CodeXml,
+  Copy,
   FileDiff,
   X,
 } from 'lucide-react';
@@ -20,10 +21,16 @@ import {
 import type { LayoutMode } from '../layout/TasksLayout';
 import type { TaskWithAttemptStatus } from 'shared/types';
 import { ActionsDropdown } from '../ui/actions-dropdown';
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '../ui/dropdown-menu';
 import { usePostHog } from 'posthog-js/react';
 import { WorkspaceWithSession } from '@/types/attempt';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
 import { useTurnCollapseControls } from '@/stores/useTurnCollapseStore';
+import { writeClipboardViaBridge } from '@/vscode/bridge';
 
 interface AttemptHeaderActionsProps {
   onClose: () => void;
@@ -31,6 +38,12 @@ interface AttemptHeaderActionsProps {
   onModeChange?: (mode: LayoutMode) => void;
   task: TaskWithAttemptStatus;
   attempt?: WorkspaceWithSession | null;
+  /**
+   * Phone layout: one menu button instead of a row of icons. The view
+   * controls move into the menu; closing and scrolling to the bottom are
+   * left to the phone header and the conversation's own button.
+   */
+  compact?: boolean;
 }
 
 export const AttemptHeaderActions = ({
@@ -39,6 +52,7 @@ export const AttemptHeaderActions = ({
   onModeChange,
   task,
   attempt,
+  compact = false,
 }: AttemptHeaderActionsProps) => {
   const { t } = useTranslation('tasks');
   const posthog = usePostHog();
@@ -68,6 +82,60 @@ export const AttemptHeaderActions = ({
       console.warn('Copy to clipboard failed:', err);
     }
   }, [containerRef]);
+
+  if (compact) {
+    const branch = attempt?.branch;
+    const canToggleDiffs = typeof mode !== 'undefined' && !!onModeChange;
+    return (
+      <ActionsDropdown
+        task={task}
+        attempt={attempt}
+        triggerClassName="h-11 w-11 justify-center"
+        leadingItems={
+          <>
+            <DropdownMenuLabel>{t('actionsMenu.view')}</DropdownMenuLabel>
+            {hasTurns && (
+              <>
+                <DropdownMenuItem onClick={() => setAllCollapsed(true)}>
+                  <ChevronsDownUp />
+                  {t('attemptHeaderActions.collapseAll')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setAllCollapsed(false)}>
+                  <ChevronsUpDown />
+                  {t('attemptHeaderActions.expandAll')}
+                </DropdownMenuItem>
+              </>
+            )}
+            {canToggleDiffs && (
+              <DropdownMenuItem
+                onClick={() => onModeChange(mode === 'diffs' ? null : 'diffs')}
+              >
+                <FileDiff />
+                {mode === 'diffs'
+                  ? t('attemptHeaderActions.hideDiffs')
+                  : t('attemptHeaderActions.showDiffs')}
+              </DropdownMenuItem>
+            )}
+            {branch && (
+              <DropdownMenuItem
+                onClick={() => void writeClipboardViaBridge(branch)}
+              >
+                <Copy />
+                {t('attemptHeaderActions.copyBranchName')}
+              </DropdownMenuItem>
+            )}
+            {containerRef && (
+              <DropdownMenuItem onClick={handleCopyContainerRef}>
+                <CodeXml />
+                {t('attemptHeaderActions.copyWorktreePath')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+          </>
+        }
+      />
+    );
+  }
 
   return (
     <>

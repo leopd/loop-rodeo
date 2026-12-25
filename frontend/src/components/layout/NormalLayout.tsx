@@ -1,17 +1,35 @@
-import { Outlet, useSearchParams } from 'react-router-dom';
+import { useRef } from 'react';
+import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { DevBanner } from '@/components/DevBanner';
 import { Navbar } from '@/components/layout/Navbar';
+import { useAppHeight } from '@/hooks/useAppHeight';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { shouldHideNavbar } from '@/utils/navbarVisibility';
 
 export function NormalLayout() {
   const [searchParams] = useSearchParams();
-  const view = searchParams.get('view');
-  const shouldHideNavbar = view === 'preview' || view === 'diffs';
+  const { pathname } = useLocation();
+  const isPhone = useIsPhone();
+  const shellRef = useRef<HTMLDivElement>(null);
+  useAppHeight(shellRef);
+
+  const hideNavbar = shouldHideNavbar({
+    view: searchParams.get('view'),
+    pathname,
+    isPhone,
+  });
 
   return (
     <>
-      <div className="flex flex-col h-screen">
+      {/* 100dvh until useAppHeight has measured; plain h-screen is taller
+          than the visible page on phones. */}
+      <div
+        ref={shellRef}
+        className="flex flex-col h-screen"
+        style={{ height: 'var(--app-height, 100dvh)' }}
+      >
         <DevBanner />
-        {!shouldHideNavbar && <Navbar />}
+        {!hideNavbar && <Navbar />}
         <div className="flex-1 overflow-auto">
           <Outlet />
         </div>

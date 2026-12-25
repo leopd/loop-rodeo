@@ -51,6 +51,9 @@ Rules of thumb for agents working in this repo:
   layers (VK system / project / agent prompts) or how an executor receives them.
   Read `docs/design/mcp-registration.md` before changing how agents are given
   the `vibe_kanban` MCP server (per-launch `--mcp-config` vs config-file entries).
+  Read `docs/design/phone-layout.md` before changing how the classic UI lays
+  out on phones (`useIsPhone`, the `touch:` variant, viewport height and the
+  on-screen keyboard); it also lists what still needs checking on a real device.
 - `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like updating model lists.
 
 ## Managing Shared Types Between Rust and TypeScript

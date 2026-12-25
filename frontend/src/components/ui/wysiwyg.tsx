@@ -53,6 +53,7 @@ import { TableNode, TableRowNode, TableCellNode } from '@lexical/table';
 import { TablePlugin } from '@lexical/react/LexicalTablePlugin';
 import { EditorState, type LexicalEditor } from 'lexical';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { TapRevealActions } from '@/components/ui/wysiwyg/tap-reveal-actions';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Check, Clipboard, Pencil, Trash2 } from 'lucide-react';
@@ -383,9 +384,9 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
     // Wrap with action buttons in read-only mode
     if (disabled) {
       return (
-        <div className="relative group">
-          <div className="sticky top-0 right-2 z-10 pointer-events-none h-0">
-            <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
+        <TapRevealActions
+          actions={
+            <>
               {/* Copy button */}
               <Button
                 type="button"
@@ -430,10 +431,11 @@ const WYSIWYGEditor = forwardRef<WYSIWYGEditorRef, WysiwygProps>(
                   <Trash2 className="w-4 h-4 text-muted-foreground" />
                 </Button>
               )}
-            </div>
-          </div>
+            </>
+          }
+        >
           {editorContent}
-        </div>
+        </TapRevealActions>
       );
     }
 

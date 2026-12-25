@@ -16,6 +16,44 @@ export const TASK_STATUSES: TaskStatus[] = [
   'cancelled',
 ];
 
+/**
+ * Which tab the phone task list prefers to open on, most pressing first: work
+ * waiting on the user, then work under way, then the backlog.
+ */
+export const PHONE_TAB_PRIORITY: TaskStatus[] = [
+  'inreview',
+  'inprogress',
+  'todo',
+  'done',
+  'cancelled',
+];
+
+/** Statuses a task in `current` can be moved to, in board order. */
+export const moveTargetsFor = (current: string): TaskStatus[] =>
+  TASK_STATUSES.filter((status) => status !== current.toLowerCase());
+
+/** Where a task lands when moved to another column: at its top. */
+export const placementAtTopOf = (status: TaskStatus): ReorderTask => ({
+  status,
+  above_task_id: null,
+  below_task_id: null,
+});
+
+/**
+ * The tab the phone task list opens on: the remembered one if it is a real
+ * status, otherwise the first in `PHONE_TAB_PRIORITY` that has tasks.
+ */
+export function initialPhoneTab(
+  columns: KanbanColumns,
+  remembered?: string | null
+): TaskStatus {
+  if (remembered && isStatus(remembered)) return remembered;
+  return (
+    PHONE_TAB_PRIORITY.find((status) => columns[status].length > 0) ??
+    PHONE_TAB_PRIORITY[0]
+  );
+}
+
 const emptyColumns = <T>(): Record<TaskStatus, T[]> => ({
   todo: [],
   inprogress: [],

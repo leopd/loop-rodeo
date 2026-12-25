@@ -357,8 +357,9 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
     [attempt, task]
   );
 
-  const registerScrollToBottom =
-    useConversationScroll()?.registerScrollToBottom;
+  const conversationScroll = useConversationScroll();
+  const registerScrollToBottom = conversationScroll?.registerScrollToBottom;
+  const reportAtBottom = conversationScroll?.reportAtBottom;
 
   const scrollToBottom = useCallback(() => {
     messageListRef.current?.scrollToItem({
@@ -391,6 +392,7 @@ const VirtualizedList = ({ attempt, task }: VirtualizedListProps) => {
         <VirtuosoMessageList<PatchTypeWithKey, MessageListContext>
           ref={messageListRef}
           className="flex-1"
+          onAtBottomChange={reportAtBottom}
           data={shown?.list ?? null}
           initialLocation={INITIAL_TOP_ITEM}
           context={messageListContext}

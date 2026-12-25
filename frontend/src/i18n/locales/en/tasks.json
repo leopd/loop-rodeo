@@ -248,7 +248,10 @@
     "noSetupScript": "No setup script configured for this project",
     "noCleanupScript": "No cleanup script configured for this project",
     "noArchiveScript": "No archive script configured for this project",
-    "scriptsDisabledWhileRunning": "Cannot run scripts while a process is running"
+    "scriptsDisabledWhileRunning": "Cannot run scripts while a process is running",
+    "placeholderShort": "Message the agent…",
+    "showOptions": "Show message options",
+    "hideOptions": "Hide message options"
   },
   "todos": {
     "title_one": "Todos ({{count}})",
@@ -535,7 +538,11 @@
     "scrollToBottom": "Scroll to bottom",
     "copyWorktreePath": "Copy worktree path",
     "relatedTasks": "Related tasks",
-    "tryNewUI": "try the new UI"
+    "tryNewUI": "try the new UI",
+    "copyBranchName": "Copy branch name",
+    "showDiffs": "Show diffs",
+    "hideDiffs": "Hide diffs",
+    "backToBoard": "Back to board"
   },
   "actionsMenu": {
     "attempt": "Attempt",
@@ -549,7 +556,9 @@
     "startReview": "Start Review",
     "startingReview": "Starting Review...",
     "task": "Task",
-    "duplicate": "Duplicate"
+    "duplicate": "Duplicate",
+    "moveTo": "Move to",
+    "view": "View"
   },
   "editBranchName": {
     "dialog": {
@@ -796,5 +805,10 @@
       "repoNotInProject": "Repository is not in any project",
       "failedToCreateWorkspace": "Failed to create workspace"
     }
+  },
+  "phoneBoard": {
+    "tabsLabel": "Task status",
+    "empty": "No tasks here",
+    "newTask": "New task"
   }
 }

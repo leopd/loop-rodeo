@@ -29,7 +29,15 @@ const buttonVariants = cva(
         icon: 'h-10 w-10',
       },
     },
-    compoundVariants: [{ variant: 'icon', class: 'p-0 h-4' }],
+    compoundVariants: [
+      {
+        variant: 'icon',
+        // A bare 16px glyph is too small to hit with a finger: on touch
+        // screens an invisible ::after extends the tap area around it.
+        class:
+          "p-0 h-4 touch:relative touch:after:absolute touch:after:-inset-2.5 touch:after:content-['']",
+      },
+    ],
     defaultVariants: {
       variant: 'default',
       size: 'default',

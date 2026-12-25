@@ -1025,3 +1025,44 @@ describe('VirtuosoMessageList', () => {
     });
   });
 });
+
+describe('onAtBottomChange', () => {
+  const list = (onAtBottomChange?: (atBottom: boolean) => void) => (
+    <VirtuosoMessageList<string>
+      data={{ data: ['a', 'b'] }}
+      ItemContent={({ data }) => <span>{data}</span>}
+      onAtBottomChange={onAtBottomChange}
+    />
+  );
+
+  it('passes on what the list reports about resting at the end', () => {
+    const onAtBottomChange = vi.fn();
+    render(list(onAtBottomChange));
+
+    stub.props.current!.atBottomStateChange(false);
+    stub.props.current!.atBottomStateChange(true);
+
+    expect(onAtBottomChange.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('reaches the current callback without handing the list a new one', () => {
+    // A new function identity on every render must not make Virtuoso
+    // resubscribe.
+    const first = vi.fn();
+    const second = vi.fn();
+    const view = render(list(first));
+    const handed = stub.props.current!.atBottomStateChange;
+
+    view.rerender(list(second));
+    expect(stub.props.current!.atBottomStateChange).toBe(handed);
+
+    stub.props.current!.atBottomStateChange(false);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith(false);
+  });
+
+  it('is optional', () => {
+    render(list());
+    expect(() => stub.props.current!.atBottomStateChange(false)).not.toThrow();
+  });
+});

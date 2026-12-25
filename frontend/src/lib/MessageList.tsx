@@ -133,6 +133,8 @@ export interface VirtuosoMessageListProps<T, C = unknown> {
   Footer?: ComponentType<{ context: C }>;
   className?: string;
   style?: CSSProperties;
+  /** Told whenever the viewport comes to rest at the end of the list or leaves it. */
+  onAtBottomChange?: (atBottom: boolean) => void;
 }
 
 const EMPTY: unknown[] = [];
@@ -191,6 +193,7 @@ function MessageList<T, C>(
     Footer,
     className,
     style,
+    onAtBottomChange,
   } = props;
 
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
@@ -305,8 +308,11 @@ function MessageList<T, C>(
   );
 
   const atBottomRef = useRef(true);
+  const onAtBottomChangeRef = useRef(onAtBottomChange);
+  onAtBottomChangeRef.current = onAtBottomChange;
   const atBottomStateChange = useCallback((atBottom: boolean) => {
     atBottomRef.current = atBottom;
+    onAtBottomChangeRef.current?.(atBottom);
   }, []);
 
   /** Item keys of the list we last handed over, to spot a pure append. */

@@ -231,6 +231,37 @@
   .legacy-design .logo {
     @apply fill-foreground;
   }
+
+  /* Running text (messages, descriptions, the composer). Monospace like the
+     rest of the UI on wide screens; on a phone it fits about a third fewer
+     characters per line than a proportional face, so prose switches to the
+     system font there. Code keeps its own monospace stack. */
+  .legacy-design {
+    --font-prose: 'Chivo Mono', 'Noto Emoji', monospace;
+  }
+
+  @media (max-width: 639px) {
+    .legacy-design {
+      --font-prose:
+        system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+        'Noto Emoji', sans-serif;
+    }
+  }
+
+  .legacy-design .wysiwyg {
+    font-family: var(--font-prose);
+  }
+
+  /* iOS Safari zooms the page when a field with text under 16px takes focus,
+     and does not zoom back out. */
+  @media (pointer: coarse) {
+    .legacy-design input:not([type='checkbox']):not([type='radio']),
+    .legacy-design textarea,
+    .legacy-design select,
+    .legacy-design [contenteditable='true'] {
+      font-size: 16px !important;
+    }
+  }
 }
 
 /* ANSI color classes for fancy-ansi */

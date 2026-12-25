@@ -53,7 +53,11 @@ import {
 } from '@/hooks/useScheduledFollowUp';
 import { ScheduleSendButton } from '@/components/tasks/ScheduleSendButton';
 import { ScheduledSendStatus } from '@/components/tasks/ScheduledSendStatus';
-import { FollowUpActionBar } from '@/components/tasks/follow-up/FollowUpActionBar';
+import {
+  ActionLabel,
+  FollowUpComposer,
+} from '@/components/tasks/follow-up/FollowUpComposer';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { BackgroundProcessesNotice } from '@/components/tasks/follow-up/BackgroundProcessesNotice';
 import { useBackgroundProcesses } from '@/hooks/useBackgroundProcesses';
 import { focusPrimaryOnTab } from '@/components/tasks/follow-up/focusPrimaryOnTab';
@@ -71,6 +75,7 @@ export function TaskFollowUpSection({
 }: TaskFollowUpSectionProps) {
   const { t } = useTranslation('tasks');
   const { projectId } = useProject();
+  const compact = useIsPhone();
 
   // Derive IDs from session
   const workspaceId = session?.workspace_id;
@@ -401,9 +406,9 @@ export function TaskFollowUpSection({
     // Allow sending if conflict instructions, review comments, clicked elements, or message is present
     return Boolean(
       conflictResolutionInstructions ||
-      reviewMarkdown ||
-      clickedMarkdown ||
-      localMessage.trim()
+        reviewMarkdown ||
+        clickedMarkdown ||
+        localMessage.trim()
     );
   }, [
     canTypeFollowUp,
@@ -638,10 +643,13 @@ export function TaskFollowUpSection({
   const hasExtraContext = !!(reviewMarkdown || conflictResolutionInstructions);
   const editorPlaceholder = useMemo(
     () =>
-      hasExtraContext
-        ? '(Optional) Add additional instructions... Type @ to insert tags or search files.'
-        : 'Continue working on this task attempt... Type @ to insert tags or search files.',
-    [hasExtraContext]
+      // The long hints don't fit beside the send button on a phone.
+      compact
+        ? t('followUp.placeholderShort', 'Message the agent…')
+        : hasExtraContext
+          ? '(Optional) Add additional instructions... Type @ to insert tags or search files.'
+          : 'Continue working on this task attempt... Type @ to insert tags or search files.',
+    [hasExtraContext, compact, t]
   );
 
   // Register keyboard shortcuts
@@ -702,247 +710,258 @@ export function TaskFollowUpSection({
     );
   }
 
-  return (
-    <div
-      className={cn(
-        'grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden',
-        isRetryActive && 'opacity-50'
+  // Compact primary actions are square icon buttons.
+  const primaryClass = compact ? 'h-10 w-10 px-0' : undefined;
+
+  const scheduleButton = (
+    <ScheduleSendButton
+      disabled={!canSendFollowUp || !isEditable}
+      isLoading={isScheduleLoading}
+      onSchedule={handleScheduleMessage}
+    />
+  );
+  const canSchedule = !isAttemptRunning && !scheduled;
+
+  const notices = (
+    <>
+      {followUpError && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{followUpError}</AlertDescription>
+        </Alert>
       )}
-    >
-      {/* Scrollable content area */}
-      <div className="overflow-y-auto min-h-0 p-4">
-        <div className="space-y-2">
-          {followUpError && (
-            <Alert variant="destructive">
-              <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{followUpError}</AlertDescription>
-            </Alert>
-          )}
-          <div className="space-y-2">
-            {/* Review comments preview */}
-            {reviewMarkdown && (
-              <div className="mb-4">
-                <div className="text-sm whitespace-pre-wrap break-words rounded-md border bg-muted p-3">
-                  {reviewMarkdown}
-                </div>
-              </div>
-            )}
 
-            {/* Conflict notice and actions (optional UI) */}
-            {branchStatus && (
-              <FollowUpConflictSection
-                workspaceId={workspaceId}
-                attemptBranch={attemptBranch}
-                branchStatus={branchStatus}
-                isEditable={isEditable}
-                onResolve={onSendFollowUp}
-                enableResolve={
-                  canSendFollowUp &&
-                  !isAttemptRunning &&
-                  isEditable &&
-                  !scheduled
-                }
-                enableAbort={canSendFollowUp && !isAttemptRunning}
-                conflictResolutionInstructions={conflictResolutionInstructions}
-              />
-            )}
-
-            {/* Clicked elements notice and actions */}
-            <ClickedElementsBanner />
-
-            {/* Processes the agent left running */}
-            <BackgroundProcessesNotice
-              processes={backgroundProcesses.processes}
-              stopping={backgroundProcesses.stopping}
-              onStop={backgroundProcesses.stop}
-            />
-
-            {/* Queued message indicator */}
-            {isQueued && queuedMessage && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted p-3 rounded-md border">
-                <Clock className="h-4 w-4 flex-shrink-0" />
-                <div className="font-medium">
-                  {t(
-                    'followUp.queuedMessage',
-                    'Message queued - will execute when current run finishes'
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div
-              className="flex flex-col gap-2"
-              onFocus={() => setIsTextareaFocused(true)}
-              onBlur={(e) => {
-                // Only blur if focus is leaving the container entirely
-                if (!e.currentTarget.contains(e.relatedTarget)) {
-                  setIsTextareaFocused(false);
-                }
-              }}
-              onKeyDown={(e) => focusPrimaryOnTab(e, primaryActionRef.current)}
-            >
-              <WYSIWYGEditor
-                placeholder={editorPlaceholder}
-                value={displayMessage}
-                onChange={handleEditorChange}
-                disabled={!isEditable}
-                onPasteFiles={handlePasteFiles}
-                repoIds={repos.map((r) => r.id)}
-                projectId={projectId}
-                executor={latestProfileId?.executor ?? null}
-                taskAttemptId={workspaceId}
-                onCmdEnter={handleSubmitShortcut}
-                className="min-h-[40px]"
-              />
-            </div>
+      {/* Review comments preview */}
+      {reviewMarkdown && (
+        <div className="mb-4">
+          <div className="text-sm whitespace-pre-wrap break-words rounded-md border bg-muted p-3">
+            {reviewMarkdown}
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Always-visible action bar */}
-      <div className="p-4">
-        <FollowUpActionBar
-          primary={
-            isAttemptRunning ? (
-              <>
-                {isQueued ? (
-                  <Button
-                    onClick={cancelQueue}
-                    disabled={isQueueLoading}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {isQueueLoading ? (
-                      <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                    ) : (
-                      <>
-                        <X className="h-4 w-4 mr-2" />
-                        {t('followUp.cancelQueue', 'Cancel Queue')}
-                      </>
-                    )}
-                  </Button>
-                ) : (
-                  <Button
-                    ref={primaryActionRef}
-                    onClick={handleQueueMessage}
-                    disabled={
-                      isQueueLoading ||
-                      (!localMessage.trim() &&
-                        !conflictResolutionInstructions &&
-                        !reviewMarkdown &&
-                        !clickedMarkdown)
-                    }
-                    size="sm"
-                  >
-                    {isQueueLoading ? (
-                      <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                    ) : (
-                      <>
-                        <Clock className="h-4 w-4 mr-2" />
-                        {t('followUp.queue', 'Queue')}
-                      </>
-                    )}
-                  </Button>
-                )}
-                <Button
-                  onClick={stopExecution}
-                  disabled={isStopping}
-                  size="sm"
-                  variant="destructive"
-                >
-                  {isStopping ? (
-                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                  ) : (
-                    <>
-                      <StopCircle className="h-4 w-4 mr-2" />
-                      {t('followUp.stop')}
-                    </>
-                  )}
-                </Button>
-              </>
-            ) : !scheduled ? (
-              <>
-                <Button
-                  ref={primaryActionRef}
-                  onClick={onSendFollowUp}
-                  disabled={!canSendFollowUp || !isEditable}
-                  size="sm"
-                  className="order-1"
-                >
-                  {isSendingFollowUp ? (
-                    <Loader2 className="animate-spin h-4 w-4 mr-2" />
-                  ) : (
-                    <>
-                      <Send className="h-4 w-4 mr-2" />
-                      {conflictResolutionInstructions
-                        ? t('followUp.resolveConflicts')
-                        : t('followUp.send')}
-                    </>
-                  )}
-                </Button>
-                <div className="order-2">
-                  <ScheduleSendButton
-                    disabled={!canSendFollowUp || !isEditable}
-                    isLoading={isScheduleLoading}
-                    onSchedule={handleScheduleMessage}
-                  />
-                </div>
-                {comments.length > 0 && (
-                  <Button
-                    onClick={clearComments}
-                    size="sm"
-                    variant="destructive"
-                    disabled={!isEditable}
-                    className="order-none"
-                  >
-                    {t('followUp.clearReviewComments')}
-                  </Button>
-                )}
-              </>
-            ) : null
+      {/* Conflict notice and actions (optional UI) */}
+      {branchStatus && (
+        <FollowUpConflictSection
+          workspaceId={workspaceId}
+          attemptBranch={attemptBranch}
+          branchStatus={branchStatus}
+          isEditable={isEditable}
+          onResolve={onSendFollowUp}
+          enableResolve={
+            canSendFollowUp && !isAttemptRunning && isEditable && !scheduled
           }
-        >
-          <div className="flex-1 flex gap-2">
-            <VariantSelector
-              currentProfile={currentProfile}
-              executor={latestProfileId?.executor ?? null}
-              selectedVariant={selectedVariant}
-              onChange={setSelectedVariant}
-              disabled={!isEditable}
-            />
+          enableAbort={canSendFollowUp && !isAttemptRunning}
+          conflictResolutionInstructions={conflictResolutionInstructions}
+        />
+      )}
+
+      {/* Clicked elements notice and actions */}
+      <ClickedElementsBanner />
+
+      {/* Processes the agent left running */}
+      <BackgroundProcessesNotice
+        processes={backgroundProcesses.processes}
+        stopping={backgroundProcesses.stopping}
+        onStop={backgroundProcesses.stop}
+      />
+
+      {/* Queued message indicator */}
+      {isQueued && queuedMessage && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted p-3 rounded-md border">
+          <Clock className="h-4 w-4 flex-shrink-0" />
+          <div className="font-medium">
+            {t(
+              'followUp.queuedMessage',
+              'Message queued - will execute when current run finishes'
+            )}
           </div>
+        </div>
+      )}
+    </>
+  );
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            tabIndex={-1}
-            className="hidden"
-            onChange={handleFileInputChange}
-          />
-
-          <Button
-            onClick={handleAttachClick}
-            disabled={!isEditable}
-            size="sm"
-            variant="outline"
-            title="Attach image"
-            aria-label="Attach image"
-          >
-            <Paperclip className="h-4 w-4" />
-          </Button>
-
-          {scheduled && (
-            <ScheduledSendStatus
-              scheduledFor={scheduled.scheduled_for}
-              error={scheduled.last_error}
-              isLoading={isScheduleLoading}
-              onCancel={cancelSchedule}
-            />
-          )}
-        </FollowUpActionBar>
-      </div>
+  const editor = (
+    <div
+      className="flex flex-col gap-2"
+      onFocus={() => setIsTextareaFocused(true)}
+      onBlur={(e) => {
+        // Only blur if focus is leaving the container entirely
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          setIsTextareaFocused(false);
+        }
+      }}
+      onKeyDown={(e) => focusPrimaryOnTab(e, primaryActionRef.current)}
+    >
+      <WYSIWYGEditor
+        placeholder={editorPlaceholder}
+        value={displayMessage}
+        onChange={handleEditorChange}
+        disabled={!isEditable}
+        onPasteFiles={handlePasteFiles}
+        repoIds={repos.map((r) => r.id)}
+        projectId={projectId}
+        executor={latestProfileId?.executor ?? null}
+        taskAttemptId={workspaceId}
+        onCmdEnter={handleSubmitShortcut}
+        className={compact ? 'min-h-[24px]' : 'min-h-[40px]'}
+      />
     </div>
+  );
+
+  const primary = isAttemptRunning ? (
+    <>
+      {isQueued ? (
+        <Button
+          onClick={cancelQueue}
+          disabled={isQueueLoading}
+          size="sm"
+          variant="outline"
+          className={primaryClass}
+        >
+          {isQueueLoading ? (
+            <Loader2
+              className={cn('animate-spin h-4 w-4', !compact && 'mr-2')}
+            />
+          ) : (
+            <ActionLabel icon={X} compact={compact}>
+              {t('followUp.cancelQueue', 'Cancel Queue')}
+            </ActionLabel>
+          )}
+        </Button>
+      ) : (
+        <Button
+          ref={primaryActionRef}
+          onClick={handleQueueMessage}
+          disabled={
+            isQueueLoading ||
+            (!localMessage.trim() &&
+              !conflictResolutionInstructions &&
+              !reviewMarkdown &&
+              !clickedMarkdown)
+          }
+          size="sm"
+          className={primaryClass}
+        >
+          {isQueueLoading ? (
+            <Loader2
+              className={cn('animate-spin h-4 w-4', !compact && 'mr-2')}
+            />
+          ) : (
+            <ActionLabel icon={Clock} compact={compact}>
+              {t('followUp.queue', 'Queue')}
+            </ActionLabel>
+          )}
+        </Button>
+      )}
+      <Button
+        onClick={stopExecution}
+        disabled={isStopping}
+        size="sm"
+        variant="destructive"
+        className={primaryClass}
+      >
+        {isStopping ? (
+          <Loader2 className={cn('animate-spin h-4 w-4', !compact && 'mr-2')} />
+        ) : (
+          <ActionLabel icon={StopCircle} compact={compact}>
+            {t('followUp.stop')}
+          </ActionLabel>
+        )}
+      </Button>
+    </>
+  ) : !scheduled ? (
+    <>
+      <Button
+        ref={primaryActionRef}
+        onClick={onSendFollowUp}
+        disabled={!canSendFollowUp || !isEditable}
+        size="sm"
+        className={cn('order-1', primaryClass)}
+      >
+        {isSendingFollowUp ? (
+          <Loader2 className={cn('animate-spin h-4 w-4', !compact && 'mr-2')} />
+        ) : (
+          <ActionLabel icon={Send} compact={compact}>
+            {conflictResolutionInstructions
+              ? t('followUp.resolveConflicts')
+              : t('followUp.send')}
+          </ActionLabel>
+        )}
+      </Button>
+      {/* On a phone, scheduling sits with the other folded-away tools. */}
+      {!compact && <div className="order-2">{scheduleButton}</div>}
+      {comments.length > 0 && (
+        <Button
+          onClick={clearComments}
+          size="sm"
+          variant="destructive"
+          disabled={!isEditable}
+          className="order-none"
+        >
+          {t('followUp.clearReviewComments')}
+        </Button>
+      )}
+    </>
+  ) : null;
+
+  const tools = (
+    <>
+      <div className="flex-1 flex gap-2">
+        <VariantSelector
+          currentProfile={currentProfile}
+          executor={latestProfileId?.executor ?? null}
+          selectedVariant={selectedVariant}
+          onChange={setSelectedVariant}
+          disabled={!isEditable}
+        />
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        tabIndex={-1}
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
+
+      <Button
+        onClick={handleAttachClick}
+        disabled={!isEditable}
+        size="sm"
+        variant="outline"
+        title="Attach image"
+        aria-label="Attach image"
+      >
+        <Paperclip className="h-4 w-4" />
+      </Button>
+
+      {compact && canSchedule && scheduleButton}
+
+      {scheduled && (
+        <ScheduledSendStatus
+          scheduledFor={scheduled.scheduled_for}
+          error={scheduled.last_error}
+          isLoading={isScheduleLoading}
+          onCancel={cancelSchedule}
+        />
+      )}
+    </>
+  );
+
+  return (
+    <FollowUpComposer
+      compact={compact}
+      dimmed={isRetryActive}
+      notices={notices}
+      editor={editor}
+      tools={tools}
+      // A scheduled send has no primary action; its status and cancel
+      // button live with the tools and must not be folded away.
+      toolsPinnedOpen={!!scheduled}
+      primary={primary}
+    />
   );
 }

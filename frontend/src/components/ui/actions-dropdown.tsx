@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
@@ -9,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { MoreHorizontal } from 'lucide-react';
-import type { TaskWithAttemptStatus } from 'shared/types';
+import type { TaskStatus, TaskWithAttemptStatus } from 'shared/types';
 import { useOpenInEditor } from '@/hooks/useOpenInEditor';
 import { DeleteTaskConfirmationDialog } from '@/components/dialogs/tasks/DeleteTaskConfirmationDialog';
 import { ViewProcessesDialog } from '@/components/dialogs/tasks/ViewProcessesDialog';
@@ -19,6 +20,10 @@ import { GitActionsDialog } from '@/components/dialogs/tasks/GitActionsDialog';
 import { EditBranchNameDialog } from '@/components/dialogs/tasks/EditBranchNameDialog';
 import { useProject } from '@/contexts/ProjectContext';
 import { openTaskForm } from '@/lib/openTaskForm';
+import { tasksApi } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { moveTargetsFor, placementAtTopOf } from '@/utils/kanbanBoard';
+import { statusLabels } from '@/utils/statusLabels';
 
 import { useNavigate } from 'react-router-dom';
 import { WorkspaceWithSession } from '@/types/attempt';
@@ -26,9 +31,17 @@ import { WorkspaceWithSession } from '@/types/attempt';
 interface ActionsDropdownProps {
   task?: TaskWithAttemptStatus | null;
   attempt?: WorkspaceWithSession | null;
+  /** Menu items shown above the attempt and task actions. */
+  leadingItems?: ReactNode;
+  triggerClassName?: string;
 }
 
-export function ActionsDropdown({ task, attempt }: ActionsDropdownProps) {
+export function ActionsDropdown({
+  task,
+  attempt,
+  leadingItems,
+  triggerClassName,
+}: ActionsDropdownProps) {
   const { t } = useTranslation('tasks');
   const { projectId } = useProject();
   const openInEditor = useOpenInEditor(attempt?.id);
@@ -60,6 +73,16 @@ export function ActionsDropdown({ task, attempt }: ActionsDropdownProps) {
     } catch {
       // User cancelled or error occurred
     }
+  };
+
+  // The board hears about the move over its task stream, like any other
+  // status change.
+  const handleMove = (e: React.MouseEvent, status: TaskStatus) => {
+    e.stopPropagation();
+    if (!task) return;
+    tasksApi.reorder(task.id, placementAtTopOf(status)).catch((err) => {
+      console.error('Failed to move task:', err);
+    });
   };
 
   const handleOpenInEditor = (e: React.MouseEvent) => {
@@ -135,6 +158,7 @@ export function ActionsDropdown({ task, attempt }: ActionsDropdownProps) {
           <Button
             variant="icon"
             aria-label="Actions"
+            className={cn(triggerClassName)}
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
@@ -143,6 +167,7 @@ export function ActionsDropdown({ task, attempt }: ActionsDropdownProps) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {leadingItems}
           {hasAttemptActions && (
             <>
               <DropdownMenuLabel>{t('actionsMenu.attempt')}</DropdownMenuLabel>
@@ -205,6 +230,16 @@ export function ActionsDropdown({ task, attempt }: ActionsDropdownProps) {
               >
                 {t('common:buttons.delete')}
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>{t('actionsMenu.moveTo')}</DropdownMenuLabel>
+              {moveTargetsFor(task?.status ?? '').map((status) => (
+                <DropdownMenuItem
+                  key={status}
+                  onClick={(e) => handleMove(e, status)}
+                >
+                  {statusLabels[status]}
+                </DropdownMenuItem>
+              ))}
             </>
           )}
         </DropdownMenuContent>
