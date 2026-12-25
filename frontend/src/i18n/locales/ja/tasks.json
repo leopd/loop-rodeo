@@ -33,7 +33,9 @@
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
     "startReview": "レビューを開始",
-    "startingReview": "レビューを開始中..."
+    "startingReview": "レビューを開始中...",
+    "moveTo": "移動先",
+    "view": "表示"
   },
   "editBranchName": {
     "dialog": {
@@ -88,7 +90,8 @@
     "tryAgain": "Try Again",
     "runSetup": "セットアップを実行",
     "setupHelpText": "{{agent}}が正しく設定されていません。「セットアップを実行」をクリックしてインストールとログインを行ってください。",
-    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project"
+    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project",
+    "copyBranch": "ブランチ名をコピー"
   },
   "resolveConflicts": {
     "dialog": {
@@ -149,7 +152,15 @@
     "diffs": "Diffs",
     "preview": "Preview",
     "relatedTasks": "Related tasks",
-    "tryNewUI": "新しいUIを試す"
+    "tryNewUI": "新しいUIを試す",
+    "collapseAll": "すべての応答を折りたたむ",
+    "expandAll": "すべての応答を展開",
+    "scrollToBottom": "一番下へスクロール",
+    "copyWorktreePath": "ワークツリーパスをコピー",
+    "copyBranchName": "ブランチ名をコピー",
+    "showDiffs": "差分を表示",
+    "hideDiffs": "差分を隠す",
+    "backToBoard": "ボードに戻る"
   },
   "branches": {
     "changeTarget": {
@@ -250,7 +261,20 @@
     "noSetupScript": "このプロジェクトにセットアップスクリプトが設定されていません",
     "noCleanupScript": "このプロジェクトにクリーンアップスクリプトが設定されていません",
     "noArchiveScript": "このプロジェクトにアーカイブスクリプトが設定されていません",
-    "scriptsDisabledWhileRunning": "プロセス実行中はスクリプトを実行できません"
+    "scriptsDisabledWhileRunning": "プロセス実行中はスクリプトを実行できません",
+    "scheduleSend": "後で送信",
+    "schedulePlaceholder": "15時, 15:30, 2時間後, 90分",
+    "scheduleHint": "今から24時間以内（現地時間）",
+    "schedulePreview": "{{time}} に送信（{{countdown}} 後）",
+    "scheduleInvalid": "時刻を認識できません",
+    "scheduleConfirm": "予約",
+    "scheduledIn": "{{countdown}} 後に送信",
+    "scheduledSending": "送信中…",
+    "scheduledFailed": "予約送信に失敗しました",
+    "cancelSchedule": "予約送信をキャンセル",
+    "placeholderShort": "エージェントにメッセージ…",
+    "showOptions": "メッセージのオプションを表示",
+    "hideOptions": "メッセージのオプションを隠す"
   },
   "git": {
     "branch": {
@@ -331,7 +355,8 @@
       "forcePush": "強制プッシュ",
       "forcePushing": "強制プッシュ中...",
       "rebase": "リベース",
-      "rebasing": "リベース中..."
+      "rebasing": "リベース中...",
+      "rebased": "リベースしました！"
     },
     "status": {
       "ahead": "先行",
@@ -718,6 +743,16 @@
       "modified": "変更済み",
       "deleted": "削除済み",
       "renamed": "名前変更済み"
+    },
+    "turn": {
+      "collapse": "応答を折りたたむ",
+      "expand": "応答を展開",
+      "hidden_one": "{{count}} 件のエントリーを非表示",
+      "hidden_other": "{{count}} 件のエントリーを非表示",
+      "completed": "{{ago}}に完了 · 所要 {{duration}}",
+      "failed": "{{ago}}に失敗 · 実行 {{duration}}",
+      "killed": "{{ago}}に停止 · 実行 {{duration}}",
+      "runningFor": "実行中（{{duration}}）"
     }
   },
   "scriptFixer": {
@@ -770,5 +805,11 @@
       "repoNotInProject": "リポジトリがどのプロジェクトにも属していません",
       "failedToCreateWorkspace": "ワークスペースの作成に失敗しました"
     }
+  },
+  "scheduledFollowUp": "送信予定のメッセージがあります",
+  "phoneBoard": {
+    "tabsLabel": "タスクの状態",
+    "empty": "タスクはありません",
+    "newTask": "新しいタスク"
   }
 }

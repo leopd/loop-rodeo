@@ -18,12 +18,17 @@ if [[ "$what" == all || "$what" == frontend ]]; then
   echo "Frontend HTML report: frontend/coverage/index.html"
 fi
 
+# Dormant client of the deprecated hosted service (crates/remote): inert
+# unless VK_SHARED_API_BASE is set, which our builds never do. See CLAUDE.md.
+RUST_IGNORE='services/remote_client\.rs|services/migration/|server/src/routes/(oauth|organizations|migration)\.rs'
+
 if [[ "$what" == all || "$what" == rust ]]; then
   cargo llvm-cov clean --workspace
   cargo llvm-cov --no-report --workspace
   # The agent-run API tests only exist in a qa-mode build.
   cargo llvm-cov --no-report -p server --features qa-mode --test api
-  cargo llvm-cov report --html --output-dir target/coverage
-  cargo llvm-cov report --summary-only | tail -1
+  cargo llvm-cov report --ignore-filename-regex "$RUST_IGNORE" --html --output-dir target/coverage
+  cargo llvm-cov report --ignore-filename-regex "$RUST_IGNORE" --summary-only \
+    | tail -1 | tee target/coverage/summary.txt
   echo "Rust HTML report: target/coverage/html/index.html"
 fi

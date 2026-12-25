@@ -14,6 +14,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info makes this workspace's debug build too big for a hosted
+  # runner's disk (the server binary alone is ~1 GB). Line tables keep
+  # file:line in panics and backtraces.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
   NODE_VERSION: 22
   PNPM_VERSION: 11.6.0
 
@@ -22,6 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      # Hosted runners start with ~14 GB free; drop preinstalled toolchains
+      # this project never uses (~30 GB).
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
 
       - name: Setup Node
         uses: ./.github/actions/setup-node
@@ -67,7 +80,7 @@ jobs:
             echo
             echo '### Rust'
             echo '```'
-            cargo llvm-cov report --summary-only | tail -1 || echo 'not available'
+            cat target/coverage/summary.txt || echo 'not available'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

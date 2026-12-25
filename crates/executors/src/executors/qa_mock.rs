@@ -57,8 +57,13 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
 
         // 3. Create shell script that reads file and outputs with delays
         // Using IFS= read -r to preserve exact content (no word splitting, no backslash interpretation)
+        // A `PAUSE_MARKER` line is not printed: the mock waits there instead,
+        // the way an agent blocked on a tool call (a question to the user)
+        // goes quiet while staying alive.
         let script = format!(
-            r#"while IFS= read -r line; do echo "$line"; sleep {}; done < "{}"; rm -f "{}""#,
+            r#"while IFS= read -r line; do if [ "$line" = "{}" ]; then sleep {}; else echo "$line"; sleep {}; fi; done < "{}"; rm -f "{}""#,
+            PAUSE_MARKER,
+            ask_pause_secs(),
             line_delay_secs(),
             log_file.display(),
             log_file.display()
@@ -102,6 +107,55 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
     fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
         None // QA mock doesn't need MCP config
     }
+}
+
+/// Put in a prompt, makes the mock call the `vibe_kanban` MCP server's
+/// `ask_user_question` tool before doing anything else, then wait
+/// (`VK_QA_MOCK_ASK_PAUSE_SECS`, default 30) as if blocked on the answer.
+/// Lets tests drive the question round trip without a real agent.
+pub const ASK_DIRECTIVE: &str = "[qa-mock:ask]";
+const PAUSE_MARKER: &str = "__QA_MOCK_PAUSE__";
+pub const ASK_PAUSE_ENV: &str = "VK_QA_MOCK_ASK_PAUSE_SECS";
+
+fn ask_pause_secs() -> f64 {
+    std::env::var(ASK_PAUSE_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .unwrap_or(30.0)
+}
+
+/// The tool call an agent makes to ask through the MCP server, as Claude's
+/// stream-json reports it.
+fn ask_user_question_call(session_id: &str) -> String {
+    serde_json::json!({
+        "type": "assistant",
+        "message": {
+            "id": "msg-qa-ask",
+            "type": "message",
+            "role": "assistant",
+            "model": "qa-mock",
+            "content": [{
+                "type": "tool_use",
+                "id": "qa-tool-ask",
+                "name": "mcp__vibe_kanban__ask_user_question",
+                "input": {
+                    "questions": [{
+                        "header": "Database",
+                        "question": "Which database should the QA mock use?",
+                        "options": [
+                            { "label": "Postgres", "description": "Server, more setup." },
+                            { "label": "SQLite", "description": "A file, no server." }
+                        ],
+                        "multi_select": false
+                    }]
+                }
+            }]
+        },
+        "session_id": session_id,
+        "uuid": "uuid-qa-ask"
+    })
+    .to_string()
 }
 
 /// Seconds between mock log lines; 1 unless `VK_QA_MOCK_LINE_DELAY_SECS` says
@@ -370,16 +424,28 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             result: None,
             error: None,
             num_turns: Some(3),
-            session_id: Some(session_id),
+            session_id: Some(session_id.clone()),
             model_usage: None,
             usage: None,
         },
     ];
 
     // Serialize to JSON strings - this ensures proper escaping
-    logs.into_iter()
+    let mut lines: Vec<String> = logs
+        .into_iter()
         .map(|log| serde_json::to_string(&log).expect("ClaudeJson should serialize"))
-        .collect()
+        .collect();
+    if prompt.contains(ASK_DIRECTIVE) {
+        // Right after the init line.
+        lines.splice(
+            1..1,
+            [
+                ask_user_question_call(&session_id),
+                PAUSE_MARKER.to_string(),
+            ],
+        );
+    }
+    lines
 }
 
 #[cfg(test)]

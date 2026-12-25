@@ -250,7 +250,20 @@
     "noSetupScript": "未為此專案設定設定腳本",
     "noCleanupScript": "未為此專案設定清理腳本",
     "noArchiveScript": "未為此專案設定封存腳本",
-    "scriptsDisabledWhileRunning": "程序執行時無法執行腳本"
+    "scriptsDisabledWhileRunning": "程序執行時無法執行腳本",
+    "scheduleSend": "稍後傳送",
+    "schedulePlaceholder": "下午3點、15:30、2小時後、90分鐘",
+    "scheduleHint": "24 小時內，依本地時間",
+    "schedulePreview": "將於 {{time}} 傳送（{{countdown}}後）",
+    "scheduleInvalid": "無法辨識該時間",
+    "scheduleConfirm": "排定傳送",
+    "scheduledIn": "{{countdown}}後傳送",
+    "scheduledSending": "傳送中…",
+    "scheduledFailed": "排定傳送失敗",
+    "cancelSchedule": "取消排定傳送",
+    "placeholderShort": "傳訊息給代理…",
+    "showOptions": "顯示訊息選項",
+    "hideOptions": "隱藏訊息選項"
   },
   "todos": {
     "title_one": "待辦事項（{{count}}）",
@@ -310,7 +323,8 @@
     "tryAgain": "重試",
     "runSetup": "執行設定",
     "setupHelpText": "{{agent}} 未正確設定。點擊執行設定以安裝並登入。",
-    "devScriptMissingTooltip": "要啟動開發伺服器，請為此專案新增開發腳本"
+    "devScriptMissingTooltip": "要啟動開發伺服器，請為此專案新增開發腳本",
+    "copyBranch": "複製分支名稱"
   },
   "git": {
     "labels": {
@@ -347,7 +361,8 @@
       "forcePush": "強制推送",
       "forcePushing": "強制推送中...",
       "creating": "建立中...",
-      "createPr": "建立 PR"
+      "createPr": "建立 PR",
+      "rebased": "已重定基底！"
     },
     "errors": {
       "changeTargetBranch": "變更目標分支失敗",
@@ -430,7 +445,15 @@
     "preview": "預覽",
     "diffs": "差異",
     "relatedTasks": "相關任務",
-    "tryNewUI": "試用新界面"
+    "tryNewUI": "試用新界面",
+    "collapseAll": "摺疊所有回覆",
+    "expandAll": "展開所有回覆",
+    "scrollToBottom": "捲動到底部",
+    "copyWorktreePath": "複製工作樹路徑",
+    "copyBranchName": "複製分支名稱",
+    "showDiffs": "顯示差異",
+    "hideDiffs": "隱藏差異",
+    "backToBoard": "返回看板"
   },
   "actionsMenu": {
     "attempt": "嘗試",
@@ -444,7 +467,9 @@
     "task": "任務",
     "duplicate": "複製",
     "startReview": "開始審查",
-    "startingReview": "正在開始審查..."
+    "startingReview": "正在開始審查...",
+    "moveTo": "移至",
+    "view": "查看"
   },
   "editBranchName": {
     "dialog": {
@@ -718,6 +743,16 @@
       "modified": "已修改",
       "deleted": "已刪除",
       "renamed": "已重新命名"
+    },
+    "turn": {
+      "collapse": "摺疊回覆",
+      "expand": "展開回覆",
+      "hidden_one": "已隱藏 {{count}} 則紀錄",
+      "hidden_other": "已隱藏 {{count}} 則紀錄",
+      "completed": "{{ago}}完成 · 耗時 {{duration}}",
+      "failed": "{{ago}}失敗 · 執行 {{duration}}",
+      "killed": "{{ago}}已停止 · 執行 {{duration}}",
+      "runningFor": "已執行 {{duration}}"
     }
   },
   "scriptFixer": {
@@ -770,5 +805,11 @@
       "repoNotInProject": "儲存庫不在任何專案中",
       "failedToCreateWorkspace": "建立工作區失敗"
     }
+  },
+  "scheduledFollowUp": "有一則訊息已排定傳送",
+  "phoneBoard": {
+    "tabsLabel": "任務狀態",
+    "empty": "這裡沒有任務",
+    "newTask": "新增任務"
   }
 }

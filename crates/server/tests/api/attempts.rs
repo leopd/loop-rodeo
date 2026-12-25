@@ -14,13 +14,13 @@ use crate::support::{Fixture, McpClient, PatchStream, TestServer, eventually};
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(30);
 
-struct Attempt {
-    workspace_id: String,
-    task_id: String,
+pub(crate) struct Attempt {
+    pub(crate) workspace_id: String,
+    pub(crate) task_id: String,
 }
 
 impl Attempt {
-    async fn start(server: &TestServer, fx: &Fixture, title: &str) -> Self {
+    pub(crate) async fn start(server: &TestServer, fx: &Fixture, title: &str) -> Self {
         let task = server.create_task(&fx.project_id, title).await;
         let task_id = task["id"].as_str().unwrap().to_string();
         let workspace: Value = server
@@ -39,24 +39,24 @@ impl Attempt {
         }
     }
 
-    async fn task(&self, server: &TestServer) -> Value {
+    pub(crate) async fn task(&self, server: &TestServer) -> Value {
         server.get(&format!("/tasks/{}", self.task_id)).await
     }
 
-    async fn workspace(&self, server: &TestServer) -> Value {
+    pub(crate) async fn workspace(&self, server: &TestServer) -> Value {
         server
             .get(&format!("/task-attempts/{}", self.workspace_id))
             .await
     }
 
     /// The repo's checkout inside the attempt's worktree.
-    async fn checkout(&self, server: &TestServer, fx: &Fixture) -> PathBuf {
+    pub(crate) async fn checkout(&self, server: &TestServer, fx: &Fixture) -> PathBuf {
         let workspace = self.workspace(server).await;
         let root = PathBuf::from(workspace["container_ref"].as_str().expect("container_ref"));
         root.join(fx.repo_path.file_name().unwrap())
     }
 
-    async fn session_id(&self, server: &TestServer) -> String {
+    pub(crate) async fn session_id(&self, server: &TestServer) -> String {
         let sessions: Vec<Value> = server
             .get(&format!("/sessions?workspace_id={}", self.workspace_id))
             .await;
@@ -65,7 +65,7 @@ impl Attempt {
     }
 
     /// Wait until nothing is running and the board shows the task In Review.
-    async fn wait_until_in_review(&self, server: &TestServer, fx: &Fixture) -> Value {
+    pub(crate) async fn wait_until_in_review(&self, server: &TestServer, fx: &Fixture) -> Value {
         eventually(
             "the run to finish and the task to reach In Review",
             RUN_TIMEOUT,
@@ -84,7 +84,7 @@ impl Attempt {
     }
 
     /// Execution processes of the attempt's session, oldest first.
-    async fn processes(&self, server: &TestServer) -> Vec<Value> {
+    pub(crate) async fn processes(&self, server: &TestServer) -> Vec<Value> {
         let session = self.session_id(server).await;
         let stream = PatchStream::connect(
             server,

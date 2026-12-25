@@ -33,7 +33,9 @@
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
     "startReview": "Iniciar revisión",
-    "startingReview": "Iniciando revisión..."
+    "startingReview": "Iniciando revisión...",
+    "moveTo": "Mover a",
+    "view": "Ver"
   },
   "editBranchName": {
     "dialog": {
@@ -88,7 +90,8 @@
     "tryAgain": "Try Again",
     "runSetup": "Ejecutar Configuración",
     "setupHelpText": "{{agent}} no está configurado correctamente. Haz clic en 'Ejecutar Configuración' para instalarlo e iniciar sesión.",
-    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project"
+    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project",
+    "copyBranch": "Copiar nombre de rama"
   },
   "resolveConflicts": {
     "dialog": {
@@ -149,7 +152,15 @@
     "diffs": "Diffs",
     "preview": "Preview",
     "relatedTasks": "Related tasks",
-    "tryNewUI": "prueba la nueva interfaz"
+    "tryNewUI": "prueba la nueva interfaz",
+    "collapseAll": "Contraer todas las respuestas",
+    "expandAll": "Expandir todas las respuestas",
+    "scrollToBottom": "Ir al final",
+    "copyWorktreePath": "Copiar ruta del worktree",
+    "copyBranchName": "Copiar nombre de rama",
+    "showDiffs": "Mostrar diferencias",
+    "hideDiffs": "Ocultar diferencias",
+    "backToBoard": "Volver al tablero"
   },
   "branches": {
     "changeTarget": {
@@ -250,7 +261,20 @@
     "noSetupScript": "No hay script de configuración configurado para este proyecto",
     "noCleanupScript": "No hay script de limpieza configurado para este proyecto",
     "noArchiveScript": "No hay script de archivo configurado para este proyecto",
-    "scriptsDisabledWhileRunning": "No se pueden ejecutar scripts mientras un proceso está en ejecución"
+    "scriptsDisabledWhileRunning": "No se pueden ejecutar scripts mientras un proceso está en ejecución",
+    "scheduleSend": "Enviar más tarde",
+    "schedulePlaceholder": "15:00, 15:30, en 2h, 90m",
+    "scheduleHint": "En las próximas 24 horas, en tu hora local",
+    "schedulePreview": "Se envía a las {{time}} (en {{countdown}})",
+    "scheduleInvalid": "No se entiende esa hora",
+    "scheduleConfirm": "Programar",
+    "scheduledIn": "Se envía en {{countdown}}",
+    "scheduledSending": "Enviando…",
+    "scheduledFailed": "Falló el envío programado",
+    "cancelSchedule": "Cancelar envío programado",
+    "placeholderShort": "Escribe al agente…",
+    "showOptions": "Mostrar opciones del mensaje",
+    "hideOptions": "Ocultar opciones del mensaje"
   },
   "git": {
     "branch": {
@@ -331,7 +355,8 @@
       "pushing": "Enviando...",
       "pushFailed": "Falló",
       "rebase": "Rebase",
-      "rebasing": "Rebaseando..."
+      "rebasing": "Rebaseando...",
+      "rebased": "¡Rebase completado!"
     },
     "status": {
       "ahead": "adelante",
@@ -718,6 +743,16 @@
       "modified": "Modificado",
       "deleted": "Eliminado",
       "renamed": "Renombrado"
+    },
+    "turn": {
+      "collapse": "Contraer respuesta",
+      "expand": "Expandir respuesta",
+      "hidden_one": "{{count}} entrada oculta",
+      "hidden_other": "{{count}} entradas ocultas",
+      "completed": "Terminó {{ago}} · tardó {{duration}}",
+      "failed": "Falló {{ago}} · duró {{duration}}",
+      "killed": "Detenido {{ago}} · duró {{duration}}",
+      "runningFor": "En ejecución desde hace {{duration}}"
     }
   },
   "scriptFixer": {
@@ -770,5 +805,11 @@
       "repoNotInProject": "El repositorio no está en ningún proyecto",
       "failedToCreateWorkspace": "Error al crear espacio de trabajo"
     }
+  },
+  "scheduledFollowUp": "Hay un mensaje programado para enviarse",
+  "phoneBoard": {
+    "tabsLabel": "Estado de la tarea",
+    "empty": "No hay tareas aquí",
+    "newTask": "Nueva tarea"
   }
 }

@@ -17,7 +17,7 @@ conventions for writing frontend tests.
 | Frontend integration tests | `*.integration.test.ts(x)` | real hooks, stores and lists; only the network faked | in the above | same |
 | Rust unit tests | `#[cfg(test)]` modules, `crates/{git,services}/tests` | in-memory SQLite, temp git repos | seconds | `cargo test --workspace` |
 | API tests | `crates/server/tests/api/` | the real `server` binary, one per test, sandboxed | ~1.5 s for all | `cargo test -p server --test api` |
-| API tests with agent runs | `crates/server/tests/api/attempts.rs` | as above, `qa-mode` build (mock agent) | ~3 s | `pnpm run backend:test:agents` |
+| API tests with agent runs | `crates/server/tests/api/{attempts,mcp_workspace}.rs` | as above, `qa-mode` build (mock agent) | ~4 s | `pnpm run backend:test:agents` |
 | Browser tests | `e2e/tests/*.spec.ts` | Chromium + the real server, `qa-mode`, one per test | ~20 s, plus builds | `pnpm run test:e2e` |
 | Visual comparison (on demand) | `e2e/visual/` | as above, two frontend builds | ~2 min, plus builds | `pnpm run test:visual [ref]` |
 
@@ -61,6 +61,12 @@ change is the new file and merges stay predictable.
   The harnesses set 0; a test that needs to watch output stream in sets it
   higher (`test.use({ vkEnv: … })` in Playwright, `TestServer::start_with` in
   Rust).
+- A prompt containing `[qa-mock:ask]` makes the mock call the MCP server's
+  `ask_user_question` tool first and then go quiet for
+  `VK_QA_MOCK_ASK_PAUSE_SECS` (default 30), the way an agent blocked on a
+  question does. `mcp_workspace.rs` uses it to drive the whole question round
+  trip: MCP call, question on the tool entry, answer through
+  `/api/approvals/{id}/respond`, answer back to the agent.
 - The Rust agent tests are compiled only with `qa-mode`, so a normal build
   can't run a real agent from them.
 - The browser tests run `target/e2e/server`, a copy made by
@@ -162,8 +168,19 @@ on a low number.
 - `frontend/coverage/index.html`: V8 coverage of `frontend/src`, without tests
   and `ui-new`.
 - `target/coverage/html/index.html`: `cargo llvm-cov` over the workspace tests
-  plus the `qa-mode` API tests. The server those tests spawn is instrumented
-  too, so route handlers count.
+  plus the `qa-mode` API tests. The `server` and `mcp_task_server` processes
+  those tests spawn are instrumented too, so route handlers and MCP tools
+  count; `target/coverage/summary.txt` has the totals line.
+
+Both leave out the dormant client of the deprecated hosted service (see
+CLAUDE.md): remote client, cloud migration, organizations, sign-in. The lists
+are in `frontend/vitest.config.ts` and `scripts/coverage.sh`.
+
+A process only writes its coverage profile when it exits normally, so the
+harnesses stop what they start gracefully: the server gets SIGTERM (it shuts
+down cleanly on it), `mcp_task_server` gets end-of-input, and either is killed
+only if it hasn't exited within 10 s. Until this was fixed every server was
+SIGKILLed and all route and MCP code read as untested.
 
 There is no threshold, on purpose.
 

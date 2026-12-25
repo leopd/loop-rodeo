@@ -237,7 +237,20 @@
     "noSetupScript": "Aucun script de configuration configuré pour ce projet",
     "noCleanupScript": "Aucun script de nettoyage configuré pour ce projet",
     "noArchiveScript": "Aucun script d'archivage configuré pour ce projet",
-    "scriptsDisabledWhileRunning": "Impossible d'exécuter les scripts pendant qu'un processus est en cours"
+    "scriptsDisabledWhileRunning": "Impossible d'exécuter les scripts pendant qu'un processus est en cours",
+    "scheduleSend": "Envoyer plus tard",
+    "schedulePlaceholder": "15h, 15:30, dans 2h, 90m",
+    "scheduleHint": "Dans les prochaines 24 heures, en heure locale",
+    "schedulePreview": "Envoi à {{time}} (dans {{countdown}})",
+    "scheduleInvalid": "Heure non reconnue",
+    "scheduleConfirm": "Programmer",
+    "scheduledIn": "Envoi dans {{countdown}}",
+    "scheduledSending": "Envoi…",
+    "scheduledFailed": "L'envoi programmé a échoué",
+    "cancelSchedule": "Annuler l'envoi programmé",
+    "placeholderShort": "Écrire à l'agent…",
+    "showOptions": "Afficher les options du message",
+    "hideOptions": "Masquer les options du message"
   },
   "todos": {
     "title_one": "À faire ({{count}})",
@@ -340,7 +353,17 @@
     },
     "updatedTodos": "À faire mis à jour",
     "viewInChangesPanel": "Voir dans le panneau des modifications",
-    "unableToRenderDiff": "Impossible d'afficher le diff."
+    "unableToRenderDiff": "Impossible d'afficher le diff.",
+    "turn": {
+      "collapse": "Réduire la réponse",
+      "expand": "Développer la réponse",
+      "hidden_one": "{{count}} entrée masquée",
+      "hidden_other": "{{count}} entrées masquées",
+      "completed": "Terminé {{ago}} · durée {{duration}}",
+      "failed": "Échec {{ago}} · durée {{duration}}",
+      "killed": "Arrêté {{ago}} · durée {{duration}}",
+      "runningFor": "En cours depuis {{duration}}"
+    }
   },
   "attempt": {
     "actions": {
@@ -376,7 +399,8 @@
     "tryAgain": "Réessayer",
     "runSetup": "Exécuter la configuration",
     "setupHelpText": "{{agent}} n'est pas configuré correctement. Cliquez sur 'Exécuter la configuration' pour l'installer et vous connecter.",
-    "devScriptMissingTooltip": "Pour démarrer le serveur de développement, ajoutez un script de développement à ce projet"
+    "devScriptMissingTooltip": "Pour démarrer le serveur de développement, ajoutez un script de développement à ce projet",
+    "copyBranch": "Copier le nom de la branche"
   },
   "git": {
     "labels": {
@@ -413,7 +437,8 @@
       "forcePush": "Push forcé",
       "forcePushing": "Push forcé en cours...",
       "creating": "Création en cours...",
-      "createPr": "Créer une PR"
+      "createPr": "Créer une PR",
+      "rebased": "Rebase effectué !"
     },
     "errors": {
       "changeTargetBranch": "Échec du changement de branche cible",
@@ -509,7 +534,15 @@
     "preview": "Aperçu",
     "diffs": "Diffs",
     "relatedTasks": "Tâches associées",
-    "tryNewUI": "essayer la nouvelle interface"
+    "tryNewUI": "essayer la nouvelle interface",
+    "collapseAll": "Réduire toutes les réponses",
+    "expandAll": "Développer toutes les réponses",
+    "scrollToBottom": "Aller en bas",
+    "copyWorktreePath": "Copier le chemin du worktree",
+    "copyBranchName": "Copier le nom de la branche",
+    "showDiffs": "Afficher les diffs",
+    "hideDiffs": "Masquer les diffs",
+    "backToBoard": "Retour au tableau"
   },
   "actionsMenu": {
     "attempt": "Tentative",
@@ -523,7 +556,9 @@
     "startReview": "Démarrer la révision",
     "startingReview": "Démarrage de la révision...",
     "task": "Tâche",
-    "duplicate": "Dupliquer"
+    "duplicate": "Dupliquer",
+    "moveTo": "Déplacer vers",
+    "view": "Afficher"
   },
   "editBranchName": {
     "dialog": {
@@ -770,5 +805,11 @@
       "repoNotInProject": "Le dépôt n'est dans aucun projet",
       "failedToCreateWorkspace": "Échec de la création de l'espace de travail"
     }
+  },
+  "scheduledFollowUp": "Un message est programmé pour l'envoi",
+  "phoneBoard": {
+    "tabsLabel": "Statut de la tâche",
+    "empty": "Aucune tâche ici",
+    "newTask": "Nouvelle tâche"
   }
 }

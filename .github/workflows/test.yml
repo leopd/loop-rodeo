@@ -14,6 +14,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug info makes this workspace's debug build too big for a hosted
+  # runner's disk (the server binary alone is ~1 GB). Line tables keep
+  # file:line in panics and backtraces.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
   NODE_VERSION: 22
   # Must match "packageManager" in package.json.
   PNPM_VERSION: 11.6.0
@@ -25,6 +30,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # Hosted runners start with ~14 GB free; drop preinstalled toolchains
+      # this project never uses (~30 GB).
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
       - name: Setup Node
         uses: ./.github/actions/setup-node
 
@@ -33,11 +46,6 @@ jobs:
 
       - name: Lint frontend
         run: cd frontend && pnpm run lint
-
-      - name: Check i18n regressions
-        env:
-          GITHUB_BASE_REF: ${{ github.base_ref || 'main' }}
-        run: ./scripts/check-i18n.sh
 
       - name: Format check frontend
         run: cd frontend && pnpm run format:check
@@ -97,11 +105,37 @@ jobs:
       - name: API tests with the mock agent
         run: pnpm run backend:test:agents
 
+  i18n:
+    # Its own job, so a translation problem doesn't stop the tests running.
+    name: i18n checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: ./.github/actions/setup-node
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check i18n regressions
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref || 'main' }}
+        run: ./scripts/check-i18n.sh
+
   e2e:
     name: Browser tests (Playwright)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+
+      # Hosted runners start with ~14 GB free; drop preinstalled toolchains
+      # this project never uses (~30 GB).
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
 
       - name: Setup Node
         uses: ./.github/actions/setup-node

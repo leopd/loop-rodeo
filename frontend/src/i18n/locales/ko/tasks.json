@@ -33,7 +33,9 @@
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
     "startReview": "리뷰 시작",
-    "startingReview": "리뷰 시작 중..."
+    "startingReview": "리뷰 시작 중...",
+    "moveTo": "이동",
+    "view": "보기"
   },
   "editBranchName": {
     "dialog": {
@@ -88,7 +90,8 @@
     "tryAgain": "Try Again",
     "runSetup": "설정 실행",
     "setupHelpText": "{{agent}}이(가) 올바르게 설정되지 않았습니다. '설정 실행'을 클릭하여 설치하고 로그인하세요.",
-    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project"
+    "devScriptMissingTooltip": "To start the dev server, add a dev script to this project",
+    "copyBranch": "브랜치 이름 복사"
   },
   "resolveConflicts": {
     "dialog": {
@@ -149,7 +152,15 @@
     "diffs": "Diffs",
     "preview": "Preview",
     "relatedTasks": "Related tasks",
-    "tryNewUI": "새로운 UI 사용해보기"
+    "tryNewUI": "새로운 UI 사용해보기",
+    "collapseAll": "모든 응답 접기",
+    "expandAll": "모든 응답 펼치기",
+    "scrollToBottom": "맨 아래로 스크롤",
+    "copyWorktreePath": "작업 트리 경로 복사",
+    "copyBranchName": "브랜치 이름 복사",
+    "showDiffs": "변경 사항 표시",
+    "hideDiffs": "변경 사항 숨기기",
+    "backToBoard": "보드로 돌아가기"
   },
   "branches": {
     "changeTarget": {
@@ -250,7 +261,20 @@
     "noSetupScript": "이 프로젝트에 설정 스크립트가 구성되어 있지 않습니다",
     "noCleanupScript": "이 프로젝트에 정리 스크립트가 구성되어 있지 않습니다",
     "noArchiveScript": "이 프로젝트에 아카이브 스크립트가 구성되어 있지 않습니다",
-    "scriptsDisabledWhileRunning": "프로세스가 실행 중일 때는 스크립트를 실행할 수 없습니다"
+    "scriptsDisabledWhileRunning": "프로세스가 실행 중일 때는 스크립트를 실행할 수 없습니다",
+    "scheduleSend": "나중에 보내기",
+    "schedulePlaceholder": "오후 3시, 15:30, 2시간 후, 90분",
+    "scheduleHint": "앞으로 24시간 이내, 현지 시간 기준",
+    "schedulePreview": "{{time}}에 전송 ({{countdown}} 후)",
+    "scheduleInvalid": "시간을 이해할 수 없습니다",
+    "scheduleConfirm": "예약",
+    "scheduledIn": "{{countdown}} 후 전송",
+    "scheduledSending": "전송 중…",
+    "scheduledFailed": "예약 전송에 실패했습니다",
+    "cancelSchedule": "예약 전송 취소",
+    "placeholderShort": "에이전트에게 메시지…",
+    "showOptions": "메시지 옵션 표시",
+    "hideOptions": "메시지 옵션 숨기기"
   },
   "git": {
     "labels": {
@@ -287,7 +311,8 @@
       "forcePush": "강제 푸시",
       "forcePushing": "강제 푸시 중...",
       "creating": "생성 중...",
-      "createPr": "PR 생성"
+      "createPr": "PR 생성",
+      "rebased": "리베이스 완료!"
     },
     "errors": {
       "changeTargetBranch": "대상 브랜치를 변경하지 못했습니다",
@@ -718,6 +743,16 @@
       "modified": "수정됨",
       "deleted": "삭제됨",
       "renamed": "이름 변경됨"
+    },
+    "turn": {
+      "collapse": "응답 접기",
+      "expand": "응답 펼치기",
+      "hidden_one": "항목 {{count}}개 숨김",
+      "hidden_other": "항목 {{count}}개 숨김",
+      "completed": "{{ago}} 완료 · {{duration}} 소요",
+      "failed": "{{ago}} 실패 · {{duration}} 실행",
+      "killed": "{{ago}} 중지됨 · {{duration}} 실행",
+      "runningFor": "{{duration}}째 실행 중"
     }
   },
   "scriptFixer": {
@@ -770,5 +805,11 @@
       "repoNotInProject": "저장소가 어떤 프로젝트에도 없습니다",
       "failedToCreateWorkspace": "워크스페이스 만들기 실패"
     }
+  },
+  "scheduledFollowUp": "예약된 메시지가 있습니다",
+  "phoneBoard": {
+    "tabsLabel": "작업 상태",
+    "empty": "작업이 없습니다",
+    "newTask": "새 작업"
   }
 }

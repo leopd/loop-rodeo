@@ -31,6 +31,15 @@ export default defineConfig({
         // Deprecated-on-arrival Workspaces UI; see CLAUDE.md.
         'src/components/ui-new/**',
         'src/pages/ui-new/**',
+        // Dormant client of the deprecated hosted service (crates/remote):
+        // inert unless VK_SHARED_API_BASE is set, which our builds never do.
+        'src/lib/remoteApi.ts',
+        'src/lib/electric/**',
+        'src/contexts/remote/**',
+        'src/components/dialogs/org/**',
+        'src/components/dialogs/global/OAuthDialog.tsx',
+        'src/pages/settings/OrganizationSettings.tsx',
+        'src/pages/Migration.tsx',
       ],
       reporter: ['text-summary', 'html', 'json-summary'],
       reportsDirectory: 'coverage',

@@ -23,6 +23,8 @@ lint_count() {
       --config "$REPO_ROOT/frontend/eslint.config.js" \
       --format json \
       --output-file "$tmp" \
+      --ignore-pattern 'src/**/*.test.ts' \
+      --ignore-pattern 'src/**/*.test.tsx' \
       --no-error-on-unmatched-pattern \
       > /dev/null 2>&1 || true  # Don't fail on violations
   )
@@ -183,17 +185,23 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PR_COUNT=$(lint_count "$REPO_ROOT")
 
 BASE_REF="${GITHUB_BASE_REF:-main}"
-echo "▶️  Fetching $BASE_REF for baseline (shallow clone)..."
-REMOTE_URL=$(git -C "$REPO_ROOT" remote get-url origin)
+echo "▶️  Fetching $BASE_REF for baseline..."
 BASE_DIR="$(mktemp -d)"
-cleanup_base() { rm -rf "$BASE_DIR"; }
+cleanup_base() {
+  git -C "$REPO_ROOT" worktree remove --force "$BASE_DIR" >/dev/null 2>&1 || true
+  rm -rf "$BASE_DIR"
+}
 trap cleanup_base EXIT
 
-if git clone --depth=1 --branch "$BASE_REF" --single-branch "$REMOTE_URL" "$BASE_DIR" >/dev/null 2>&1; then
+# Fetch through the existing remote, with whatever credentials the checkout
+# already has: an anonymous clone fails for a private repo, and a baseline of
+# 0 would report every existing literal string as new.
+if git -C "$REPO_ROOT" fetch --depth=1 origin "$BASE_REF" >/dev/null 2>&1 \
+  && git -C "$REPO_ROOT" worktree add --detach "$BASE_DIR" FETCH_HEAD >/dev/null 2>&1; then
   BASE_COUNT=$(lint_count "$BASE_DIR")
 else
-  echo "⚠️  Could not clone $BASE_REF; defaulting baseline to 0."
-  BASE_COUNT=0
+  echo "❌ Could not fetch $BASE_REF to compare against."
+  exit 1
 fi
 
 echo ""
@@ -212,7 +220,9 @@ if (( PR_COUNT > BASE_COUNT )); then
   echo "   After:  <Button>{t('buttons.save')}</Button>"
   echo ""
   echo "Files with new violations:"
-  (cd "$REPO_ROOT/frontend" && LINT_I18N=true npx eslint . --rule "$RULE:error" -f stylish 2>/dev/null || true)
+  (cd "$REPO_ROOT/frontend" && LINT_I18N=true npx eslint . --rule "$RULE:error" \
+    --ignore-pattern 'src/**/*.test.ts' --ignore-pattern 'src/**/*.test.tsx' \
+    -f stylish 2>/dev/null || true)
   EXIT_STATUS=1
 elif (( PR_COUNT < BASE_COUNT )); then
   echo "🎉 Great job! PR removes $((BASE_COUNT - PR_COUNT)) hard-coded strings."

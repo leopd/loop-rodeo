@@ -164,8 +164,14 @@ impl TestServer {
 
 impl Drop for TestServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // SIGTERM: the server shuts down cleanly on it (see `shutdown_signal`
+        // in main.rs) and exits normally, which is what writes its coverage
+        // profile when the tests run under `cargo llvm-cov`.
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(self.child.id() as i32),
+            nix::sys::signal::Signal::SIGTERM,
+        );
+        stop_within(&mut self.child, SHUTDOWN_TIMEOUT);
         if std::thread::panicking() {
             let log = self.log();
             let tail: Vec<&str> = log.lines().rev().take(60).collect();
@@ -175,6 +181,27 @@ impl Drop for TestServer {
             }
         }
     }
+}
+
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Wait for a child that has been asked to exit; kill it if it doesn't within
+/// `timeout`. A killed process never writes its coverage profile, so a server
+/// killed here shows up as uncovered code.
+fn stop_within(child: &mut Child, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    eprintln!(
+        "child {} did not exit within {timeout:?}; killing it",
+        child.id()
+    );
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// `/var/tmp` where it exists: on a real disk, unlike `/tmp` (tmpfs on many
@@ -462,7 +489,8 @@ impl PatchStream {
 /// stdio, one message per line, pointed at a [`TestServer`].
 pub struct McpClient {
     child: Child,
-    stdin: std::process::ChildStdin,
+    /// `None` once closed, which is how the server is told to exit.
+    stdin: Option<std::process::ChildStdin>,
     lines: std::sync::mpsc::Receiver<String>,
     next_id: u64,
 }
@@ -492,7 +520,7 @@ impl McpClient {
             }
         }
         let mut child = cmd.spawn().expect("spawn mcp_task_server");
-        let stdin = child.stdin.take().unwrap();
+        let stdin = Some(child.stdin.take().unwrap());
         let stdout = child.stdout.take().unwrap();
         let (tx, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -525,8 +553,9 @@ impl McpClient {
 
     fn send(&mut self, message: Value) {
         use std::io::Write;
-        writeln!(self.stdin, "{message}").expect("write to mcp_task_server");
-        self.stdin.flush().unwrap();
+        let stdin = self.stdin.as_mut().expect("mcp_task_server stdin closed");
+        writeln!(stdin, "{message}").expect("write to mcp_task_server");
+        stdin.flush().unwrap();
     }
 
     /// Send a request and wait for its response: `Ok(result)` or
@@ -588,7 +617,9 @@ impl McpClient {
 
 impl Drop for McpClient {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // End of input ends the MCP session and the server exits normally
+        // (writing its coverage profile, under `cargo llvm-cov`).
+        drop(self.stdin.take());
+        stop_within(&mut self.child, SHUTDOWN_TIMEOUT);
     }
 }

@@ -250,7 +250,20 @@
     "noSetupScript": "未为此项目配置设置脚本",
     "noCleanupScript": "未为此项目配置清理脚本",
     "noArchiveScript": "未为此项目配置归档脚本",
-    "scriptsDisabledWhileRunning": "进程运行时无法运行脚本"
+    "scriptsDisabledWhileRunning": "进程运行时无法运行脚本",
+    "scheduleSend": "稍后发送",
+    "schedulePlaceholder": "下午3点、15:30、2小时后、90分钟",
+    "scheduleHint": "24 小时内，按本地时间",
+    "schedulePreview": "将于 {{time}} 发送（{{countdown}}后）",
+    "scheduleInvalid": "无法识别该时间",
+    "scheduleConfirm": "计划发送",
+    "scheduledIn": "{{countdown}}后发送",
+    "scheduledSending": "发送中…",
+    "scheduledFailed": "计划发送失败",
+    "cancelSchedule": "取消计划发送",
+    "placeholderShort": "给代理发消息…",
+    "showOptions": "显示消息选项",
+    "hideOptions": "隐藏消息选项"
   },
   "todos": {
     "title_one": "待办事项（{{count}}）",
@@ -310,7 +323,8 @@
     "tryAgain": "重试",
     "runSetup": "运行设置",
     "setupHelpText": "{{agent}} 未正确设置。点击运行设置以安装并登录。",
-    "devScriptMissingTooltip": "要启动开发服务器，请为此项目添加开发脚本"
+    "devScriptMissingTooltip": "要启动开发服务器，请为此项目添加开发脚本",
+    "copyBranch": "复制分支名"
   },
   "git": {
     "labels": {
@@ -347,7 +361,8 @@
       "forcePush": "强制推送",
       "forcePushing": "强制推送中...",
       "creating": "创建中...",
-      "createPr": "创建 PR"
+      "createPr": "创建 PR",
+      "rebased": "已变基！"
     },
     "errors": {
       "changeTargetBranch": "更改目标分支失败",
@@ -430,7 +445,15 @@
     "preview": "预览",
     "diffs": "差异",
     "relatedTasks": "相关任务",
-    "tryNewUI": "试用新界面"
+    "tryNewUI": "试用新界面",
+    "collapseAll": "折叠所有回复",
+    "expandAll": "展开所有回复",
+    "scrollToBottom": "滚动到底部",
+    "copyWorktreePath": "复制工作树路径",
+    "copyBranchName": "复制分支名",
+    "showDiffs": "显示差异",
+    "hideDiffs": "隐藏差异",
+    "backToBoard": "返回看板"
   },
   "actionsMenu": {
     "attempt": "尝试",
@@ -444,7 +467,9 @@
     "task": "任务",
     "duplicate": "复制",
     "startReview": "开始审查",
-    "startingReview": "正在开始审查..."
+    "startingReview": "正在开始审查...",
+    "moveTo": "移动到",
+    "view": "查看"
   },
   "editBranchName": {
     "dialog": {
@@ -718,7 +743,17 @@
     "saveAsDefault": "设为默认",
     "updatedTodos": "更新的待办事项",
     "viewInChangesPanel": "在更改面板中查看",
-    "unableToRenderDiff": "无法显示差异。"
+    "unableToRenderDiff": "无法显示差异。",
+    "turn": {
+      "collapse": "折叠回复",
+      "expand": "展开回复",
+      "hidden_one": "已隐藏 {{count}} 条记录",
+      "hidden_other": "已隐藏 {{count}} 条记录",
+      "completed": "{{ago}}完成 · 用时 {{duration}}",
+      "failed": "{{ago}}失败 · 运行 {{duration}}",
+      "killed": "{{ago}}已停止 · 运行 {{duration}}",
+      "runningFor": "已运行 {{duration}}"
+    }
   },
   "scriptFixer": {
     "title": "修复脚本",
@@ -770,5 +805,11 @@
       "repoNotInProject": "仓库不在任何项目中",
       "failedToCreateWorkspace": "创建工作区失败"
     }
+  },
+  "scheduledFollowUp": "有一条消息已计划发送",
+  "phoneBoard": {
+    "tabsLabel": "任务状态",
+    "empty": "这里没有任务",
+    "newTask": "新建任务"
   }
 }
