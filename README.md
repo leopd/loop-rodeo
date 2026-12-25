@@ -34,6 +34,11 @@ worktree. From the board you can:
   conversation turns, "last active" times on turns and cards, scheduled send
   (queue a prompt to go out after a quota reset), drag-to-reorder for projects
   and cards, and fixes for tasks getting stuck "In Progress".
+- **Usable on a phone.** In portrait the classic UI shows one thing at a time:
+  the board becomes a list with a tab per status, and an open task gets the
+  whole screen with a one-row header and a compact message box, so the
+  conversation has room even with the keyboard up. Diffs open collapsed, which
+  keeps large changes responsive on any screen.
 - **Agents help maintain the board.** New MCP tools let an agent ask you
   multiple-choice questions (shown as cards in the conversation), keep its own
   card's status summary current, check and change its branch and target

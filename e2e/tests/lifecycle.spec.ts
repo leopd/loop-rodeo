@@ -63,3 +63,45 @@ test('a task created elsewhere appears on an open board without a reload', async
     column(page, 'inreview').getByText('Made by the API')
   ).toBeVisible();
 });
+
+test('a new task opens even when the board hears about it late', async ({
+  page,
+  vk,
+}) => {
+  // The create request and the board's task stream are separate connections.
+  // Hold the stream back so the reply to "create" wins the race, as it can on
+  // a busy machine or a slow link.
+  await page.routeWebSocket(/\/api\/tasks\/stream\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      setTimeout(() => ws.send(message), 1500);
+    });
+  });
+
+  const project = await vk.createProject('demo');
+  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  await page.getByRole('button', { name: 'Create new task' }).click();
+  await page.getByPlaceholder('Task title...').fill('Late to the board');
+  await page.getByRole('switch', { name: 'Start' }).click(); // create only
+  await page.getByRole('button', { name: /^Create$/ }).click();
+
+  await expect(page.getByText('No attempts yet')).toBeVisible();
+  await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
+});
+
+test('a link to a task that no longer exists lands on the board', async ({
+  page,
+  vk,
+}) => {
+  const project = await vk.createProject('demo');
+  await vk.createTask(project.id, 'Still here');
+
+  await page.goto(
+    `${vk.url}/local-projects/${project.id}/tasks/00000000-0000-4000-8000-000000000000`
+  );
+
+  await expect(page).toHaveURL(
+    new RegExp(`/local-projects/${project.id}/tasks$`)
+  );
+  await expect(page.getByText('Still here')).toBeVisible();
+});

@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
   attemptsLoading: false,
   attempt: null as (Workspace & { session?: { id: string } }) | null,
   isPhone: false,
+  isWide: true,
+  gitError: null as string | null,
   searchQuery: '',
   config: {
     beta_workspaces: false,
@@ -137,7 +139,9 @@ vi.mock('@/hooks/useTaskAttempt', () => ({
     return { data: id ? (state.attempt ?? undefined) : undefined };
   },
 }));
-vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => true }));
+vi.mock('@/hooks/useMediaQuery', () => ({
+  useMediaQuery: () => state.isWide,
+}));
 vi.mock('@/hooks/useIsPhone', () => ({ useIsPhone: () => state.isPhone }));
 vi.mock('@/hooks', () => ({
   useBranchStatus: () => ({ data: undefined, error: null }),
@@ -178,7 +182,7 @@ vi.mock('@/contexts/ConversationScrollContext', () => ({
 }));
 vi.mock('@/contexts/GitOperationsContext', () => ({
   GitOperationsProvider: passthrough,
-  useGitOperationsError: () => ({ error: null }),
+  useGitOperationsError: () => ({ error: state.gitError }),
 }));
 
 // The layout and the panels are stubs: this test is about which of them the
@@ -329,6 +333,8 @@ beforeEach(() => {
   state.attemptsLoading = false;
   state.attempt = null;
   state.isPhone = false;
+  state.isWide = true;
+  state.gitError = null;
   state.searchQuery = '';
   state.config = {
     beta_workspaces: false,
@@ -496,10 +502,18 @@ describe('ProjectTasks: task and attempt routes', () => {
     expect(location).toBe('/local-projects/p1/tasks/unknown');
   });
 
-  it('waits for the task list before deciding a task is gone', () => {
+  it('does not ask the server about a task the board already has', () => {
+    renderAt('/local-projects/p1/tasks/t1');
+    expect(spies.getTask).not.toHaveBeenCalled();
+  });
+
+  it('waits for the task list before deciding a task is gone', async () => {
     state.tasks = [];
     state.tasksLoading = true;
     renderAt('/local-projects/p1/tasks/t1');
+    await act(async () => {});
+    await act(async () => {});
+    expect(spies.getTask).not.toHaveBeenCalled();
     expect(location).toBe('/local-projects/p1/tasks/t1');
   });
 
@@ -565,6 +579,33 @@ describe('ProjectTasks: side views', () => {
     renderAt('/local-projects/p1/tasks/t1/attempts/att-1?view=logs');
     expect(location).toBe(
       '/local-projects/p1/tasks/t1/attempts/att-1?view=diffs'
+    );
+  });
+
+  it('drops the view for a task with no attempt open', () => {
+    // A leftover ?view=diffs (e.g. after following the title link out of the
+    // diffs) would otherwise leave the single-panel layout showing nothing.
+    renderAt('/local-projects/p1/tasks/t1?view=diffs');
+    expect(spies.layoutProps.mock.calls.at(-1)![0].mode).toBeNull();
+    expect(screen.getByTestId('task-panel')).toBeTruthy();
+  });
+
+  it('shows a git error beside the diffs when only one panel fits', () => {
+    state.isWide = false;
+    state.gitError = 'Rebase failed: worktree is dirty';
+    renderAt('/local-projects/p1/tasks/t1/attempts/att-1?view=diffs');
+
+    expect(screen.getByTestId('aux').textContent).toContain(
+      'Rebase failed: worktree is dirty'
+    );
+  });
+
+  it('shows a git error once, with the conversation, on a wide screen', () => {
+    state.gitError = 'Rebase failed: worktree is dirty';
+    renderAt('/local-projects/p1/tasks/t1/attempts/att-1?view=diffs');
+
+    expect(screen.getByTestId('aux').textContent).not.toContain(
+      'Rebase failed'
     );
   });
 

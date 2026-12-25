@@ -710,7 +710,8 @@ export function TaskFollowUpSection({
     );
   }
 
-  // Compact primary actions are square icon buttons.
+  // Compact primary actions are square icon buttons, except Queue: an
+  // unlabelled clock beside a red stop button gave no clue what it would do.
   const primaryClass = compact ? 'h-10 w-10 px-0' : undefined;
 
   const scheduleButton = (
@@ -770,12 +771,26 @@ export function TaskFollowUpSection({
       {isQueued && queuedMessage && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground bg-muted p-3 rounded-md border">
           <Clock className="h-4 w-4 flex-shrink-0" />
-          <div className="font-medium">
+          <div className="font-medium flex-1">
             {t(
               'followUp.queuedMessage',
               'Message queued - will execute when current run finishes'
             )}
           </div>
+          {/* On a phone the way to take it back sits with the notice it
+              refers to, spelled out: a bare X beside the editor read as
+              "clear the text". */}
+          {compact && (
+            <Button
+              onClick={cancelQueue}
+              disabled={isQueueLoading}
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+            >
+              {t('followUp.cancelQueue', 'Cancel Queue')}
+            </Button>
+          )}
         </div>
       )}
     </>
@@ -812,23 +827,25 @@ export function TaskFollowUpSection({
   const primary = isAttemptRunning ? (
     <>
       {isQueued ? (
-        <Button
-          onClick={cancelQueue}
-          disabled={isQueueLoading}
-          size="sm"
-          variant="outline"
-          className={primaryClass}
-        >
-          {isQueueLoading ? (
-            <Loader2
-              className={cn('animate-spin h-4 w-4', !compact && 'mr-2')}
-            />
-          ) : (
-            <ActionLabel icon={X} compact={compact}>
-              {t('followUp.cancelQueue', 'Cancel Queue')}
-            </ActionLabel>
-          )}
-        </Button>
+        compact ? null : (
+          <Button
+            onClick={cancelQueue}
+            disabled={isQueueLoading}
+            size="sm"
+            variant="outline"
+            className={primaryClass}
+          >
+            {isQueueLoading ? (
+              <Loader2
+                className={cn('animate-spin h-4 w-4', !compact && 'mr-2')}
+              />
+            ) : (
+              <ActionLabel icon={X} compact={false}>
+                {t('followUp.cancelQueue', 'Cancel Queue')}
+              </ActionLabel>
+            )}
+          </Button>
+        )
       ) : (
         <Button
           ref={primaryActionRef}
@@ -841,14 +858,11 @@ export function TaskFollowUpSection({
               !clickedMarkdown)
           }
           size="sm"
-          className={primaryClass}
         >
           {isQueueLoading ? (
-            <Loader2
-              className={cn('animate-spin h-4 w-4', !compact && 'mr-2')}
-            />
+            <Loader2 className="animate-spin h-4 w-4 mr-2" />
           ) : (
-            <ActionLabel icon={Clock} compact={compact}>
+            <ActionLabel icon={Clock} compact={false}>
               {t('followUp.queue', 'Queue')}
             </ActionLabel>
           )}

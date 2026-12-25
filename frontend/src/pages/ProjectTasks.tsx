@@ -769,15 +769,20 @@ export function ProjectTasks() {
 
   const auxContent =
     selectedTask && attempt ? (
-      <div className="relative h-full w-full">
-        {mode === 'preview' && <PreviewPanel />}
-        {mode === 'diffs' && (
-          <DiffsPanelContainer
-            attempt={attempt}
-            branchStatus={branchStatus ?? null}
-            branchStatusError={branchStatusError}
-          />
-        )}
+      <div className="relative h-full w-full flex flex-col">
+        {/* With one panel on screen the conversation, where this banner
+            normally sits, is hidden behind the diffs. */}
+        {isMobile && mode === 'diffs' && <GitErrorBanner />}
+        <div className="flex-1 min-h-0">
+          {mode === 'preview' && <PreviewPanel />}
+          {mode === 'diffs' && (
+            <DiffsPanelContainer
+              attempt={attempt}
+              branchStatus={branchStatus ?? null}
+              branchStatusError={branchStatusError}
+            />
+          )}
+        </div>
       </div>
     ) : (
       <div className="relative h-full w-full" />
@@ -797,7 +802,10 @@ export function ProjectTasks() {
                 attempt={attemptContent}
                 aux={auxContent}
                 isPanelOpen={isPanelOpen}
-                mode={mode}
+                // A task without an attempt has no diffs or preview to show;
+                // a leftover ?view= would otherwise blank the single-panel
+                // layout.
+                mode={isTaskView ? null : mode}
                 isMobile={isMobile}
                 rightHeader={rightHeader}
               />

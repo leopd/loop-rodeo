@@ -95,6 +95,7 @@ function GitOperations({
   const [merging, setMerging] = useState(false);
   const [rebasing, setRebasing] = useState(false);
   const [mergeSuccess, setMergeSuccess] = useState(false);
+  const [rebaseSuccess, setRebaseSuccess] = useState(false);
 
   // Target branch change handlers
   const handleChangeTargetBranchClick = async (newBranch: string) => {
@@ -189,9 +190,10 @@ function GitOperations({
   }, [mergeSuccess, merging, t]);
 
   const rebaseButtonLabel = useMemo(() => {
+    if (rebaseSuccess) return t('git.states.rebased');
     if (rebasing) return t('git.states.rebasing');
     return t('git.states.rebase');
-  }, [rebasing, t]);
+  }, [rebaseSuccess, rebasing, t]);
 
   const handleMergeClick = async () => {
     // Directly perform merge without checking branch status
@@ -226,6 +228,13 @@ function GitOperations({
         newBaseBranch: newBaseBranch,
         oldBaseBranch: selectedUpstream,
       });
+      // The dialog has already closed, and a clean rebase otherwise changes
+      // nothing on screen but a commit count: say that it happened.
+      setRebaseSuccess(true);
+      setTimeout(() => setRebaseSuccess(false), 2000);
+    } catch {
+      // Conflicts show up in the branch status; other failures are reported
+      // by useGitOperations.
     } finally {
       setRebasing(false);
     }
@@ -285,7 +294,10 @@ function GitOperations({
           );
         }
 
-        if (selectedRepoStatus?.is_rebase_in_progress) {
+        // `rebasing` covers the request itself, which can take a while on a
+        // large worktree; the server-side flag covers a rebase stopped on
+        // conflicts.
+        if (rebasing || selectedRepoStatus?.is_rebase_in_progress) {
           return (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/60 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
               <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -493,7 +505,12 @@ function GitOperations({
 
             <Button
               onClick={handleRebaseDialogOpen}
-              disabled={rebasing || isAttemptRunning || hasConflictsCalculated}
+              disabled={
+                rebasing ||
+                rebaseSuccess ||
+                isAttemptRunning ||
+                hasConflictsCalculated
+              }
               variant="outline"
               size="xs"
               className="border-warning text-warning hover:bg-warning gap-1 shrink-0"

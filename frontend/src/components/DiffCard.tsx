@@ -108,8 +108,11 @@ export default function DiffCard({
     [ignoreWhitespace]
   );
 
+  // Building the diff parses and highlights both versions of the file on the
+  // main thread. A collapsed card shows none of it, and a big change has
+  // dozens of cards, so it is only built for cards that are open.
   const diffFile = useMemo(() => {
-    if (isContentEqual || isOmitted) return null;
+    if (!expanded || isContentEqual || isOmitted) return null;
     try {
       const oldFileName = oldName || newName || 'unknown';
       const newFileName = newName || oldName || 'unknown';
@@ -129,6 +132,7 @@ export default function DiffCard({
       return null;
     }
   }, [
+    expanded,
     isContentEqual,
     isOmitted,
     oldName,
@@ -140,12 +144,9 @@ export default function DiffCard({
     diffOptions,
   ]);
 
-  const add = isOmitted
-    ? (diff.additions ?? 0)
-    : (diffFile?.additionLength ?? 0);
-  const del = isOmitted
-    ? (diff.deletions ?? 0)
-    : (diffFile?.deletionLength ?? 0);
+  // The server's counts, which don't need the diff built.
+  const add = diff.additions ?? diffFile?.additionLength ?? 0;
+  const del = diff.deletions ?? diffFile?.deletionLength ?? 0;
 
   // Review functionality
   const filePath = newName || oldName || 'unknown';
@@ -269,12 +270,17 @@ export default function DiffCard({
 
   return (
     <div className="my-4 border">
-      <div className="sticky top-0 z-[5] flex items-center px-4 py-2 bg-background border-b">
+      {/* The whole header opens and closes the file: with every file starting
+          collapsed, a 24px chevron is too small a target for that. The
+          chevron's own click reaches this handler by bubbling. */}
+      <div
+        className="sticky top-0 z-[5] flex items-center px-4 py-2 bg-background border-b cursor-pointer"
+        onClick={onToggle}
+      >
         {expandable && (
           <Button
             variant="ghost"
             size="sm"
-            onClick={onToggle}
             className="h-6 w-6 p-0 mr-2"
             title={expanded ? 'Collapse' : 'Expand'}
             aria-expanded={expanded}

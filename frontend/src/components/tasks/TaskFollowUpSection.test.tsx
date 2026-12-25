@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   followUpError: null as string | null,
   onSendFollowUp: vi.fn(),
   stopExecution: vi.fn(),
+  cancelQueue: vi.fn(),
 }));
 
 // The real English strings, so buttons are found by the names users see and
@@ -150,7 +151,10 @@ vi.mock('@/lib/api', () => ({
   queueApi: {
     getStatus: () => Promise.resolve(state.queue),
     queue: vi.fn(),
-    cancel: vi.fn(),
+    cancel: () => {
+      state.cancelQueue();
+      return Promise.resolve({ status: 'empty' });
+    },
   },
   imagesApi: { uploadForAttempt: vi.fn() },
 }));
@@ -234,6 +238,7 @@ beforeEach(() => {
   });
   state.onSendFollowUp.mockReset();
   state.stopExecution.mockReset();
+  state.cancelQueue.mockReset();
 });
 
 afterEach(() => {
@@ -304,12 +309,14 @@ describe('TaskFollowUpSection on a phone', () => {
     expect(button('Model')).toBeNull();
   });
 
-  it('offers queue and stop, as icons, while the agent is running', async () => {
+  it('spells out Queue while the agent is running; stop stays an icon', async () => {
+    // An unlabelled clock next to a red stop button gave no clue what a tap
+    // would do.
     state.isAttemptRunning = true;
     await setup({ phone: true });
 
     expect(button('Send')).toBeNull();
-    expect(label('Queue').className).toContain('sr-only');
+    expect(label('Queue').className).not.toContain('sr-only');
     expect(label('Stop').className).toContain('sr-only');
 
     fireEvent.click(button('Stop')!);
@@ -325,7 +332,7 @@ describe('TaskFollowUpSection on a phone', () => {
     expect(button('Send later')).toBeNull();
   });
 
-  it('offers to cancel a queued message, and shows the notice', async () => {
+  it('puts a labelled cancel inside the queued notice, not beside the editor', async () => {
     state.isAttemptRunning = true;
     state.queue = {
       status: 'queued',
@@ -333,12 +340,29 @@ describe('TaskFollowUpSection on a phone', () => {
     };
     await setup({ phone: true });
 
-    expect(button('Cancel Queue')).not.toBeNull();
+    const notices = screen.getByTestId('follow-up-notices');
+    expect(notices.textContent).toContain('Message queued');
+    const cancel = button('Cancel Queue')!;
+    expect(notices.contains(cancel)).toBe(true);
+    expect(cancel.textContent).toBe('Cancel Queue');
+    expect(
+      screen.getAllByRole('button', { name: 'Cancel Queue' })
+    ).toHaveLength(1);
     expect(button('Queue')).toBeNull();
-    expect(screen.getByTestId('follow-up-notices').textContent).toContain(
-      'Message queued'
-    );
     expect((editor() as HTMLTextAreaElement).value).toBe('queued text');
+  });
+
+  it('cancels the queue from the notice', async () => {
+    state.isAttemptRunning = true;
+    state.queue = {
+      status: 'queued',
+      message: { data: { message: 'queued text' } },
+    };
+    await setup({ phone: true });
+
+    fireEvent.click(button('Cancel Queue')!);
+
+    await waitFor(() => expect(state.cancelQueue).toHaveBeenCalledTimes(1));
   });
 
   it('keeps a scheduled send in view with no way to fold it away', async () => {
@@ -399,6 +423,19 @@ describe('TaskFollowUpSection on a wide screen', () => {
     expect(label('Queue').className).not.toContain('sr-only');
     expect(label('Stop').className).not.toContain('sr-only');
     expect(button('Send later')).toBeNull();
+  });
+
+  it('keeps cancel-queue in the action bar, with no second one in the notice', async () => {
+    state.isAttemptRunning = true;
+    state.queue = {
+      status: 'queued',
+      message: { data: { message: 'queued text' } },
+    };
+    await setup({ phone: false });
+
+    const cancel = screen.getAllByRole('button', { name: 'Cancel Queue' });
+    expect(cancel).toHaveLength(1);
+    expect(cancel[0].parentElement!.contains(button('Stop'))).toBe(true);
   });
 
   it('shows a scheduled send in the action bar', async () => {

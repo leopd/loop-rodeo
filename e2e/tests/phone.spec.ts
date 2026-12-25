@@ -89,3 +89,70 @@ test('creating a task from the phone', async ({ page, vk }) => {
     page.getByRole('tabpanel').getByText('From my phone')
   ).toBeVisible();
 });
+
+test.describe('while the agent is running', () => {
+  // Slow enough for a person to queue something behind the first run.
+  test.use({ vkEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '1' } });
+
+  test('queueing a message: labelled, cancellable, sent when the run ends', async ({
+    page,
+    vk,
+  }) => {
+    const project = await vk.createProject('demo');
+    const task = await vk.createTask(project.id, 'First thing');
+    const attempt = await vk.startAttempt(project, task.id);
+    await page.goto(
+      `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
+    );
+
+    const composer = page.getByRole('textbox', { name: 'Markdown editor' });
+    await composer.tap();
+    await page.keyboard.type('Second thing');
+
+    // The button says what it does, in words.
+    const queue = page.getByRole('button', { name: 'Queue', exact: true });
+    await expect(queue).toHaveText('Queue');
+    await queue.tap();
+
+    // The notice explains what happens next and carries its own cancel.
+    await expect(page.getByText(/Message queued/)).toBeVisible();
+    const cancel = page.getByRole('button', { name: 'Cancel Queue' });
+    await expect(cancel).toHaveText('Cancel Queue');
+    await expect(queue).toHaveCount(0);
+    await noHorizontalOverflow(page);
+
+    // Taking it back leaves the text in the editor, ready to queue again.
+    await cancel.tap();
+    await expect(page.getByText(/Message queued/)).toHaveCount(0);
+    await expect(composer).toHaveText('Second thing');
+    await queue.tap();
+    await expect(page.getByText(/Message queued/)).toBeVisible();
+
+    // When the first run finishes the queued message goes out by itself and
+    // the editor empties.
+    await expect(page.getByText('Original prompt: Second thing')).toBeVisible({
+      timeout: 40_000,
+    });
+    await expect(page.getByText(/Message queued/)).toHaveCount(0);
+    await expect(composer).toHaveText('');
+  });
+});
+
+test('the task title in the diffs view leads to the task, not a blank page', async ({
+  page,
+  vk,
+}) => {
+  const project = await vk.createProject('demo');
+  const task = await vk.createTask(project.id, 'Look at me');
+  const attempt = await vk.startAttempt(project, task.id);
+  await vk.waitForIdle(project.id, task.id);
+
+  await page.goto(
+    `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}?view=diffs`
+  );
+  await expect(page.getByText('1 file changed')).toBeVisible();
+
+  await page.getByRole('button', { name: /^Look at me/ }).tap();
+
+  await expect(page.getByText(/Attempts \(1\)/i)).toBeVisible();
+});

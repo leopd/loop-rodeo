@@ -430,6 +430,7 @@
       "merging": "Merging...",
       "merge": "Merge",
       "rebasing": "Rebasing...",
+      "rebased": "Rebased!",
       "rebase": "Rebase",
       "pushed": "Pushed!",
       "pushing": "Pushing...",

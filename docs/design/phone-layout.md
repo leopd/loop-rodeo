@@ -45,6 +45,12 @@ up.
 - **Composer tools unfold on focus and only fold from the toggle.** Folding
   on blur looks tidier but breaks on iOS: tapping a button blurs the editor
   first, and the button would be unmounted before the tap reached it.
+- **Queue is spelled out; its cancel lives in the "Message queued" notice.**
+  As bare icons (a clock, then an X, beside a red stop) nobody could tell
+  what they did. Send and Stop stay icons. Two behaviours behind them are
+  easy to trip over and are *not* phone-specific: editing the text of a
+  queued message cancels the queue, and Stop discards a queued message
+  (the text stays in the editor as a draft).
 - **A scheduled send pins the tools open.** Its countdown and cancel button
   live there and there is no primary action to show instead.
 - **The board tab is remembered per project in `sessionStorage`**, so going
@@ -59,6 +65,37 @@ up.
 - **At-bottom state lives in its own React context**
   (`ConversationScrollContext.tsx`). The conversation list reads the sibling
   context and must not re-render every time that flag flips.
+
+## Diffs and the git toolbar (all screen sizes)
+
+Found while chasing "I press Rebase and nothing happens for many seconds" on
+a task with a very large change; none of it is phone-specific, the phone is
+just where it hurt most.
+
+- **Every file starts collapsed, and a collapsed file's diff is not built.**
+  `DiffCard` used to call `generateDiffFile` (parse and highlight both
+  versions, on the main thread) for every card whether open or not, as each
+  file arrived on the diff stream. Measured in desktop Chromium on a 60-file,
+  90,000-line change: five main-thread stalls of 250-340ms in the first two
+  seconds after opening the diffs view, none after the change. A phone is
+  several times slower, which stretches that into many seconds of a page
+  that doesn't answer taps.
+  Each diff is built once. An earlier reading of the same measurement as "a
+  stall every second, forever" was wrong: the measuring window had started
+  while the stream was still delivering files. With instrumentation, ten idle
+  seconds showed two re-renders per card (the 5s branch-status poll) and no
+  rebuilds, with files open or not. "Expand all" on a huge change still pays
+  for every file at once.
+- Line counts in a card's header come from the server (`diff.additions`),
+  so they don't need the diff either.
+- The whole card header toggles the file, not only the 24px chevron.
+- **Rebase reports itself.** While the request runs the status chip says
+  "Rebasing..." (it used to keep showing "N commits behind"), and a clean
+  rebase leaves "Rebased!" on the button for two seconds. Before, success
+  changed nothing on screen but a commit count.
+- In the single-panel layout (below 1280px) a git error is shown above the
+  diffs; the banner otherwise lives with the conversation, which is hidden
+  there.
 
 ## Viewport height and the keyboard
 
@@ -104,3 +141,17 @@ shrink the viewport to ~500px tall to imitate a keyboard. Useful selectors:
 `[data-testid=follow-up-tools]` (unfolded composer tools). jsdom cannot
 measure any of this — the unit tests cover structure and behaviour, not
 pixels.
+
+## A new task that didn't open (all screen sizes)
+
+Creating a task navigates to it from the reply to the create request. The
+page used to treat "the board's task stream doesn't list this id" as "no such
+task" and go straight back to the board, and the stream is a separate
+connection that can be behind the reply. On an idle machine the stream usually
+wins; under load it doesn't, and the new task appeared not to open.
+
+`ProjectTasks` now asks the server about a task the board doesn't have, and
+only leaves on a 404. (This was fixed on `main` independently while this
+branch was open; the branch keeps main's version and adds the browser test.)
+`e2e/tests/lifecycle.spec.ts` reproduces the race by holding the
+task stream back 1.5s with `page.routeWebSocket`.

@@ -15,7 +15,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import type { Diff, DiffChangeKind } from 'shared/types';
+import type { Diff } from 'shared/types';
 import type { Workspace } from 'shared/types';
 import GitOperations, {
   type GitOperationsInputs,
@@ -25,26 +25,6 @@ interface DiffsPanelProps {
   selectedAttempt: Workspace | null;
   gitOps?: GitOperationsInputs;
 }
-
-type DiffCollapseDefaults = Record<DiffChangeKind, boolean>;
-
-const DEFAULT_DIFF_COLLAPSE_DEFAULTS: DiffCollapseDefaults = {
-  added: false,
-  deleted: true,
-  modified: false,
-  renamed: true,
-  copied: true,
-  permissionChange: true,
-};
-
-const DEFAULT_COLLAPSE_MAX_LINES = 200;
-
-const exceedsMaxLineCount = (d: Diff, maxLines: number): boolean => {
-  if (d.additions != null || d.deletions != null)
-    return (d.additions ?? 0) + (d.deletions ?? 0) > maxLines;
-
-  return true;
-};
 
 const getDiffId = ({ diff, index }: { diff: Diff; index: number }) =>
   `${diff.newPath || diff.oldPath || index}`;
@@ -84,19 +64,12 @@ export function DiffsPanel({ selectedAttempt, gitOps }: DiffsPanelProps) {
       });
 
     if (newDiffs.length > 0) {
+      // Every file starts collapsed, whatever its size: the list of what
+      // changed is readable at once, and a diff is only built and rendered
+      // (the expensive part, on a big change) for files the user opens.
       const newIds = newDiffs.map(getDiffId);
-      const toCollapse = newDiffs
-        .filter(
-          ({ diff }) =>
-            DEFAULT_DIFF_COLLAPSE_DEFAULTS[diff.change] ||
-            exceedsMaxLineCount(diff, DEFAULT_COLLAPSE_MAX_LINES)
-        )
-        .map(getDiffId);
-
       setProcessedIds((prev) => new Set([...prev, ...newIds]));
-      if (toCollapse.length > 0) {
-        setCollapsedIds((prev) => new Set([...prev, ...toCollapse]));
-      }
+      setCollapsedIds((prev) => new Set([...prev, ...newIds]));
     }
   }
 
