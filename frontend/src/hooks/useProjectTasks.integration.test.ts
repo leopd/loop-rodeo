@@ -181,7 +181,7 @@ describe('the board’s task stream', () => {
     expect(result.current.isConnected).toBe(false);
     expect(forProject('pA')).toHaveLength(1);
 
-    act(() => vi.advanceTimersByTime(2000));
+    act(() => vi.advanceTimersByTime(1000));
     expect(forProject('pA')).toHaveLength(2);
     const second = latest('pA');
     second.open();
@@ -193,10 +193,7 @@ describe('the board’s task stream', () => {
     expect(ids(result.current.tasks)).toEqual(['a1', 'a2']);
   });
 
-  // The code comment in useJsonPatchWsStream says 1s, 2s, 4s, 8s, but the
-  // attempt counter is bumped before the delay is computed, so the first
-  // retry already waits 2s.
-  it('backs off 2s, 4s, 8s, then stays at 8s while the server is down', () => {
+  it('backs off 1s, 2s, 4s, 8s, then stays at 8s while the server is down', () => {
     mount('pA');
     latest('pA').drop();
     const gaps: number[] = [];
@@ -211,7 +208,7 @@ describe('the board’s task stream', () => {
       gaps.push(waited);
       latest('pA').drop();
     }
-    expect(gaps).toEqual([2000, 4000, 8000, 8000, 8000]);
+    expect(gaps).toEqual([1000, 2000, 4000, 8000, 8000]);
   });
 
   it('stops reconnecting once unmounted', () => {
@@ -233,7 +230,7 @@ describe('the board’s task stream', () => {
     latest('pA').open();
     latest('pA').snapshot([makeTask({ id: 'a1', project_id: 'pA' })]);
     latest('pA').drop();
-    act(() => vi.advanceTimersByTime(2000)); // first retry starts
+    act(() => vi.advanceTimersByTime(1000)); // first retry starts
     expect(forProject('pA')).toHaveLength(2);
     expect(ids(result.current.tasks)).toEqual(['a1']);
   });

@@ -146,21 +146,28 @@ There is no threshold, on purpose.
 
 ## Known gaps recorded as skipped tests
 
-These are real behaviours found while writing the suite, left as `it.skip` /
-`#[ignore]` tests that fail when enabled, so a fix has a ready-made check:
+Real behaviours found while writing the suite and not fixed yet (each needs a
+decision first), left as `it.skip` / `#[ignore]` tests that fail when enabled,
+so a fix has a ready-made check:
 
-- Board drops its tasks while the task stream reconnects
-  (`useProjectTasks.integration.test.ts`).
-- Settings: a failed save reports success and loses the edit
-  (`GeneralSettings`, `AgentSettings`); ProjectSettings can restore the old
-  name if the projects stream lags; McpSettings can save one agent's servers
-  into another's file after a failed load.
-- Event streams: tasks, execution-process, scratch and workspace streams never
-  resync after the event channel overflows (16,384 messages; the projects
-  stream does): `streams.rs`, `tasks_stream_resyncs_after_lagging`.
-- Diff stream: dropping content from a diff without line counts reports a
-  phantom +1/-1 (`diff_stream.rs`).
+- The board drops its tasks while the task stream reconnects
+  (`useProjectTasks.integration.test.ts`). Upstream once fixed this and
+  reverted the fix (b56662ea, 527993b6) without saying why.
+- Codex: an approval request's entry has no tool call id, and an approved
+  command is shown twice (`codex/normalize_logs.rs`).
+- Droid: an "Error fetching session" stderr line trips a `debug_assert` in
+  debug builds; ApplyPatch diffs are only read when the call id contains
+  "ApplyPatch"; tool results are paired with calls in arrival order, not by id
+  (`droid/normalize_logs.rs`). The id format and ordering are unconfirmed: no
+  real Droid logs were available.
 - Editor: a markdown table round-trips with its separator row doubled
   (`components/ui/wysiwyg/editor-config.test.ts`).
-- Log normalizers: see the `#[ignore]` tests in
-  `crates/executors/src/executors/{codex,droid,acp}/normalize_logs.rs`.
+
+Found and fixed along the way, each with its test: unknown ids answering 500
+instead of 404; diverged merges showing "internal error"; failed config saves
+reported as saved; Project settings restoring the old name; MCP settings
+saving one agent's servers into another's file; a new task bouncing back to
+the board before the stream delivered it; event streams never resyncing after
+the client fell behind; phantom +1/-1 line counts; ACP command titles keeping
+their description; blank repo display names; the first reconnect waiting 2s;
+OpenCode command sort order.

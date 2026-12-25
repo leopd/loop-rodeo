@@ -693,15 +693,43 @@ impl AcpEventParser {
         }) {
             return command.to_string();
         }
+        // Titles look like `cmd [current working directory /x] (description)`
+        // or `cmd (description)`.
         let title = &tc.title;
-        if let Some(command) = title.split(" [current working directory ").next() {
-            command.trim().to_string()
-        } else if let Some(command) = title.split(" (").next() {
-            command.trim().to_string()
-        } else {
-            title.trim().to_string()
+        let command = match title.find(" [current working directory ") {
+            Some(i) => &title[..i],
+            None => strip_trailing_description(title),
+        };
+        command.trim().to_string()
+    }
+}
+
+/// `cmd (description)` -> `cmd`. Only a parenthesised group that ends the
+/// title and follows a space counts (parentheses inside it are matched), so a
+/// command that merely ends in `)`, like `echo $(date)` or `(cd x && make)`,
+/// is left alone.
+fn strip_trailing_description(title: &str) -> &str {
+    let trimmed = title.trim_end();
+    if !trimmed.ends_with(')') {
+        return trimmed;
+    }
+    let mut depth = 0usize;
+    for (i, c) in trimmed.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return match trimmed[..i].strip_suffix(' ') {
+                        Some(command) if !command.trim().is_empty() => command,
+                        _ => trimmed,
+                    };
+                }
+            }
+            _ => {}
         }
     }
+    trimmed
 }
 
 /// Result of parsing a line
@@ -997,12 +1025,8 @@ mod tests {
         ));
     }
 
-    /// Suspected bug: `parse_execute_command` means to strip a trailing
-    /// " (description)" from the title, but its first branch
-    /// (`split(" [current working directory ").next()`) always matches, so
-    /// the " (" branch is dead and the description stays in the command.
+    /// Gemini-style titles put a description in parentheses after the command.
     #[tokio::test]
-    #[ignore = "suspected bug: \" (description)\" is never stripped from execute titles"]
     async fn execute_title_description_is_stripped() {
         let run = run(&[tool_call(
             "run_shell_command-1",
@@ -1012,6 +1036,22 @@ mod tests {
         )])
         .await;
         assert_eq!(run.entries[0].content, "npm test");
+    }
+
+    #[test]
+    fn trailing_description_is_stripped_only_when_it_is_one() {
+        for (title, command) in [
+            ("npm test (Run the unit tests)", "npm test"),
+            ("make (build it (fast))", "make"),
+            ("ls -la", "ls -la"),
+            ("echo $(date)", "echo $(date)"),
+            ("(cd web && make)", "(cd web && make)"),
+            ("git log (", "git log ("),
+            ("(only a description)", "(only a description)"),
+            ("npm test (unbalanced", "npm test (unbalanced"),
+        ] {
+            assert_eq!(strip_trailing_description(title), command, "{title}");
+        }
     }
 
     #[tokio::test]

@@ -179,11 +179,9 @@ describe('GeneralSettings', () => {
     expect(saveButton().disabled).toBe(false);
   });
 
-  // BUG: `updateAndSaveConfig` (ConfigProvider.tsx) never throws — it catches
-  // the API error and resolves `false`. handleSave only treats a throw as a
-  // failure, so a failed save shows "saved" and clears the dirty flag; the
-  // provider then refetches the old config and the edit silently disappears.
-  it.skip('shows an error when the save is rejected by the server', async () => {
+  // `updateAndSaveConfig` reports a rejected save by resolving false, not by
+  // throwing; that must not be shown as saved.
+  it('shows an error when the save is rejected by the server', async () => {
     system.updateAndSaveConfig.mockResolvedValue(false);
     renderWithProviders(<GeneralSettings />);
 
@@ -192,6 +190,9 @@ describe('GeneralSettings', () => {
 
     expect(screen.queryByText('settings.general.save.error')).not.toBeNull();
     expect(screen.queryByText('settings.general.save.success')).toBeNull();
+    // The edit is kept, still unsaved.
+    expect(branchPrefix().value).toBe('leo');
+    expect(saveButton().disabled).toBe(false);
   });
 
   it('warns before leaving the page only while there are unsaved changes', () => {

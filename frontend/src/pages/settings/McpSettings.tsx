@@ -44,6 +44,8 @@ export function McpSettings() {
   const [mcpConfig, setMcpConfig] = useState<McpConfig | null>(null);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [mcpLoading, setMcpLoading] = useState(true);
+  // Loading this agent's config failed: nothing to edit, nothing to save.
+  const [mcpLoadFailed, setMcpLoadFailed] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<ExecutorConfig | null>(
     null
   );
@@ -67,11 +69,18 @@ export function McpSettings() {
 
   // Load existing MCP configuration when selected profile changes
   useEffect(() => {
+    // A load that finishes after the user has picked another agent must not
+    // fill the editor with the wrong agent's servers.
+    let cancelled = false;
+
     const loadMcpServersForProfile = async (profile: ExecutorConfig) => {
-      // Reset state when loading
+      // Reset state when loading. Forget the previous agent's config too:
+      // Save writes whatever is in the editor to *this* agent's file.
       setMcpLoading(true);
       setMcpError(null);
-      // Set default empty config based on agent type using strategy
+      setMcpLoadFailed(false);
+      setMcpConfig(null);
+      setMcpServers('{}');
       setMcpConfigPath('');
 
       try {
@@ -85,6 +94,7 @@ export function McpSettings() {
         const result = await mcpServersApi.load({
           executor: profileKey as BaseCodingAgent,
         });
+        if (cancelled) return;
         // Store the McpConfig from backend
         setMcpConfig(result.mcp_config);
         // Create the full configuration structure using the schema
@@ -95,16 +105,19 @@ export function McpSettings() {
         setMcpServers(configJson);
         setMcpConfigPath(result.config_path);
       } catch (err: unknown) {
+        if (cancelled) return;
         if (
           err instanceof Error &&
           err.message.includes('does not support MCP')
         ) {
           setMcpError(err.message);
         } else {
+          // Shown, and blocks Save: there is nothing loaded to save.
           console.error('Error loading MCP servers:', err);
+          setMcpLoadFailed(true);
         }
       } finally {
-        setMcpLoading(false);
+        if (!cancelled) setMcpLoading(false);
       }
     };
 
@@ -112,6 +125,9 @@ export function McpSettings() {
     if (selectedProfile) {
       loadMcpServersForProfile(selectedProfile);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [selectedProfile, profiles]);
 
   const handleMcpServersChange = (value: string) => {
@@ -311,6 +327,11 @@ export function McpSettings() {
                 disabled={mcpLoading}
                 minHeight={300}
               />
+              {mcpLoadFailed && (
+                <p className="text-sm text-destructive dark:text-red-400">
+                  {t('settings.mcp.errors.loadFailed')}
+                </p>
+              )}
               {mcpError && !mcpError.includes('does not support MCP') && (
                 <p className="text-sm text-destructive dark:text-red-400">
                   {mcpError}
@@ -405,7 +426,14 @@ export function McpSettings() {
         <div className="flex justify-end">
           <Button
             onClick={handleApplyMcpServers}
-            disabled={mcpApplying || mcpLoading || !!mcpError || success}
+            disabled={
+              mcpApplying ||
+              mcpLoading ||
+              mcpLoadFailed ||
+              !mcpConfig ||
+              !!mcpError ||
+              success
+            }
           >
             {mcpApplying && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {success && <span className="mr-2">✓</span>}

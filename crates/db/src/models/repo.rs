@@ -293,10 +293,8 @@ impl Repo {
         // None = don't update (use existing)
         // Some(None) = set to NULL
         // Some(Some(v)) = set to v
-        let display_name = match &payload.display_name {
-            None => existing.display_name,
-            Some(v) => v.clone().unwrap_or_default(),
-        };
+        let display_name =
+            resolve_display_name(&payload.display_name, existing.display_name, &existing.name);
         let setup_script = match &payload.setup_script {
             None => existing.setup_script,
             Some(v) => v.clone(),
@@ -372,5 +370,75 @@ impl Repo {
         .fetch_one(pool)
         .await
         .map_err(RepoError::from)
+    }
+}
+
+/// The display name after an update. Omitted keeps the current one. Cleared
+/// (null) or blank falls back to the repo's own name, as a new repo starts
+/// with: the column can't be null, and an empty name left the repo nameless
+/// in every picker.
+fn resolve_display_name(
+    requested: &Option<Option<String>>,
+    current: String,
+    repo_name: &str,
+) -> String {
+    match requested {
+        None => current,
+        Some(v) => match v.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_string(),
+            _ => repo_name.to_string(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod display_name_tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::test_support::migrated_pool;
+
+    #[test]
+    fn omitted_keeps_the_current_name() {
+        assert_eq!(resolve_display_name(&None, "Front".into(), "web"), "Front");
+    }
+
+    #[test]
+    fn a_new_name_is_trimmed() {
+        assert_eq!(
+            resolve_display_name(&Some(Some("  Front end ".into())), "x".into(), "web"),
+            "Front end"
+        );
+    }
+
+    #[test]
+    fn cleared_or_blank_falls_back_to_the_repo_name() {
+        for requested in [
+            Some(None),
+            Some(Some(String::new())),
+            Some(Some("   ".into())),
+        ] {
+            assert_eq!(
+                resolve_display_name(&requested, "Front".into(), "web"),
+                "web",
+                "{requested:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn clearing_the_display_name_through_update_restores_the_repo_name() {
+        let pool = migrated_pool().await;
+        let repo = Repo::find_or_create(&pool, Path::new("/src/web"), "Website")
+            .await
+            .unwrap();
+        assert_eq!(repo.display_name, "Website");
+
+        let cleared: UpdateRepo = serde_json::from_value(serde_json::json!({
+            "display_name": null
+        }))
+        .unwrap();
+        let updated = Repo::update(&pool, repo.id, &cleared).await.unwrap();
+        assert_eq!(updated.display_name, "web");
     }
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -11,7 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
-import { tasksApi } from '@/lib/api';
+import { ApiError, tasksApi } from '@/lib/api';
 import type { RepoBranchStatus, Workspace } from 'shared/types';
 import { openTaskForm } from '@/lib/openTaskForm';
 import { FeatureShowcaseDialog } from '@/components/dialogs/global/FeatureShowcaseDialog';
@@ -278,12 +279,28 @@ export function ProjectTasks() {
     navigateWithSearch,
   ]);
 
+  // A task missing from the live list may just not be in it *yet*: creating a
+  // task navigates here as soon as the POST returns, and the websocket's
+  // "added" message can arrive after that. Ask the server before deciding the
+  // task is gone, and only go back to the board if it says so.
+  const missingTaskId =
+    projectId && taskId && !isLoading && !selectedTask ? taskId : undefined;
+  const { error: missingTaskError } = useQuery({
+    queryKey: ['project-tasks', 'task-exists', missingTaskId],
+    queryFn: () => tasksApi.getById(missingTaskId!),
+    enabled: !!missingTaskId,
+    retry: false,
+    gcTime: 0,
+  });
   useEffect(() => {
-    if (!projectId || !taskId || isLoading) return;
-    if (selectedTask === null) {
+    if (!projectId || !missingTaskId) return;
+    if (
+      missingTaskError instanceof ApiError &&
+      missingTaskError.status === 404
+    ) {
       navigate(`/local-projects/${projectId}/tasks`, { replace: true });
     }
-  }, [projectId, taskId, isLoading, selectedTask, navigate]);
+  }, [projectId, missingTaskId, missingTaskError, navigate]);
 
   const effectiveAttemptId = attemptId === 'latest' ? undefined : attemptId;
   const isTaskView = !!taskId && !effectiveAttemptId;

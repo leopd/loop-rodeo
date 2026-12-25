@@ -236,10 +236,8 @@ describe('AgentSettings: default agent', () => {
     expect(text('settings.general.save.success')).toBeNull();
   });
 
-  // BUG: like GeneralSettings, handleSaveExecutorProfile ignores the `false`
-  // that `updateAndSaveConfig` resolves with on failure (it never throws), so
-  // a failed save reports success.
-  it.skip('shows an error when the server rejects the save', async () => {
+  // `updateAndSaveConfig` reports a rejected save by resolving false.
+  it('shows an error when the server rejects the save', async () => {
     system.updateAndSaveConfig.mockResolvedValue(false);
     renderWithProviders(<AgentSettings />);
 

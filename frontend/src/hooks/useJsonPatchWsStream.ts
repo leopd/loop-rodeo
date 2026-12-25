@@ -51,9 +51,11 @@ export const useJsonPatchWsStream = <T extends object>(
 
   function scheduleReconnect() {
     if (retryTimerRef.current) return; // already scheduled
-    // Exponential backoff with cap: 1s, 2s, 4s, 8s (max), then stay at 8s
-    const attempt = retryAttemptsRef.current;
-    const delay = Math.min(8000, 1000 * Math.pow(2, attempt));
+    // Exponential backoff with cap: 1s, 2s, 4s, 8s (max), then stay at 8s.
+    // The attempt count has already been bumped for this failure, so the
+    // first retry is attempt 1.
+    const attempt = Math.max(1, retryAttemptsRef.current);
+    const delay = Math.min(8000, 1000 * Math.pow(2, attempt - 1));
     retryTimerRef.current = window.setTimeout(() => {
       retryTimerRef.current = null;
       setRetryNonce((n) => n + 1);

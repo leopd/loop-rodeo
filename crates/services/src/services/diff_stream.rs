@@ -874,19 +874,18 @@ mod tests {
         assert_eq!(sent.load(Ordering::Relaxed), MAX_CUMULATIVE_DIFF_BYTES);
     }
 
-    /// An added file has no old content. When its content is omitted
-    /// without precomputed counts, `omit_diff_contents` diffs "" against the
-    /// new text, and `compute_line_change_counts` pads "" to "\n", so the
-    /// file is reported with one phantom deletion (a deleted file likewise
-    /// gets a phantom addition). Latent today: `GitService::get_diffs` fills
-    /// in counts itself, so this path only sees diffs built elsewhere.
+    /// An added file has no old text: when its content is dropped, the
+    /// counts computed in its place must not include a phantom deletion.
     #[test]
-    #[ignore = "suspected bug: omitted added file counts one phantom deletion"]
     fn omitting_an_added_file_counts_no_deletions() {
         let sent = Arc::new(AtomicUsize::new(0));
         let mut added = diff_with(None, Some("z\n"));
         apply_stream_omit_policy(&mut added, &sent, true);
         assert_eq!((added.additions, added.deletions), (Some(1), Some(0)));
+
+        let mut deleted = diff_with(Some("z\n"), None);
+        apply_stream_omit_policy(&mut deleted, &sent, true);
+        assert_eq!((deleted.additions, deleted.deletions), (Some(0), Some(1)));
     }
 
     #[test]

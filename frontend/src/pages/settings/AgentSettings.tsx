@@ -140,7 +140,10 @@ export function AgentSettings() {
     setExecutorError(null);
 
     try {
-      await updateAndSaveConfig({ executor_profile: executorDraft });
+      // Resolves false (doesn't throw) when the server rejects it.
+      if (!(await updateAndSaveConfig({ executor_profile: executorDraft }))) {
+        throw new Error('Config save rejected');
+      }
       setExecutorSuccess(true);
       setTimeout(() => setExecutorSuccess(false), 3000);
       reloadSystem();

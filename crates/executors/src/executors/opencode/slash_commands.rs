@@ -171,12 +171,15 @@ fn format_commands(commands: &[CommandInfo]) -> String {
         return "_No commands available._".to_string();
     }
 
+    // Sort by the name as shown: some commands are reported with a leading
+    // slash and some without.
+    let shown = |c: &CommandInfo| c.name.strip_prefix('/').unwrap_or(&c.name).to_string();
     let mut sorted = commands.to_vec();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    sorted.sort_by_key(shown);
 
     let mut lines = vec!["## Available Commands".to_string(), String::new()];
     for command in sorted {
-        let name = command.name.strip_prefix('/').unwrap_or(&command.name);
+        let name = shown(&command);
         let desc = command
             .description
             .as_ref()
@@ -714,10 +717,9 @@ mod tests {
         );
     }
 
-    /// Minor: commands are sorted by their raw name, so a name reported with
-    /// a leading slash sorts before every name without one.
+    /// Names come with or without a leading slash; the list is sorted by the
+    /// name as displayed.
     #[test]
-    #[ignore = "minor: sort ignores the leading slash that is stripped for display"]
     fn commands_sort_by_displayed_name() {
         assert_eq!(
             format_commands(&[command("/review", None), command("init", None)]),

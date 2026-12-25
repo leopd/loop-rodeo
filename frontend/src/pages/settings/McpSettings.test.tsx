@@ -245,12 +245,9 @@ describe('McpSettings', () => {
     expect(screen.queryByText('A browser')).not.toBeNull();
   });
 
-  // BUG: when loading an agent's MCP config fails for any reason other than
-  // "does not support MCP", McpSettings.tsx only logs it: the editor and
-  // `mcpConfig` keep the previous agent's servers while the picker shows the
-  // new agent, and Save writes the previous agent's servers into the new
-  // agent's config file.
-  it.skip("does not save one agent's servers into another's config after a failed load", async () => {
+  // Save writes the editor's contents to the *selected* agent's file, so after
+  // a failed load there must be nothing to save.
+  it("does not save one agent's servers into another's config after a failed load", async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     renderWithProviders(<McpSettings />);
     await loaded();
@@ -264,5 +261,32 @@ describe('McpSettings', () => {
       { executor: 'AMP' },
       { servers: { fs: { command: 'fs-mcp' } } }
     );
+    // The failure is shown and Save is off.
+    expect(screen.queryByText('settings.mcp.errors.loadFailed')).not.toBeNull();
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it('ignores a load that finishes after another agent was picked', async () => {
+    renderWithProviders(<McpSettings />);
+    await loaded();
+
+    // AMP's load hangs until we release it; meanwhile the user picks Claude.
+    let releaseAmp: (v: unknown) => void = () => {};
+    api.load.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseAmp = resolve))
+    );
+    fireEvent.change(agentSelect(), { target: { value: 'AMP' } });
+    fireEvent.change(agentSelect(), { target: { value: 'CLAUDE_CODE' } });
+    await loaded();
+    const claudeEditor = editor().value;
+
+    await act(async () =>
+      releaseAmp({
+        mcp_config: mcpConfig({ servers: { amp: { command: 'amp-only' } } }),
+        config_path: '/home/x/.amp.json',
+      })
+    );
+    expect(editor().value).toBe(claudeEditor);
+    expect(editor().value).not.toContain('amp-only');
   });
 });

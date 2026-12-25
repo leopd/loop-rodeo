@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
@@ -32,6 +32,7 @@ import type { Project, Repo } from 'shared/types';
 import {
   buildProjectUpdate,
   projectToFormState,
+  projectToShow,
   type ProjectFormState,
 } from '@/utils/projectSettings';
 
@@ -140,16 +141,27 @@ export function ProjectSettings() {
     t,
   ]);
 
+  // The project as the last save returned it, until the projects stream
+  // catches up with it (see projectToShow).
+  const justSavedRef = useRef<Project | null>(null);
+
   // Populate draft from server data
   useEffect(() => {
     if (!projects) return;
 
-    const nextProject = selectedProjectId
-      ? projects.find((p) => p.id === selectedProjectId)
+    const fromStream = selectedProjectId
+      ? (projects.find((p) => p.id === selectedProjectId) ?? null)
       : null;
+    const { project: nextProject, stillWaiting } = projectToShow(
+      fromStream,
+      justSavedRef.current
+    );
+    if (!stillWaiting) justSavedRef.current = null;
 
     setSelectedProject((prev) =>
-      prev?.id === nextProject?.id ? prev : (nextProject ?? null)
+      prev?.id === nextProject?.id && isEqual(prev, nextProject)
+        ? prev
+        : nextProject
     );
 
     if (!nextProject) {
@@ -264,6 +276,7 @@ export function ProjectSettings() {
   const { updateProject } = useProjectMutations({
     onUpdateSuccess: (updatedProject: Project) => {
       // Update local state with fresh data from server
+      justSavedRef.current = updatedProject;
       setSelectedProject(updatedProject);
       setDraft(projectToFormState(updatedProject));
       setSuccess(true);

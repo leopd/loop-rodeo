@@ -22,8 +22,31 @@ const projectsHook = vi.hoisted(() => ({
   projects: [] as Project[],
   isLoading: false,
   error: null as Error | null,
+  listeners: new Set<() => void>(),
 }));
-vi.mock('@/hooks/useProjects', () => ({ useProjects: () => projectsHook }));
+vi.mock('@/hooks/useProjects', async () => {
+  const { useEffect, useState } =
+    await vi.importActual<typeof import('react')>('react');
+  return {
+    useProjects: () => {
+      // `streamProjects` stands in for the websocket delivering a change.
+      const [, setVersion] = useState(0);
+      useEffect(() => {
+        const bump = () => setVersion((v) => v + 1);
+        projectsHook.listeners.add(bump);
+        return () => {
+          projectsHook.listeners.delete(bump);
+        };
+      }, []);
+      return projectsHook;
+    },
+  };
+});
+
+function streamProjects(projects: Project[]) {
+  projectsHook.projects = projects;
+  act(() => projectsHook.listeners.forEach((bump) => bump()));
+}
 
 const api = vi.hoisted(() => ({
   update: vi.fn(),
@@ -183,19 +206,12 @@ describe('ProjectSettings', () => {
     expect(saveButton().disabled).toBe(true);
   });
 
-  // BUG: if the save response arrives before the live projects stream has
-  // the new row, the saved values are replaced by the stale ones. onUpdateSuccess
-  // sets draft = saved, which flips hasUnsavedChanges to false; that re-runs
-  // the "populate draft from server data" effect (ProjectSettings.tsx, the
-  // useEffect on [projects, selectedProjectId, hasUnsavedChanges]), which
-  // copies the stale project from useProjects() into the draft. The form then
-  // shows the old name with "unsaved changes", and when the stream does catch
-  // up the effect bails out because the draft looks dirty. Saving again would
-  // write the old name back.
-  it.skip('keeps the saved values when the projects stream lags behind', async () => {
+  // The save response can arrive before the live projects stream has the new
+  // row; the stale streamed copy must not replace what was just saved.
+  it('keeps the saved values when the projects stream lags behind', async () => {
     const saved = { ...P1, name: 'Board' };
     api.update.mockResolvedValue(saved);
-    const { rerender } = renderPage();
+    renderPage();
     await waitForRepos();
 
     type(nameInput(), 'Board');
@@ -209,13 +225,7 @@ describe('ProjectSettings', () => {
     expect(unsaved()).toHaveLength(0);
 
     // The stream catches up.
-    projectsHook.projects = [saved, P2];
-    rerender(
-      <>
-        <ProjectSettings />
-        <Location />
-      </>
-    );
+    streamProjects([saved, P2]);
     expect(nameInput().value).toBe('Board');
     expect(unsaved()).toHaveLength(0);
   });

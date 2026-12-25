@@ -17,6 +17,96 @@ use super::{
     types::{EventError, EventPatch, RecordTypes},
 };
 
+/// `{"op":"replace","path":<path>,"value":{<id>: <item>, ...}}`: the whole
+/// collection, keyed by id, as the opening snapshot (and any resync) sends it.
+fn replace_collection<T: serde::Serialize>(
+    path: &str,
+    items: impl IntoIterator<Item = (String, T)>,
+) -> LogMsg {
+    let map: serde_json::Map<String, serde_json::Value> = items
+        .into_iter()
+        .map(|(id, item)| (id, serde_json::to_value(item).unwrap()))
+        .collect();
+    let patch = json!([{ "op": "replace", "path": path, "value": map }]);
+    LogMsg::JsonPatch(serde_json::from_value(patch).unwrap())
+}
+
+async fn tasks_snapshot(pool: &sqlx::SqlitePool, project_id: Uuid) -> Result<LogMsg, sqlx::Error> {
+    let tasks = Task::find_by_project_id_with_attempt_status(pool, project_id).await?;
+    Ok(replace_collection(
+        "/tasks",
+        tasks.into_iter().map(|t| (t.id.to_string(), t)),
+    ))
+}
+
+async fn execution_processes_snapshot(
+    pool: &sqlx::SqlitePool,
+    session_id: Uuid,
+    show_soft_deleted: bool,
+) -> Result<LogMsg, sqlx::Error> {
+    let processes =
+        ExecutionProcess::find_by_session_id(pool, session_id, show_soft_deleted).await?;
+    Ok(replace_collection(
+        "/execution_processes",
+        processes.into_iter().map(|p| (p.id.to_string(), p)),
+    ))
+}
+
+async fn workspaces_snapshot(
+    pool: &sqlx::SqlitePool,
+    archived: Option<bool>,
+    limit: Option<i64>,
+) -> Result<LogMsg, sqlx::Error> {
+    let workspaces = Workspace::find_all_with_status(pool, archived, limit).await?;
+    Ok(replace_collection(
+        "/workspaces",
+        workspaces.into_iter().map(|w| (w.id.to_string(), w)),
+    ))
+}
+
+/// The scratch item, or null. Errors (e.g. corrupted/malformed data) count as
+/// "not found", so the websocket doesn't close and retry indefinitely.
+async fn scratch_snapshot(
+    pool: &sqlx::SqlitePool,
+    scratch_id: Uuid,
+    scratch_type: &db::models::scratch::ScratchType,
+) -> LogMsg {
+    let scratch = match Scratch::find_by_id(pool, scratch_id, scratch_type).await {
+        Ok(scratch) => scratch,
+        Err(e) => {
+            tracing::warn!(
+                scratch_id = %scratch_id,
+                scratch_type = %scratch_type,
+                error = %e,
+                "Failed to load scratch, treating as empty"
+            );
+            None
+        }
+    };
+    let patch = json!([{ "op": "replace", "path": "/scratch", "value": scratch }]);
+    LogMsg::JsonPatch(serde_json::from_value(patch).unwrap())
+}
+
+/// What a stream sends after its subscriber fell so far behind that the
+/// broadcast channel dropped messages: a fresh snapshot, since the client's
+/// copy can no longer be patched up to date.
+fn resync(
+    stream: &'static str,
+    skipped: u64,
+    snapshot: Result<LogMsg, sqlx::Error>,
+) -> Option<Result<LogMsg, std::io::Error>> {
+    tracing::warn!(stream, skipped, "stream lagged; resyncing snapshot");
+    match snapshot {
+        Ok(msg) => Some(Ok(msg)),
+        Err(err) => {
+            tracing::error!(stream, error = %err, "failed to resync after lag");
+            Some(Err(std::io::Error::other(format!(
+                "failed to resync {stream} after lag: {err}"
+            ))))
+        }
+    }
+}
+
 impl EventService {
     /// Stream raw task messages for a specific project with initial snapshot
     pub async fn stream_tasks_raw(
@@ -28,23 +118,7 @@ impl EventService {
         // would otherwise be in neither, and the client would keep the stale
         // state until it reconnects. Seeing a change twice is harmless.
         let receiver = self.msg_store.get_receiver();
-        // Get initial snapshot of tasks
-        let tasks = Task::find_by_project_id_with_attempt_status(&self.db.pool, project_id).await?;
-
-        // Convert task array to object keyed by task ID
-        let tasks_map: serde_json::Map<String, serde_json::Value> = tasks
-            .into_iter()
-            .map(|task| (task.id.to_string(), serde_json::to_value(task).unwrap()))
-            .collect();
-
-        let initial_patch = json!([
-            {
-                "op": "replace",
-                "path": "/tasks",
-                "value": tasks_map
-            }
-        ]);
-        let initial_msg = LogMsg::JsonPatch(serde_json::from_value(initial_patch).unwrap());
+        let initial_msg = tasks_snapshot(&self.db.pool, project_id).await?;
 
         // Clone necessary data for the async filter
         let db_pool = self.db.pool.clone();
@@ -138,7 +212,9 @@ impl EventService {
                         None
                     }
                     Ok(other) => Some(Ok(other)), // Pass through non-patch messages
-                    Err(_) => None,               // Filter out broadcast errors
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => {
+                        resync("tasks", skipped, tasks_snapshot(&db_pool, project_id).await)
+                    }
                 }
             }
         });
@@ -183,25 +259,13 @@ impl EventService {
                         None
                     }
                     Ok(other) => Some(Ok(other)), // Pass through non-patch messages
-                    Err(BroadcastStreamRecvError::Lagged(skipped)) => {
-                        tracing::warn!(
-                            skipped = skipped,
-                            "projects stream lagged; resyncing snapshot"
-                        );
-
-                        match Project::find_all(&db_pool).await {
-                            Ok(projects) => Some(Ok(build_projects_snapshot(projects))),
-                            Err(err) => {
-                                tracing::error!(
-                                    error = %err,
-                                    "failed to resync projects after lag"
-                                );
-                                Some(Err(std::io::Error::other(format!(
-                                    "failed to resync projects after lag: {err}"
-                                ))))
-                            }
-                        }
-                    }
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => resync(
+                        "projects",
+                        skipped,
+                        Project::find_all(&db_pool)
+                            .await
+                            .map(build_projects_snapshot),
+                    ),
                 }
             }
         });
@@ -224,31 +288,13 @@ impl EventService {
         // would otherwise be in neither, and the client would keep the stale
         // state until it reconnects. Seeing a change twice is harmless.
         let receiver = self.msg_store.get_receiver();
-        // Get execution processes for this session
-        let processes =
-            ExecutionProcess::find_by_session_id(&self.db.pool, session_id, show_soft_deleted)
-                .await?;
+        let initial_msg =
+            execution_processes_snapshot(&self.db.pool, session_id, show_soft_deleted).await?;
 
-        // Convert processes array to object keyed by process ID
-        let processes_map: serde_json::Map<String, serde_json::Value> = processes
-            .into_iter()
-            .map(|process| {
-                (
-                    process.id.to_string(),
-                    serde_json::to_value(process).unwrap(),
-                )
-            })
-            .collect();
-
-        let initial_patch = json!([{
-            "op": "replace",
-            "path": "/execution_processes",
-            "value": processes_map
-        }]);
-        let initial_msg = LogMsg::JsonPatch(serde_json::from_value(initial_patch).unwrap());
-
+        let db_pool = self.db.pool.clone();
         // Get filtered event stream
         let filtered_stream = BroadcastStream::new(receiver).filter_map(move |msg_result| {
+            let db_pool = db_pool.clone();
             async move {
                 match msg_result {
                     Ok(LogMsg::JsonPatch(patch)) => {
@@ -326,7 +372,11 @@ impl EventService {
                         None
                     }
                     Ok(other) => Some(Ok(other)), // Pass through non-patch messages
-                    Err(_) => None,               // Filter out broadcast errors
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => resync(
+                        "execution_processes",
+                        skipped,
+                        execution_processes_snapshot(&db_pool, session_id, show_soft_deleted).await,
+                    ),
                 }
             }
         });
@@ -349,34 +399,17 @@ impl EventService {
         // would otherwise be in neither, and the client would keep the stale
         // state until it reconnects. Seeing a change twice is harmless.
         let receiver = self.msg_store.get_receiver();
-        // Treat errors (e.g., corrupted/malformed data) the same as "scratch not found"
-        // This prevents the websocket from closing and retrying indefinitely
-        let scratch = match Scratch::find_by_id(&self.db.pool, scratch_id, scratch_type).await {
-            Ok(scratch) => scratch,
-            Err(e) => {
-                tracing::warn!(
-                    scratch_id = %scratch_id,
-                    scratch_type = %scratch_type,
-                    error = %e,
-                    "Failed to load scratch, treating as empty"
-                );
-                None
-            }
-        };
-
-        let initial_patch = json!([{
-            "op": "replace",
-            "path": "/scratch",
-            "value": scratch
-        }]);
-        let initial_msg = LogMsg::JsonPatch(serde_json::from_value(initial_patch).unwrap());
+        let initial_msg = scratch_snapshot(&self.db.pool, scratch_id, scratch_type).await;
 
         let type_str = scratch_type.to_string();
 
         // Filter to only this scratch's events by matching id and payload.type in the patch value
+        let db_pool = self.db.pool.clone();
+        let scratch_type = *scratch_type;
         let filtered_stream = BroadcastStream::new(receiver).filter_map(move |msg_result| {
             let id_str = scratch_id.to_string();
             let type_str = type_str.clone();
+            let db_pool = db_pool.clone();
             async move {
                 match msg_result {
                     Ok(LogMsg::JsonPatch(patch)) => {
@@ -409,7 +442,11 @@ impl EventService {
                         None
                     }
                     Ok(other) => Some(Ok(other)),
-                    Err(_) => None,
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => resync(
+                        "scratch",
+                        skipped,
+                        Ok(scratch_snapshot(&db_pool, scratch_id, &scratch_type).await),
+                    ),
                 }
             }
         });
@@ -429,21 +466,12 @@ impl EventService {
         // would otherwise be in neither, and the client would keep the stale
         // state until it reconnects. Seeing a change twice is harmless.
         let receiver = self.msg_store.get_receiver();
-        let workspaces = Workspace::find_all_with_status(&self.db.pool, archived, limit).await?;
-        let workspaces_map: serde_json::Map<String, serde_json::Value> = workspaces
-            .into_iter()
-            .map(|ws| (ws.id.to_string(), serde_json::to_value(ws).unwrap()))
-            .collect();
+        let initial_msg = workspaces_snapshot(&self.db.pool, archived, limit).await?;
 
-        let initial_patch = json!([{
-            "op": "replace",
-            "path": "/workspaces",
-            "value": workspaces_map
-        }]);
-        let initial_msg = LogMsg::JsonPatch(serde_json::from_value(initial_patch).unwrap());
-
-        let filtered_stream =
-            BroadcastStream::new(receiver).filter_map(move |msg_result| async move {
+        let db_pool = self.db.pool.clone();
+        let filtered_stream = BroadcastStream::new(receiver).filter_map(move |msg_result| {
+            let db_pool = db_pool.clone();
+            async move {
                 match msg_result {
                     Ok(LogMsg::JsonPatch(patch)) => {
                         if let Some(op) = patch.0.first()
@@ -503,9 +531,14 @@ impl EventService {
                         None
                     }
                     Ok(other) => Some(Ok(other)),
-                    Err(_) => None,
+                    Err(BroadcastStreamRecvError::Lagged(skipped)) => resync(
+                        "workspaces",
+                        skipped,
+                        workspaces_snapshot(&db_pool, archived, limit).await,
+                    ),
                 }
-            });
+            }
+        });
 
         let initial_stream = futures::stream::iter(vec![Ok(initial_msg), Ok(LogMsg::Ready)]);
         Ok(initial_stream.chain(filtered_stream).boxed())
@@ -886,29 +919,103 @@ mod tests {
         );
     }
 
-    /// The tasks stream drops a lagged-receiver error without resyncing, so a
-    /// client that falls more than the channel capacity behind silently keeps
-    /// stale tasks until it reconnects. The projects stream resyncs in the
-    /// same situation (see the next test). Ignored: documents a suspected bug.
+    /// The one message a stream sends after its receiver lagged: a fresh
+    /// snapshot replacing the whole collection at `path`.
+    fn single_resync(got: &[LogMsg], path: &str) -> Value {
+        assert_eq!(got.len(), 1, "expected exactly one resync: {got:?}");
+        let resync = patch_json(&got[0]);
+        assert_eq!(resync[0]["op"], "replace");
+        assert_eq!(resync[0]["path"], path);
+        resync[0]["value"].clone()
+    }
+
+    /// A client that falls more than the channel capacity behind would
+    /// otherwise keep stale tasks until it reconnects.
     #[tokio::test]
-    #[ignore = "suspected bug: tasks stream does not resync after broadcast lag"]
     async fn tasks_stream_resyncs_after_lagging() {
         let pool = migrated_pool().await;
         let mine = project(&pool).await;
+        let before = task(&pool, mine).await;
         let svc = service(pool.clone());
         let mut stream = svc.stream_tasks_raw(mine).await.unwrap();
         snapshot(&mut stream).await;
 
+        // Created after the snapshot; its event is among those lost to lag.
         let added = task(&pool, mine).await;
+        task(&pool, project(&pool).await).await; // another project's
         overflow_channel(&svc);
+
         let got = forwarded(&svc, &mut stream, vec![]).await;
-        let mentions_added = patches_json(&got)
-            .iter()
-            .any(|p| p.to_string().contains(&added.to_string()));
-        assert!(
-            mentions_added,
-            "after lag the client never hears of {added}"
+        assert_eq!(
+            keys(&single_resync(&got, "/tasks")),
+            sorted(vec![before.to_string(), added.to_string()])
         );
+    }
+
+    #[tokio::test]
+    async fn execution_process_stream_resyncs_after_lagging() {
+        let pool = migrated_pool().await;
+        let session = fresh_session(&pool).await;
+        let svc = service(pool.clone());
+        let mut stream = svc
+            .stream_execution_processes_for_session_raw(session, false)
+            .await
+            .unwrap();
+        snapshot(&mut stream).await;
+
+        let added = process(&pool, session).await;
+        overflow_channel(&svc);
+
+        let got = forwarded(&svc, &mut stream, vec![]).await;
+        assert_eq!(
+            keys(&single_resync(&got, "/execution_processes")),
+            vec![added.id.to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn workspaces_stream_resyncs_after_lagging() {
+        let pool = migrated_pool().await;
+        let t = task(&pool, project(&pool).await).await;
+        let svc = service(pool.clone());
+        let mut stream = svc.stream_workspaces_raw(None, None).await.unwrap();
+        snapshot(&mut stream).await;
+
+        let added = workspace(&pool, t).await;
+        overflow_channel(&svc);
+
+        let got = forwarded(&svc, &mut stream, vec![]).await;
+        assert_eq!(
+            keys(&single_resync(&got, "/workspaces")),
+            vec![added.to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn scratch_stream_resyncs_after_lagging() {
+        let pool = migrated_pool().await;
+        let id = Uuid::new_v4();
+        let svc = service(pool.clone());
+        let mut stream = svc
+            .stream_scratch_raw(id, &ScratchType::DraftTask)
+            .await
+            .unwrap();
+        assert_eq!(snapshot(&mut stream).await["value"], Value::Null);
+
+        Scratch::create(
+            &pool,
+            id,
+            &CreateScratch {
+                payload: ScratchPayload::DraftTask("written while lagging".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+        overflow_channel(&svc);
+
+        let got = forwarded(&svc, &mut stream, vec![]).await;
+        let value = single_resync(&got, "/scratch");
+        assert_eq!(value["payload"]["data"], "written while lagging");
     }
 
     /// Pushes more messages than the broadcast channel holds (MsgStore asks
@@ -973,12 +1080,8 @@ mod tests {
         overflow_channel(&svc);
 
         let got = forwarded(&svc, &mut stream, vec![]).await;
-        assert_eq!(got.len(), 1, "expected exactly one resync: {got:?}");
-        let resync = patch_json(&got[0]);
-        assert_eq!(resync[0]["op"], "replace");
-        assert_eq!(resync[0]["path"], "/projects");
         assert_eq!(
-            keys(&resync[0]["value"]),
+            keys(&single_resync(&got, "/projects")),
             sorted(vec![a.to_string(), b.to_string()])
         );
     }

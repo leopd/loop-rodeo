@@ -136,7 +136,11 @@ export function GeneralSettings() {
     setSuccess(false);
 
     try {
-      await updateAndSaveConfig(draft); // Atomically apply + persist
+      // Atomically apply + persist. Resolves false (doesn't throw) when the
+      // server rejects it.
+      if (!(await updateAndSaveConfig(draft))) {
+        throw new Error('Config save rejected');
+      }
       setTheme(draft.theme);
       setDirty(false);
       setSuccess(true);

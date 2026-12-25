@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import { Route, Routes, useLocation } from 'react-router-dom';
@@ -11,6 +12,7 @@ import type { ReactNode } from 'react';
 import type { TaskWithAttemptStatus, Workspace } from 'shared/types';
 import { makeTask } from '@/test/fixtures';
 import { renderWithProviders } from '@/test/render';
+import { ApiError } from '@/lib/api';
 import { ProjectTasks } from './ProjectTasks';
 
 // ---- state the mocks read; reset in beforeEach ----------------------------
@@ -30,6 +32,7 @@ const state = vi.hoisted(() => ({
     showcases: { seen_features: [] as string[] },
   },
   keyHandlers: {} as Record<string, () => void>,
+  streamListeners: new Set<() => void>(),
 }));
 
 const spies = vi.hoisted(() => ({
@@ -40,6 +43,7 @@ const spies = vi.hoisted(() => ({
   boardProps: vi.fn(),
   listProps: vi.fn(),
   useTaskAttemptWithSession: vi.fn(),
+  getTask: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -93,14 +97,34 @@ vi.mock('@/components/ConfigProvider', () => ({
 vi.mock('@/stores/useOrganizationStore', () => ({
   useSelectedOrgId: () => null,
 }));
-vi.mock('@/hooks/useProjectTasks', () => ({
-  useProjectTasks: () => ({
-    tasks: state.tasks,
-    tasksById: Object.fromEntries(state.tasks.map((t) => [t.id, t])),
-    isLoading: state.tasksLoading,
-    error: state.streamError,
-  }),
-}));
+vi.mock('@/hooks/useProjectTasks', async () => {
+  const { useEffect, useState } =
+    await vi.importActual<typeof import('react')>('react');
+  return {
+    useProjectTasks: () => {
+      // `streamTasks` stands in for the websocket delivering a change.
+      const [, setVersion] = useState(0);
+      useEffect(() => {
+        const bump = () => setVersion((v) => v + 1);
+        state.streamListeners.add(bump);
+        return () => {
+          state.streamListeners.delete(bump);
+        };
+      }, []);
+      return {
+        tasks: state.tasks,
+        tasksById: Object.fromEntries(state.tasks.map((t) => [t.id, t])),
+        isLoading: state.tasksLoading,
+        error: state.streamError,
+      };
+    },
+  };
+});
+
+function streamTasks(tasks: TaskWithAttemptStatus[]) {
+  state.tasks = tasks;
+  act(() => state.streamListeners.forEach((bump) => bump()));
+}
 vi.mock('@/hooks/useTaskAttempts', () => ({
   useTaskAttempts: () => ({
     data: state.attempts,
@@ -121,7 +145,13 @@ vi.mock('@/hooks', () => ({
 }));
 
 vi.mock('@/lib/openTaskForm', () => ({ openTaskForm: spies.openTaskForm }));
-vi.mock('@/lib/api', () => ({ tasksApi: { reorder: vi.fn() } }));
+vi.mock('@/lib/api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
+  return {
+    ApiError: actual.ApiError,
+    tasksApi: { reorder: vi.fn(), getById: spies.getTask },
+  };
+});
 vi.mock('@/components/dialogs/global/FeatureShowcaseDialog', () => ({
   FeatureShowcaseDialog: {
     show: (...args: unknown[]) => {
@@ -249,9 +279,9 @@ const ROUTES = {
   attempt: '/local-projects/:projectId/tasks/:taskId/attempts/:attemptId',
 };
 
-/** Render the page under the app's three real routes, at `route`. */
-function renderAt(route: string) {
-  return renderWithProviders(
+/** The page under the app's three real routes, plus the location probe. */
+function routedPage() {
+  return (
     <>
       <Routes>
         {Object.values(ROUTES).map((path) => (
@@ -260,9 +290,13 @@ function renderAt(route: string) {
         <Route path="*" element={null} />
       </Routes>
       <LocationProbe />
-    </>,
-    { route }
+    </>
   );
+}
+
+/** Render the page at `route`. */
+function renderAt(route: string) {
+  return renderWithProviders(routedPage(), { route });
 }
 
 function makeAttempt(overrides: Partial<Workspace> = {}): Workspace {
@@ -431,9 +465,35 @@ describe('ProjectTasks: task and attempt routes', () => {
     expect(screen.queryByTestId('attempt-panel')).toBeNull();
   });
 
-  it('goes back to the board when the task does not exist', () => {
+  it('goes back to the board when the server says the task does not exist', async () => {
+    spies.getTask.mockRejectedValue(new ApiError('Not found.', 404));
     renderAt('/local-projects/p1/tasks/gone');
-    expect(location).toBe('/local-projects/p1/tasks');
+    await waitFor(() => expect(location).toBe('/local-projects/p1/tasks'));
+    expect(spies.getTask).toHaveBeenCalledWith('gone');
+  });
+
+  // Creating a task navigates to it as soon as the POST returns; the task
+  // stream's "added" message can come later. Redirecting then sent the user
+  // back to the board (seen on phones under load).
+  it('waits for a task the server has but the stream has not delivered yet', async () => {
+    spies.getTask.mockResolvedValue(makeTask({ id: 'new' }));
+    renderAt('/local-projects/p1/tasks/new');
+    await waitFor(() => expect(spies.getTask).toHaveBeenCalledWith('new'));
+    await act(async () => {});
+    expect(location).toBe('/local-projects/p1/tasks/new');
+
+    // The stream catches up; the panel opens on the new task.
+    streamTasks([...state.tasks, makeTask({ id: 'new', title: 'Brand new' })]);
+    expect(screen.getByTestId('task-panel').textContent).toBe('Brand new');
+    expect(location).toBe('/local-projects/p1/tasks/new');
+  });
+
+  it('stays put when the server answers with an error other than 404', async () => {
+    spies.getTask.mockRejectedValue(new ApiError('Internal error', 500));
+    renderAt('/local-projects/p1/tasks/unknown');
+    await waitFor(() => expect(spies.getTask).toHaveBeenCalled());
+    await act(async () => {});
+    expect(location).toBe('/local-projects/p1/tasks/unknown');
   });
 
   it('waits for the task list before deciding a task is gone', () => {

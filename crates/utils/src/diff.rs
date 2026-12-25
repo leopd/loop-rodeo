@@ -113,9 +113,11 @@ pub fn compute_line_change_counts(old: &str, new: &str) -> (usize, usize) {
     }
 }
 
-// ensure a line ends with a newline character
+// ensure a line ends with a newline character. Empty text is zero lines and
+// stays empty: padding it to "\n" made an added file count one deleted line,
+// and a file emptied out count one added line.
 fn ensure_newline(line: &str) -> Cow<'_, str> {
-    if line.ends_with('\n') {
+    if line.is_empty() || line.ends_with('\n') {
         Cow::Borrowed(line)
     } else {
         let mut owned = line.to_owned();
@@ -271,7 +273,19 @@ pub fn normalize_unified_diff(file_path: &str, unified_diff: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::create_file_patch;
+    use super::{compute_line_change_counts, create_file_patch};
+
+    #[test]
+    fn line_counts_treat_empty_text_as_no_lines() {
+        // Added file: nothing deleted.
+        assert_eq!(compute_line_change_counts("", "a\nb\n"), (2, 0));
+        // Emptied file: nothing added.
+        assert_eq!(compute_line_change_counts("a\nb\n", ""), (0, 2));
+        assert_eq!(compute_line_change_counts("", ""), (0, 0));
+        // A missing final newline still counts as a line.
+        assert_eq!(compute_line_change_counts("a", "a\nb"), (1, 0));
+        assert_eq!(compute_line_change_counts("a\n", "b\n"), (1, 1));
+    }
 
     #[test]
     fn added_file_has_no_phantom_removed_line() {
