@@ -49,6 +49,8 @@ Rules of thumb for agents working in this repo:
   and Cursor actually behave, measured, and how to re-measure them.
   Read `docs/design/agent-prompts.md` before changing the agent instruction
   layers (VK system / project / agent prompts) or how an executor receives them.
+  Read `docs/design/mcp-registration.md` before changing how agents are given
+  the `vibe_kanban` MCP server (per-launch `--mcp-config` vs config-file entries).
 - `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like updating model lists.
 
 ## Managing Shared Types Between Rust and TypeScript

@@ -196,6 +196,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             status: None,
             slash_commands: vec![],
             plugins: vec![],
+            mcp_servers: vec![],
         },
         // 2. Assistant thinking
         ClaudeJson::Assistant {

@@ -814,6 +814,14 @@ impl ClaudeCode {
             .current_dir(current_dir)
             .env("NPM_CONFIG_LOGLEVEL", "error")
             .args(&args);
+        // VK's MCP server, resolved from this process at spawn time rather than
+        // read from ~/.claude.json, where a path written by an earlier build
+        // outlives its checkout. The `=` form matters: the flag is variadic and
+        // would otherwise swallow the following argument.
+        command.arg(format!(
+            "--mcp-config={}",
+            crate::mcp_config::vibe_kanban_mcp_config_arg()
+        ));
         // Every launch, follow-ups included: the system prompt is not part of
         // the resumed conversation.
         if let Some(system_prompt) = &env.system_prompt {
@@ -1117,6 +1125,37 @@ impl ClaudeLogProcessor {
         }
     }
 
+    /// An error entry when VK's own MCP server did not start.
+    ///
+    /// Claude Code treats a failed MCP server as non-fatal and carries on
+    /// without its tools, and VK's prompt only says to use them *if* present,
+    /// so without this the run looks normal: the card summary never updates
+    /// and questions come back as prose.
+    fn vk_mcp_server_failure(servers: &[ClaudeMcpServerStatus]) -> Option<NormalizedEntry> {
+        let server = servers
+            .iter()
+            .find(|s| s.name == crate::mcp_config::VK_SERVER_NAME)?;
+        // Only "failed" is final; "pending" may still connect.
+        if server.status != "failed" {
+            return None;
+        }
+        tracing::warn!(
+            status = %server.status,
+            "Vibe Kanban MCP server did not start for this agent"
+        );
+        Some(NormalizedEntry {
+            timestamp: None,
+            entry_type: NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::Other,
+            },
+            content: format!(
+                "The Vibe Kanban MCP server did not start (status: {}). This agent cannot update its card summary or ask you questions through Vibe Kanban. Check the server log for the MCP command it launched.",
+                server.status
+            ),
+            metadata: None,
+        })
+    }
+
     /// Normalize Claude tool_result content to either Markdown string or parsed JSON.
     /// - If content is a string that parses as JSON, return Json with parsed value.
     /// - If content is a string (non-JSON), return Markdown with the raw string.
@@ -1403,12 +1442,17 @@ impl ClaudeLogProcessor {
                 api_key_source,
                 model,
                 status,
+                mcp_servers,
                 ..
             } => {
                 // emit billing warning if required
                 if let Some(warning) = Self::warn_if_unmanaged_key(api_key_source) {
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, warning));
+                }
+                if let Some(error) = Self::vk_mcp_server_failure(mcp_servers) {
+                    let idx = entry_index_provider.next();
+                    patches.push(ConversationPatch::add_normalized_entry(idx, error));
                 }
 
                 // keep the existing behaviour for the normal system message
@@ -2292,6 +2336,14 @@ impl StreamingContentState {
     }
 }
 
+/// One entry of the init message's `mcp_servers`, e.g.
+/// `{"name":"vibe_kanban","status":"failed","source":"user"}`.
+#[derive(Deserialize, Serialize, Debug, Clone)]
+pub struct ClaudeMcpServerStatus {
+    pub name: String,
+    pub status: String,
+}
+
 // Data structures for parsing Claude's JSON output format
 #[derive(Deserialize, Serialize, Debug, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -2309,6 +2361,8 @@ pub enum ClaudeJson {
         slash_commands: Vec<String>,
         #[serde(default)]
         plugins: Vec<ClaudePlugin>,
+        #[serde(default)]
+        mcp_servers: Vec<ClaudeMcpServerStatus>,
     },
     Assistant {
         message: ClaudeMessage,
@@ -3274,6 +3328,31 @@ mod tests {
             entries[0].content,
             "System initialized with model: claude-sonnet-4-20250514"
         );
+    }
+
+    /// Claude Code carries on without a server that failed to start, so the
+    /// only sign of a broken VK server is in the init message; it has to reach
+    /// the conversation rather than be dropped with the rest of init.
+    #[test]
+    fn a_failed_vk_mcp_server_is_reported() {
+        let json = r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"playwright","status":"connected"},{"name":"vibe_kanban","status":"failed","source":"user"}]}"#;
+        let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
+        let entries = normalize(&parsed, "");
+        assert_eq!(entries.len(), 1, "got {entries:?}");
+        assert!(matches!(
+            entries[0].entry_type,
+            NormalizedEntryType::ErrorMessage { .. }
+        ));
+        assert!(entries[0].content.contains("did not start"));
+
+        for ok in [
+            r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"vibe_kanban","status":"connected","source":"dynamic"}]}"#,
+            // Another server failing is the user's business, not VK's.
+            r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"playwright","status":"failed"}]}"#,
+        ] {
+            let parsed: ClaudeJson = serde_json::from_str(ok).unwrap();
+            assert!(normalize(&parsed, "").is_empty(), "{ok}");
+        }
     }
 
     #[test]

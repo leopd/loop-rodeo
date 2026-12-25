@@ -103,9 +103,11 @@ cat ~/.config/opencode/opencode.json 2>/dev/null || cat ~/.config/opencode/openc
 
 The `command` should be an absolute path to `mcp_task_server` /
 `vibe-kanban-mcp`. If it says `npx`, the sibling binary was missing at spawn time
-— rebuild per above. (VK will not rewrite an existing entry, deliberately: that
-would change Cursor's approval hash. **Delete the `vibe_kanban` entry by hand**
-before retesting.)
+— rebuild per above. VK refreshes the `command`/`args` of an entry it wrote on
+the next launch, so a rebuilt sibling takes effect without hand-editing; an
+entry pointing anywhere else is treated as yours and left alone. Claude Code is
+not in this table: it gets the server per launch through `--mcp-config` and VK
+does not write `~/.claude.json`. See [mcp-registration.md](mcp-registration.md).
 
 ### 2. Is it approved and loading? (Cursor)
 

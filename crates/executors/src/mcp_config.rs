@@ -482,7 +482,34 @@ fn vibe_kanban_canonical_server() -> Value {
     let sibling_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    canonical_server_in(sibling_dir.as_deref())
+    let server = canonical_server_in(sibling_dir.as_deref());
+    if server["command"] == "npx" {
+        tracing::warn!(
+            dir = ?sibling_dir,
+            "No Vibe Kanban MCP binary beside the server; agents get the published npm package, whose tools may not match this build"
+        );
+    }
+    server
+}
+
+/// The `--mcp-config` value for agents that take VK's server per launch.
+///
+/// Handing the server over on the command line, rather than through a config
+/// file the agent reads later, ties the agent to the VK that launched it: the
+/// path is resolved from this process's own executable at spawn time, so it
+/// cannot go stale when a checkout is moved or rebuilt, and two VK instances on
+/// one machine cannot overwrite each other's entry. Claude Code gives a
+/// `--mcp-config` server precedence over a same-named entry in `~/.claude.json`.
+pub fn vibe_kanban_mcp_config_arg() -> String {
+    serde_json::json!({ "mcpServers": { VK_SERVER_NAME: vibe_kanban_canonical_server() } })
+        .to_string()
+}
+
+/// Agents that receive VK's server per launch (see
+/// [`vibe_kanban_mcp_config_arg`]) and so must not have it written into their
+/// config file.
+fn registered_per_launch(agent: &CodingAgent) -> bool {
+    matches!(agent, CodingAgent::ClaudeCode(_))
 }
 
 /// The names the MCP binary goes by: `vibe-kanban-mcp` once packaged for npm,
@@ -530,16 +557,103 @@ fn servers_at_path<'a>(config: &'a Value, path: &[String]) -> Option<&'a Map<Str
     current.as_object()
 }
 
+fn servers_at_path_mut<'a>(
+    config: &'a mut Value,
+    path: &[String],
+) -> Option<&'a mut Map<String, Value>> {
+    let mut current = config;
+    for part in path {
+        current = current.get_mut(part)?;
+    }
+    current.as_object_mut()
+}
+
+/// The keys of a server definition that say which program runs. Only these are
+/// refreshed in an existing entry; anything else in it (`env`, `enabled`, ...)
+/// may be the user's.
+const LAUNCH_KEYS: [&str; 2] = ["command", "args"];
+
+/// The program and arguments an entry launches, across the agents' spellings:
+/// `{command: "prog", args: [..]}` or OpenCode's `{command: ["prog", ..]}`.
+fn entry_argv(entry: &Value) -> Option<(String, Vec<String>)> {
+    let strings = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    match entry.get("command")? {
+        Value::String(program) => Some((
+            program.clone(),
+            entry.get("args").map(strings).unwrap_or_default(),
+        )),
+        command @ Value::Array(_) => {
+            let mut argv = strings(command).into_iter();
+            Some((argv.next()?, argv.collect()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether an existing entry is one VK wrote, as opposed to one the user
+/// pointed somewhere deliberately: it runs one of VK's MCP binaries or the
+/// published package. Only VK's own entries are kept up to date.
+fn is_vk_written(entry: &Value) -> bool {
+    let Some((program, args)) = entry_argv(entry) else {
+        return false;
+    };
+    // The stem drops `.exe` / `.cmd`; none of the names contain a dot.
+    let stem = Path::new(&program)
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if MCP_BINARY_NAMES.contains(&stem) {
+        return true;
+    }
+    stem == "npx"
+        && args
+            .iter()
+            .any(|a| a == "vibe-kanban" || a.starts_with("vibe-kanban@"))
+}
+
 /// Insert `definition` under `VK_SERVER_NAME` at `path`, creating the path as
-/// needed. Returns false when an entry is already present: the user may have
-/// pointed it somewhere deliberately, and rewriting it would also change
-/// Cursor's approval hash and force a re-approval everywhere.
+/// needed. Returns whether the config changed.
+///
+/// An existing entry that VK wrote is brought up to date: it holds an absolute
+/// path to whichever VK build first registered it, and a path that outlives its
+/// checkout (moved, renamed, cleaned) makes every later agent start without the
+/// tools while appearing to run normally. Only the launch keys are rewritten,
+/// so the entry is left alone once it is current. Cursor's approval hash does
+/// change with them, which is why its approval pass runs after this one.
+/// An entry that runs anything else is the user's and is never touched.
 pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value) -> bool {
     if path.is_empty() {
         return false;
     }
-    if servers_at_path(config, path).is_some_and(|servers| servers.contains_key(VK_SERVER_NAME)) {
-        return false;
+    if let Some(existing) = servers_at_path(config, path).and_then(|s| s.get(VK_SERVER_NAME)) {
+        if !is_vk_written(existing) || !existing.is_object() {
+            return false;
+        }
+        let stale = LAUNCH_KEYS
+            .iter()
+            .any(|key| existing.get(key) != definition.get(key));
+        if !stale {
+            return false;
+        }
+        let entry = servers_at_path_mut(config, path)
+            .and_then(|s| s.get_mut(VK_SERVER_NAME))
+            .and_then(Value::as_object_mut)
+            .expect("checked above");
+        for key in LAUNCH_KEYS {
+            match definition.get(key) {
+                Some(value) => entry.insert(key.to_string(), value.clone()),
+                None => entry.remove(key),
+            };
+        }
+        return true;
     }
 
     if !config.is_object() {
@@ -567,10 +681,13 @@ pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value
 /// Ensure VK's MCP server is registered in this agent's config, so the agent can
 /// reach the user through `ask_user_question`.
 ///
-/// Returns whether the config was changed. Agents with their own question channel
-/// (Claude Code) do not need this, but registering anyway is harmless and keeps
-/// the task tools available.
+/// Returns whether the config was changed. Agents that take the server per
+/// launch (Claude Code, via `--mcp-config`) are skipped: writing a machine-wide
+/// file on their behalf is what let a stale path outlive its checkout.
 pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, ExecutorError> {
+    if registered_per_launch(agent) {
+        return Ok(false);
+    }
     let Some(config_path) = agent.default_mcp_config_path() else {
         return Ok(false);
     };
@@ -619,7 +736,7 @@ pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, Ex
     if registered {
         tracing::info!(
             path = %config_path.display(),
-            "Registered the Vibe Kanban MCP server so the agent can ask questions"
+            "Registered (or refreshed) the Vibe Kanban MCP server so the agent can ask questions"
         );
     } else {
         tracing::info!(
@@ -690,6 +807,99 @@ mod vk_server_tests {
         assert_eq!(
             config["mcpServers"][VK_SERVER_NAME]["command"],
             "my-own-build"
+        );
+    }
+
+    /// The failure that prompted this: an entry written by a build whose
+    /// checkout was later renamed. The agent got ENOENT and ran without tools.
+    #[test]
+    fn refreshes_a_stale_entry_that_vk_wrote() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({
+            "mcpServers": { VK_SERVER_NAME: {
+                "command": "/home/me/old-checkout/target/release/mcp_task_server",
+                "args": [],
+                "env": { "RUST_LOG": "debug" }
+            } }
+        });
+        assert!(register_vk_server(&mut config, &path, definition()));
+
+        let entry = &config["mcpServers"][VK_SERVER_NAME];
+        assert_eq!(entry["command"], "/opt/vk/vibe-kanban-mcp");
+        // Only the launch keys are ours; the rest may be the user's.
+        assert_eq!(entry["env"]["RUST_LOG"], "debug");
+
+        // Once current, it is left alone - no rewrite on every launch.
+        assert!(!register_vk_server(&mut config, &path, definition()));
+    }
+
+    #[test]
+    fn refreshes_the_published_package_fallback() {
+        let path = vec!["mcpServers".to_string()];
+        let mut config = serde_json::json!({
+            "mcpServers": { VK_SERVER_NAME: {
+                "command": "npx", "args": ["-y", "vibe-kanban@latest", "--mcp"]
+            } }
+        });
+        assert!(register_vk_server(&mut config, &path, definition()));
+        assert_eq!(
+            config["mcpServers"][VK_SERVER_NAME],
+            definition(),
+            "the fallback's args must not survive the refresh"
+        );
+    }
+
+    /// OpenCode spells the launch as one argv array under `command`.
+    #[test]
+    fn refreshes_a_stale_opencode_entry() {
+        let opencode = agent(serde_json::json!({ "OPENCODE": {} }));
+        let path = vec!["mcp".to_string()];
+        let mut config = serde_json::json!({
+            "mcp": { VK_SERVER_NAME: {
+                "type": "local",
+                "command": ["/gone/mcp_task_server"],
+                "enabled": true
+            } }
+        });
+        let current = vibe_kanban_server_definition(&opencode).expect("definition");
+        assert!(register_vk_server(&mut config, &path, current.clone()));
+        assert_eq!(config["mcp"][VK_SERVER_NAME], current);
+    }
+
+    #[test]
+    fn recognises_only_vk_launches_as_its_own() {
+        for entry in [
+            serde_json::json!({ "command": "/x/target/release/mcp_task_server" }),
+            serde_json::json!({ "command": "/opt/vk/vibe-kanban-mcp", "args": [] }),
+            serde_json::json!({ "command": "npx", "args": ["-y", "vibe-kanban", "--mcp"] }),
+            serde_json::json!({ "command": ["/x/mcp_task_server"] }),
+        ] {
+            assert!(is_vk_written(&entry), "should be VK's: {entry}");
+        }
+        for entry in [
+            serde_json::json!({ "command": "my-own-build" }),
+            serde_json::json!({ "command": "npx", "args": ["-y", "some-other-mcp"] }),
+            serde_json::json!({ "url": "http://localhost:1234/mcp" }),
+        ] {
+            assert!(!is_vk_written(&entry), "should be the user's: {entry}");
+        }
+    }
+
+    /// Claude Code gets the server through `--mcp-config` at spawn, so VK must
+    /// not also write it into the machine-wide `~/.claude.json`.
+    #[test]
+    fn claude_code_is_registered_per_launch_not_in_its_config_file() {
+        assert!(registered_per_launch(&agent(
+            serde_json::json!({ "CLAUDE_CODE": {} })
+        )));
+        assert!(!registered_per_launch(&agent(
+            serde_json::json!({ "CURSOR_AGENT": {} })
+        )));
+
+        let arg: Value = serde_json::from_str(&vibe_kanban_mcp_config_arg()).expect("valid JSON");
+        assert!(
+            arg["mcpServers"][VK_SERVER_NAME]["command"].is_string(),
+            "got {arg}"
         );
     }
 
