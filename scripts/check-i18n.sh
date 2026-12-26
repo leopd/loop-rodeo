@@ -196,7 +196,16 @@ trap cleanup_base EXIT
 # Fetch through the existing remote, with whatever credentials the checkout
 # already has: an anonymous clone fails for a private repo, and a baseline of
 # 0 would report every existing literal string as new.
-if git -C "$REPO_ROOT" fetch --depth=1 origin "$BASE_REF" >/dev/null 2>&1 \
+#
+# Only pass --depth to a checkout that is already shallow (CI). In a full
+# clone, `fetch --depth` writes .git/shallow and truncates history for every
+# worktree sharing the repo, so branches lose their merge-base with main and
+# Vibe Kanban can no longer show their diffs.
+FETCH_DEPTH=()
+if [[ "$(git -C "$REPO_ROOT" rev-parse --is-shallow-repository)" == "true" ]]; then
+  FETCH_DEPTH=(--depth=1)
+fi
+if git -C "$REPO_ROOT" fetch "${FETCH_DEPTH[@]}" origin "$BASE_REF" >/dev/null 2>&1 \
   && git -C "$REPO_ROOT" worktree add --detach "$BASE_DIR" FETCH_HEAD >/dev/null 2>&1; then
   BASE_COUNT=$(lint_count "$BASE_DIR")
 else
