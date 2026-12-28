@@ -193,7 +193,7 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
             Still using an IDE?
           </h2>
           <p className="text-sm text-muted-foreground">
-            Vibe Kanban can open task attempts and project files in an editor
+            Loop Rodeo can open task attempts and project files in an editor
             such as VS Code or Cursor. Note that IDE support may be accumulating
             bugs. If you answer No, those buttons are hidden; you can turn them
             back on in Settings.
