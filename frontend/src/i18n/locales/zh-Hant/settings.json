@@ -506,7 +506,7 @@
         "discard": "捨棄",
         "save": "儲存指示"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Loop Rodeo 系統提示",
         "helper": "提供給所有專案中的每個代理。預設內容介紹 Loop Rodeo 自己的工具;編輯後將保留您的文字,不再接收預設內容的更新。留空則不向代理提供 Loop Rodeo 指示。"
       },

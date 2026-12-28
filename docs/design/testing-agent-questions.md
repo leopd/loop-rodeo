@@ -33,8 +33,8 @@ is the tool description rather than the plumbing.
 Use the normal entry point — it now builds everything needed:
 
 ```bash
-scripts/launch-vk-tmux.sh            # release (default)
-scripts/launch-vk-tmux.sh dev        # dev servers
+scripts/launch-lr-tmux.sh            # release (default)
+scripts/launch-lr-tmux.sh dev        # dev servers
 ```
 
 That runs `make release-server` / `make dev-server`, which:
@@ -44,7 +44,7 @@ That runs `make release-server` / `make dev-server`, which:
    notice a changed `dist` and relinks, verified by touching it and watching the
    crate recompile.
 2. Build `mcp_task_server` beside the server binary (`make mcp-binary`). This is
-   not optional: VK points each agent's MCP config at an MCP binary *next to the
+   not optional: LR points each agent's MCP config at an MCP binary *next to the
    running executable*, and falls back to `npx -y vibe-kanban@latest --mcp` when
    there is none. Without the sibling, agents silently load the **published**
    package, which has no `ask_user_question` — and that looks exactly like the
@@ -69,7 +69,7 @@ opencode --version
 
 ## The test, per agent
 
-Start a VK task using the agent under test, with a prompt that forces a decision:
+Start a LR task using the agent under test, with a prompt that forces a decision:
 
 > I want to add a rate limiter to this project. Before you write ANY code, ask me
 > which approach I want — there are several reasonable options and I want to pick
@@ -91,9 +91,9 @@ top-level `"//"` note explaining it:
 | Amp | `~/.config/amp/settings.json` (nested under the literal key `amp.mcpServers`) |
 | Droid | `~/.factory/mcp.json` |
 
-OpenCode is the awkward one: VK uses `opencode.json` only if it already exists,
+OpenCode is the awkward one: LR uses `opencode.json` only if it already exists,
 otherwise it writes `opencode.jsonc`. So on a fresh install, look for the
-`.jsonc` file — comments there survive VK's writes, unlike in plain `.json`.
+`.jsonc` file — comments there survive LR's writes, unlike in plain `.json`.
 
 ```bash
 cat ~/.cursor/mcp.json
@@ -103,10 +103,10 @@ cat ~/.config/opencode/opencode.json 2>/dev/null || cat ~/.config/opencode/openc
 
 The `command` should be an absolute path to `mcp_task_server` /
 `vibe-kanban-mcp`. If it says `npx`, the sibling binary was missing at spawn time
-— rebuild per above. VK refreshes the `command`/`args` of an entry it wrote on
+— rebuild per above. LR refreshes the `command`/`args` of an entry it wrote on
 the next launch, so a rebuilt sibling takes effect without hand-editing; an
 entry pointing anywhere else is treated as yours and left alone. Claude Code is
-not in this table: it gets the server per launch through `--mcp-config` and VK
+not in this table: it gets the server per launch through `--mcp-config` and LR
 does not write `~/.claude.json`. See [mcp-registration.md](mcp-registration.md).
 
 ### 2. Is it approved and loading? (Cursor)
@@ -117,7 +117,7 @@ cursor-agent mcp list
 
 - `vibe_kanban: loaded` or similar → good.
 - `vibe_kanban: not loaded (needs approval)` → **this is the silent killer.** The
-  tool simply does not exist for the agent, and it will quietly ask in prose. VK
+  tool simply does not exist for the agent, and it will quietly ask in prose. LR
   is supposed to write `~/.cursor/projects/<slug>/mcp-approvals.json` for it; if
   it did not, that is the bug.
 - `Error: Connection failed` → the server starts but cannot be reached; check it
@@ -130,7 +130,7 @@ cursor-agent mcp list-tools vibe_kanban   # should list ask_user_question
 
 ### 3. Does the agent call it?
 
-This is the real question. Watch the VK conversation:
+This is the real question. Watch the LR conversation:
 
 - **A question card appears, pinned open, with the options** → the whole chain
   works. Answer it and confirm the agent proceeds using your answer.
@@ -151,7 +151,7 @@ two-question call. Confirm the answer text the agent receives names your choice.
 
 OpenCode 1.18 does not emit `permission.asked` for its question tool, so the old
 "reject and redirect to `ask_user_question`" sequence never ran. It emits
-`question.asked`, and VK answers that directly (`POST /question/{id}/reply`).
+`question.asked`, and LR answers that directly (`POST /question/{id}/reply`).
 Verified end to end — see the OpenCode record below. Mouse only: keyboard
 answering does not work yet, and is not fixed.
 
@@ -161,10 +161,10 @@ answering does not work yet, and is not fixed.
 actually did — far better than the rendered conversation:
 
 ```bash
-cp ~/.local/share/vibe-kanban/db.sqlite /tmp/vk.sqlite
+cp ~/.local/share/vibe-kanban/db.sqlite /tmp/lr.sqlite
 python3 - <<'PY'
 import sqlite3, json, uuid
-c = sqlite3.connect('/tmp/vk.sqlite')
+c = sqlite3.connect('/tmp/lr.sqlite')
 for eid, logs in c.execute('select execution_id, logs from execution_process_logs'):
     if logs and 'ask_user_question' in logs:
         print(str(uuid.UUID(bytes=eid)), logs[:600])
@@ -185,7 +185,7 @@ If it fails, suspect these first:
 1. **Entry matching by tool name.** `create_question_with_waiter` finds the
    conversation entry by matching a tool name *ending in* `ask_user_question`
    (`crates/services/src/services/approvals.rs`). MCP tools never receive the
-   client's call id, so there is nothing to correlate on. If VK normalizes the
+   client's call id, so there is nothing to correlate on. If LR normalizes the
    agent's MCP tool call under a different name, the match fails and you get a
    hard error rather than a question. Check what the tool entry is actually named
    in the raw log.
@@ -197,7 +197,7 @@ If it fails, suspect these first:
 
 ## Verification record: Claude Code, 2026-10-07
 
-All four answer paths re-run against a live Claude Code session inside VK
+All four answer paths re-run against a live Claude Code session inside LR
 (execution `7d2af83e-a966-4c4b-998d-b889a48b4197`). The agent called the tool
 every time — no prose fallback, no retries.
 
@@ -248,7 +248,7 @@ work — it does not retire those risks.
 
 ## Verification record: Cursor, 2026-10-07
 
-All four answer paths re-run against a live Cursor session inside VK (execution
+All four answer paths re-run against a live Cursor session inside LR (execution
 `7743169a-3f59-4cc5-97d4-f6e75543eeeb`, model `claude-opus-4-8-thinking-high`).
 The agent called the `ask_user_question` MCP tool every time — no prose fallback.
 Every answer returned well inside Cursor's ~60s `tools/call` cap because it was
@@ -293,17 +293,17 @@ Two things worth knowing:
    without it the entry is never named `ask_user_question` and the question fails
    hard. This run confirms the fix holds against live output.
 
-**Standing caveat — Cursor's ~60s `tools/call` cap.** The VK card never
+**Standing caveat — Cursor's ~60s `tools/call` cap.** The LR card never
 auto-times-out, but Cursor aborts the agent's blocking tool call around 60s with
 `-32001`. A prompt answer (as here) returns cleanly; a slow answer leaves the card
-answerable in VK while the agent's turn has already ended. That limit is outside
-VK (tracked Cursor bug), so "answered within ~60s" is a precondition for a clean
-end-to-end run, not a VK bug.
+answerable in LR while the agent's turn has already ended. That limit is outside
+LR (tracked Cursor bug), so "answered within ~60s" is a precondition for a clean
+end-to-end run, not a LR bug.
 
 ## Verification record: OpenCode, 2026-10-08
 
-Confirmed end to end against a live OpenCode 1.18.15 session inside VK (model
-`xai/grok-4.7`). The agent used its native `question` tool. VK handled
+Confirmed end to end against a live OpenCode 1.18.15 session inside LR (model
+`xai/grok-4.7`). The agent used its native `question` tool. LR handled
 `question.asked` in the executor and the answer text named the choice every time.
 This is not the MCP path.
 

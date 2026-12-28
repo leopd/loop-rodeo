@@ -2,7 +2,7 @@ use std::{collections::HashMap, env, fs, path::Path};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use services::services::{
-    agent_prompt::{DEFAULT_VK_SYSTEM_PROMPT, PROMPT_VARIABLES},
+    agent_prompt::{DEFAULT_LR_SYSTEM_PROMPT, PROMPT_VARIABLES},
     config::{DEFAULT_COMMIT_REMINDER_PROMPT, DEFAULT_PR_DESCRIPTION_PROMPT},
 };
 use ts_rs::TS;
@@ -257,10 +257,10 @@ fn generate_types_content() -> String {
 
     // Append exported constants
     let constants = format!(
-        "export const DEFAULT_PR_DESCRIPTION_PROMPT = {};\n\nexport const DEFAULT_COMMIT_REMINDER_PROMPT = {};\n\nexport const DEFAULT_VK_SYSTEM_PROMPT = {};\n\nexport const PROMPT_VARIABLES: PromptVariable[] = {};",
+        "export const DEFAULT_PR_DESCRIPTION_PROMPT = {};\n\nexport const DEFAULT_COMMIT_REMINDER_PROMPT = {};\n\nexport const DEFAULT_LR_SYSTEM_PROMPT = {};\n\nexport const PROMPT_VARIABLES: PromptVariable[] = {};",
         serde_json::to_string(DEFAULT_PR_DESCRIPTION_PROMPT).unwrap(),
         serde_json::to_string(DEFAULT_COMMIT_REMINDER_PROMPT).unwrap(),
-        serde_json::to_string(DEFAULT_VK_SYSTEM_PROMPT).unwrap(),
+        serde_json::to_string(DEFAULT_LR_SYSTEM_PROMPT).unwrap(),
         serde_json::to_string_pretty(PROMPT_VARIABLES).unwrap()
     );
 

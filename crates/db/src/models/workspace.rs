@@ -781,9 +781,9 @@ mod resolve_container_ref_tests {
     #[tokio::test]
     async fn exact_match_resolves_workspace_root() {
         let pool = migrated_pool().await;
-        let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
+        let seeded = seed_workspace(&pool, "/tmp/lr-worktree").await;
 
-        let info = Workspace::resolve_container_ref(&pool, "/tmp/vk-worktree")
+        let info = Workspace::resolve_container_ref(&pool, "/tmp/lr-worktree")
             .await
             .expect("exact match");
         assert_eq!(info.workspace_id, seeded.workspace_id);
@@ -797,17 +797,17 @@ mod resolve_container_ref_tests {
         // That used to 500 on attempt-context / questions when only exact match
         // was used.
         let pool = migrated_pool().await;
-        let seeded = seed_workspace(&pool, "/tmp/vk-worktree").await;
+        let seeded = seed_workspace(&pool, "/tmp/lr-worktree").await;
 
         let info =
-            Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/vk-worktree/vibe-kanban")
+            Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/lr-worktree/vibe-kanban")
                 .await
                 .expect("repo subdir should resolve via parent");
         assert_eq!(info.workspace_id, seeded.workspace_id);
 
         // Exact match alone must still fail for the subdir — otherwise we are
         // not testing the prefix behaviour.
-        let exact = Workspace::resolve_container_ref(&pool, "/tmp/vk-worktree/vibe-kanban").await;
+        let exact = Workspace::resolve_container_ref(&pool, "/tmp/lr-worktree/vibe-kanban").await;
         assert!(
             matches!(exact, Err(sqlx::Error::RowNotFound)),
             "subdir must not exact-match the workspace root"
@@ -817,7 +817,7 @@ mod resolve_container_ref_tests {
     #[tokio::test]
     async fn prefix_resolve_miss_is_row_not_found() {
         let pool = migrated_pool().await;
-        seed_workspace(&pool, "/tmp/vk-worktree").await;
+        seed_workspace(&pool, "/tmp/lr-worktree").await;
 
         let err = Workspace::resolve_container_ref_by_prefix(&pool, "/tmp/other/path")
             .await

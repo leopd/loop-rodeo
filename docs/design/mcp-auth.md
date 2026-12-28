@@ -8,9 +8,9 @@ Scope: `crates/server/src/mcp/task_server.rs`, `crates/server/src/bin/mcp_task_s
 
 There is **no authentication and no authorization** anywhere on this path.
 
-1. `ensure_vk_server_registered` writes a `vibe_kanban` stdio entry into each
+1. `ensure_lr_server_registered` writes a `vibe_kanban` stdio entry into each
    agent CLI's *global* config (`~/.cursor/mcp.json`, `~/.claude.json`, ...). The
-   same entry is therefore loaded by every session of that CLI, inside VK or not.
+   same entry is therefore loaded by every session of that CLI, inside LR or not.
 2. The agent CLI spawns `mcp_task_server` as a child. It finds the backend from
    `VIBE_BACKEND_URL`, `MCP_PORT`/`BACKEND_PORT`/`PORT`, or the port file, and
    talks to it over plain HTTP. No token, no header, nothing to present.
@@ -26,7 +26,7 @@ There is **no authentication and no authorization** anywhere on this path.
 There are two hops, and identity only exists on the second:
 
 ```
-agent CLI  --MCP over stdio-->  mcp_task_server  --HTTP-->  VK backend
+agent CLI  --MCP over stdio-->  mcp_task_server  --HTTP-->  LR backend
 (MCP client)                    (MCP server; HTTP client)
 ```
 
@@ -47,14 +47,14 @@ Consequences:
   (`ExecutionProcess::find_running_coding_agent_for_workspace`), so two
   concurrent processes in one workspace cannot be told apart.
 - It is a claim, not a credential. Any process can send any `container_ref`.
-- Outside VK the path matches nothing, so `init` drops the workspace tools
+- Outside LR the path matches nothing, so `init` drops the workspace tools
   (`WORKSPACE_TOOLS`). The global tools stay: `list_projects`, `create_task`,
   `update_task`/`delete_task` on **any** task id, `start_workspace_session`, and
   `update_setup_script`/`update_cleanup_script`/`update_dev_server_script`.
 - The only per-caller rule is `is_own_task`: an agent may not rewrite the
   description of its own task.
 
-VK already puts better identifiers in the agent's environment
+LR already puts better identifiers in the agent's environment
 (`crates/local-deployment/src/container.rs`, `start_execution`): `VK_WORKSPACE_ID`,
 `VK_TASK_ID`, `VK_SESSION_ID`, `VK_EXECUTION_ID`. The MCP server ignores them.
 Whether each agent CLI passes its environment through to stdio MCP servers has
@@ -64,7 +64,7 @@ servers with a filtered environment, which is a plausible reason cwd was used.
 ## Should we authenticate agents?
 
 **Not against the agent itself.** Agents run as the same OS user with an
-unrestricted shell. They can read any token file VK writes, call the REST API
+unrestricted shell. They can read any token file LR writes, call the REST API
 directly, or edit the workspace DB. Per-agent authorization enforced in the MCP
 server would be bypassed with `curl`; enforced in the backend it would be
 bypassed by reading the token. Under the current execution model there is no

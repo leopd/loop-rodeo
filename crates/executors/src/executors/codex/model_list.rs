@@ -1,7 +1,7 @@
 //! One-shot `model/list` probe against the Codex app server.
 //!
 //! Codex has no `codex models` subcommand, but its app server — the same process
-//! VK already drives for real sessions — exposes a `model/list` JSON-RPC method
+//! LR already drives for real sessions — exposes a `model/list` JSON-RPC method
 //! returning ids, display names, descriptions and per-model reasoning efforts.
 //!
 //! This is deliberately a standalone, short-lived connection rather than a reuse

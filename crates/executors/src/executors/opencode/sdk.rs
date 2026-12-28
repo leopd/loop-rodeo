@@ -3762,7 +3762,7 @@ mod session_tests {
 
     #[tokio::test]
     async fn uncommitted_changes_trigger_a_commit_reminder_prompt() {
-        let root = std::env::temp_dir().join(format!("vk-oc-reminder-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("lr-oc-reminder-{}", uuid::Uuid::new_v4()));
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = std::process::Command::new("git")

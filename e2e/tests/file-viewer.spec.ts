@@ -32,28 +32,28 @@ const PAGE = `<!doctype html>
 test('a worktree report opens rendered in a new tab, sandboxed', async ({
   page,
   context,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  const task = await vk.createTask(project.id, 'Write a report');
-  const attempt = await vk.startAttempt(project, task.id);
-  await vk.waitForIdle(project.id, task.id);
+  const project = await lr.createProject('demo');
+  const task = await lr.createTask(project.id, 'Write a report');
+  const attempt = await lr.startAttempt(project, task.id);
+  await lr.waitForIdle(project.id, task.id);
 
   // The agent links the report in its reply; a follow-up prompt is rendered
   // the same way.
-  await vk.followUp(attempt.id, 'Read [the report](docs/report.md) please');
-  await vk.waitForIdle(project.id, task.id);
+  await lr.followUp(attempt.id, 'Read [the report](docs/report.md) please');
+  await lr.waitForIdle(project.id, task.id);
 
   // Written once the agent is done: the QA mock deletes and edits `.md`
   // files at random when it finds enough of them.
-  const { container_ref } = await vk.workspace(attempt.id);
+  const { container_ref } = await lr.workspace(attempt.id);
   const docs = path.join(container_ref, 'demo', 'docs');
   mkdirSync(docs, { recursive: true });
   writeFileSync(path.join(docs, 'report.md'), REPORT);
   writeFileSync(path.join(docs, 'page.html'), PAGE);
 
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
+    `${lr.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
   );
   const [report] = await Promise.all([
     context.waitForEvent('page'),

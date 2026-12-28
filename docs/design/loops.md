@@ -11,9 +11,9 @@ Where the design stands (2026-12-27):
 - **Decided:** loops are attached and detached only by the operator and by
   other loops, not by columns. Triggers are deterministic.
 - **Current lean:** "agentic loops". A hook delivers a prompt to an agent
-  that has tools, and the agent acts. VK audits what happened and does not
+  that has tools, and the agent acts. LR audits what happened and does not
   enforce a workflow. See "Current direction: agentic loops".
-- **Not in the plan:** three hook kinds (`run`, `judge`, `tell`), with VK
+- **Not in the plan:** three hook kinds (`run`, `judge`, `tell`), with LR
   reading a verdict out of a judge and acting on it. Kept under
   "Alternative, not in the plan", because the reasoning explains what the
   current direction gives up.
@@ -214,7 +214,7 @@ of that is irreversible or visible to other people.
 
 ### Outcome
 
-The skeleton is deterministic and the payload may be stochastic. VK decides
+The skeleton is deterministic and the payload may be stochastic. LR decides
 when a hook fires, keeps the counters and caps, and logs every firing. What
 happens in response is up to an agent. Two designs for that payload
 followed: the current direction below, and the `run`/`judge`/`tell`
@@ -228,22 +228,22 @@ as a gate script. The judgment happens once, up front, under review.
 
 ## Current direction: agentic loops
 
-A loop is a set of prompts that VK delivers to an agent at fixed moments,
+A loop is a set of prompts that LR delivers to an agent at fixed moments,
 for as long as the loop is attached to the card. The agent has tools that
-change the card and its loops, and it uses them as the prompt directs. VK
+change the card and its loops, and it uses them as the prompt directs. LR
 does not read a verdict out of the reply, and does not check the agent's
 actions against a declared list. The workflow is steered by prompt and
 context, and audited afterwards.
 
-This fits the models VK's users have. They subscribe to many providers, and
+This fits the models LR's users have. They subscribe to many providers, and
 nearly all of those offer text models that call tools. Models with
 constrained decision outputs exist (Jev is the well-known example) but we
 can't assume them. Models keep getting better at following a workflow from
-a prompt, so a design that relies on that improves without changes to VK.
+a prompt, so a design that relies on that improves without changes to LR.
 
 ### Who does what
 
-| VK (deterministic) | The agent (stochastic) |
+| LR (deterministic) | The agent (stochastic) |
 |---|---|
 | Decides *when* a hook fires: turn start, turn end, timer, and an optional gate script | Decides what the situation calls for |
 | Builds the prompt: the loop's text, template variables, the gate script's output | Does the work: runs tests, reviews, fixes |
@@ -252,11 +252,11 @@ a prompt, so a design that relies on that improves without changes to VK.
 
 ### Why this costs less than the verdict design suggested
 
-- **The tools are already there.** Every agent VK launches today can call
+- **The tools are already there.** Every agent LR launches today can call
   `update_task` (which moves the card), `create_task`, `delete_task` and
   `ask_user_question`. Loops add `loop_attach` and `loop_detach`. "Let the
   agent do what it wants" is the status quo plus two tools.
-- **Enforcement only ever covered VK's own state.** Card column and loop
+- **Enforcement only ever covered LR's own state.** Card column and loop
   tags are cheap to put back. The irreversible actions (`git push`,
   `gh pr merge`, deleting a branch) happen in the shell, which neither
   design controls. The verdict design guarded the reversible part.
@@ -270,23 +270,23 @@ a prompt, so a design that relies on that improves without changes to VK.
 
 ### Hooks and how each is delivered
 
-- **Turn start.** VK adds the loop's text to the message that starts the
+- **Turn start.** LR adds the loop's text to the message that starts the
   turn. No extra LLM call. This is standing instruction ("plan only, don't
   edit code"), and effectively a fourth, most specific prompt layer on top
   of those in `agent-prompts.md`, present only while the loop is attached.
-- **Turn end.** When the agent's run ends, VK sends the loop's text as a
+- **Turn end.** When the agent's run ends, LR sends the loop's text as a
   follow-up in the same session instead of finalizing the card. The slot
   already exists: it's where a queued operator message is picked up, just
   before `finalize_task` moves the card to In Review
   (`crates/local-deployment/src/container.rs`, the `should_finalize` block).
-- **Timer.** Every N minutes while attached. If the agent is idle, VK sends
+- **Timer.** Every N minutes while attached. If the agent is idle, LR sends
   a follow-up, which resumes the session. `scheduled_follow_up.rs` already
   does this. If the agent is mid-turn, see "Mechanics" below.
-- **Gate script (optional, on any hook).** A command VK runs first. It
+- **Gate script (optional, on any hook).** A command LR runs first. It
   decides whether the hook fires at all, and its output goes into the
   prompt. This is what makes frequent hooks affordable: `babysit-ci` polls
   with a script every few minutes and only wakes the agent when CI has
-  changed. It's also the hard check where one exists: VK runs the tests,
+  changed. It's also the hard check where one exists: LR runs the tests,
   and the agent is told the real result.
 - **Same session or new session.** By default a hook talks to the working
   agent, which is cheap and has the full context, but it's the agent
@@ -311,13 +311,13 @@ One tool surface for every agent, with no separate judge mode:
 an agent that swaps `plan` for `implement` mid-turn gets the new
 instructions at once.
 
-### What VK still controls
+### What LR still controls
 
 Not the workflow, only the mechanics that keep it bounded and visible:
 
 1. **Triggers and gates.** An LLM never decides when a hook fires.
 2. **Caps.** Each loop file sets a maximum number of firings per attachment.
-   At the cap VK detaches the loop, flags the card and finalizes it. A
+   At the cap LR detaches the loop, flags the card and finalizes it. A
    per-card budget across all loops catches two loops that keep re-attaching
    each other, since re-attaching would otherwise reset the count.
 3. **Operator priority.** A queued operator message goes before any hook.
@@ -327,14 +327,14 @@ Not the workflow, only the mechanics that keep it bounded and visible:
 
 ### Audit
 
-Every state change goes through the MCP server to the backend, so VK can
+Every state change goes through the MCP server to the backend, so LR can
 log it. Per card, in order:
 
 - loop attached or detached, and by whom (operator, or which session during
   which firing);
 - hook fired: which loop, which trigger, the gate script's output, the
   prompt as delivered;
-- VK-state tool calls made in the turn that followed (card moves, loop
+- LR-state tool calls made in the turn that followed (card moves, loop
   changes, tasks created);
 - cap reached.
 
@@ -348,7 +348,7 @@ Some deviations can be flagged without any LLM:
 These show on the card. The operator sees "tests-pass was detached with 3
 tests failing" without reading a transcript.
 
-Attribution needs VK to know which session made an MCP call. Agent
+Attribution needs LR to know which session made an MCP call. Agent
 processes already get `VK_SESSION_ID` in their environment
 (`container.rs`), but the MCP server identifies its caller by working
 directory and doesn't use it. Unverified: that every executor passes its
@@ -368,7 +368,7 @@ environment on to the MCP server it spawns.
    text under its own heading, in attachment order. One turn instead of N,
    and the agent reconciles them, which it is better placed to do than a
    precedence rule.
-3. **Hooks while the agent is running.** VK can't inject a message into a
+3. **Hooks while the agent is running.** LR can't inject a message into a
    running turn; a queued message waits for the turn to end. So a timer
    hook either waits until the agent is idle, or runs in a new session
    alongside the working agent. The second raises questions that aren't
@@ -380,11 +380,11 @@ environment on to the MCP server it spawns.
    when no hook is about to fire. It also must not overwrite a status the
    agent set itself during the turn.
 5. **Agents without working tools.** Eight of the nine executors read the
-   MCP server from their own config file, and VK can only detect a failed
+   MCP server from their own config file, and LR can only detect a failed
    server for Claude Code (`mcp-registration.md`). An agent without the
    tools can't detach anything. The loop runs to its cap and the audit
    shows "no tool calls". That's acceptable as a failure, but it should be
-   reported as "this agent has no VK tools", not left for the operator to
+   reported as "this agent has no LR tools", not left for the operator to
    work out.
 6. **Per-attachment state.** In the same session, the conversation is the
    state. A new session starts cold each time, so anything it needs (what
@@ -403,14 +403,14 @@ environment on to the MCP server it spawns.
   but the loop doesn't work. Loops may need to say which models they've
   been tried with.
 - **The prompts are the product.** Behaviour lives in prose that can only
-  be tested by sampling. VK should ship a small set of well-tried loops
+  be tested by sampling. LR should ship a small set of well-tried loops
   (`plan`, `implement`, `tests-pass`, `review`, `babysit-ci`) that users
   copy and edit.
 - **Every ungated turn-end hook costs a turn**, even when the answer is
   "yes, all fine".
 - **Injection is unguarded.** A hook that reads CI logs or review comments
   puts outside text in front of an agent that holds every tool. This is
-  true of VK agents today, and loops make it happen unattended.
+  true of LR agents today, and loops make it happen unattended.
 
 ### Sketch of a loop file
 
@@ -461,7 +461,7 @@ the audit log shows agents actually going wrong.
 ## Alternative, not in the plan: `run`, `judge` and `tell` hooks
 
 Set aside in favour of the direction above. Here a loop is built from three
-kinds of hook, VK reads a verdict out of each decision, and VK carries out
+kinds of hook, LR reads a verdict out of each decision, and LR carries out
 the actions itself from a list the loop declares.
 
 ### The three hook kinds
@@ -542,7 +542,7 @@ parsing perfect has solved the easier problem.
 5. **A decision model.** A model whose output is constrained by
    construction: special tokens that mean a boolean, a class or a number,
    plus a *calibrated* confidence. Jev is the best-known example. It can't
-   produce an unreadable verdict. **Not available to us:** VK's users bring
+   produce an unreadable verdict. **Not available to us:** LR's users bring
    their own providers, and almost all of those offer only text models.
    Listed to show what the other options are approximating.
 
@@ -556,7 +556,7 @@ cost. It works on top of any of the options.
 |---|---|---|---|---|
 | Readable verdict | usually | almost always | almost always; bad values rejected and retried in-session | when supported |
 | Effect on the judge's reasoning | format instruction competes with the task | none: free prose | none: reason in text, then act | risk of answer-first JSON unless `reason` is ordered first |
-| Works across VK executors | yes | yes | any executor with MCP (most of ours) | per executor, per config (see below) |
+| Works across LR executors | yes | yes | any executor with MCP (most of ours) | per executor, per config (see below) |
 | Extra cost | none | one small call | none | none |
 | Recovering from a bad answer | re-prompt in the same session | none needed | the tool's validation error *is* the re-prompt | depends on the CLI |
 | New failure introduced | regex misreads quoted text ("the earlier verdict was `done`") | a second stochastic layer; hedged prose ("mostly done, but…") gets forced into a class | judge ends its turn without calling the tool; calls it twice; calls it before investigating | silently unavailable |
@@ -595,7 +595,7 @@ Notes:
 - **Option 3 fits how the agents are trained.** Coding agents call tools
   constantly, and tool arguments are validated against a schema by the MCP
   layer. An invalid enum value comes back as an error in the judge's own
-  session, so it corrects itself with its context intact. VK already ships an
+  session, so it corrects itself with its context intact. LR already ships an
   MCP server to its agents, and the rules above already give the
   *working* agent a `loop_signal` tool. Decisions from judges and signals
   from agents would then use the same mechanism.
@@ -720,7 +720,7 @@ tools it may use.
 
 ### How a judge would have run
 
-1. The judge is a fresh agent session. Its VK MCP server runs in judge mode
+1. The judge is a fresh agent session. Its LR MCP server runs in judge mode
    with a run ID, and exposes one tool per verdict (generated for this run)
    plus read-only context tools.
 2. The tool records; the engine acts after the session exits.

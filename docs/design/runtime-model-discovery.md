@@ -24,10 +24,10 @@ profile variant per (model × effort) pair:
 
 That list goes stale every few weeks and is maintained by running agent skills
 (`.cursor/skills/update-{claude-code,cursor-agent,opencode}-models`) against the repo
-and shipping a new VK release. Users on an older VK cannot select a model that their
+and shipping a new LR release. Users on an older LR cannot select a model that their
 locally-installed agent already supports.
 
-Goal: **discover the model list from the installed agents at runtime**, once per VK
+Goal: **discover the model list from the installed agents at runtime**, once per LR
 launch, and fall back to the bundled static list when discovery isn't possible.
 
 ## Key constraint discovered while surveying
@@ -37,7 +37,7 @@ Model discovery is *not* uniform across agents. Verified on this machine:
 | Agent | Discovery mechanism | Verified |
 |---|---|---|
 | `CODEX` | `codex app-server` JSON-RPC method **`model/list`** (v2 API). Returns `{id, model, displayName, description, supportedReasoningEfforts[], defaultReasoningEffort, isDefault}` per model | ✅ ran it live against pinned `@openai/codex@0.86.0`, and again against `0.180.0` (December 2026; see `codex-app-server.md`) |
-| `OPENCODE` | `opencode models` → `provider/model` lines. Richer: the local server VK already spawns (`opencode serve`) exposes `GET /provider`, which returns display names **and** context windows — VK already parses this in `executors/opencode/models.rs` | ✅ `opencode models` works |
+| `OPENCODE` | `opencode models` → `provider/model` lines. Richer: the local server LR already spawns (`opencode serve`) exposes `GET /provider`, which returns display names **and** context windows — LR already parses this in `executors/opencode/models.rs` | ✅ `opencode models` works |
 | `CLAUDE_CODE` | **No** `--list-models` / `models` subcommand exists. `--model` accepts an alias (`fable`, `opus`, `sonnet`) or a full ID, passed straight through to the API with no client-side allow-list | ✅ confirmed via `claude --help` |
 | `CURSOR_AGENT` | `cursor-agent --list-models` — **requires authentication**. Format is `id - Human Label` under an `Available models` header | ✅ verified both ways: logged out it replies `Error: Authentication required. Run 'agent login'...` and **still exits zero**, so the exit status can't be used to detect it; logged in it returns 256 models |
 | `DROID`, `GEMINI`, `QWEN_CODE`, `AMP`, `COPILOT` | none investigated — **explicitly out of scope**, these stay frozen on their static lists | — |
@@ -45,9 +45,9 @@ Model discovery is *not* uniform across agents. Verified on this machine:
 So the design must treat discovery as an **optional, per-agent capability with a
 static fallback**, not as a uniform replacement for `default_profiles.json`.
 
-### Codex is the best case, and it reuses plumbing VK already has
+### Codex is the best case, and it reuses plumbing LR already has
 
-`codex app-server` is already how VK drives Codex (`executors/codex.rs:287` spawns it;
+`codex app-server` is already how LR drives Codex (`executors/codex.rs:287` spawns it;
 `executors/codex/jsonrpc.rs` holds the `JsonRpcPeer`). Adding discovery means one extra
 request on a short-lived connection — no new transport, no output parsing.
 
@@ -70,14 +70,14 @@ Two things worth noting:
   means an unauthenticated probe returns a *stale-ish* list, and the result should be
   re-probed after login rather than cached as authoritative.
 - When authenticated it refreshes from `chatgpt.com/backend-api/codex/models`, i.e. the
-  list is genuinely live and will pick up new models without a VK release. This is
+  list is genuinely live and will pick up new models without a LR release. This is
   exactly the property we're after.
 - The response is paginated (`limit` / `cursor` / `nextCursor`) — follow the cursor.
 
 ### Claude Code specifically
 
 Claude Code has no `--list-models` subcommand, but it does answer a `list_models`
-control request on the stream-json channel VK already uses to drive a session. Its
+control request on the stream-json channel LR already uses to drive a session. Its
 options are, in preference order:
 
 1. A `list_models` control request against the pinned CLI. Returns the *selectable*
@@ -248,9 +248,9 @@ and hide the "delete" affordance on them.
 
 ### 5. Startup mechanics
 
-In `ExecutorConfigs::load()` the discovery pass must **not** block VK startup:
+In `ExecutorConfigs::load()` the discovery pass must **not** block LR startup:
 
-1. Load bundled defaults + user overrides synchronously, exactly as today. VK is usable
+1. Load bundled defaults + user overrides synchronously, exactly as today. LR is usable
    immediately with the static list.
 2. Spawn a background task that, for each agent whose `get_availability_info()` is not
    `NotFound`, calls `discover_models()` with a per-agent timeout (~8s), all in parallel.
@@ -258,7 +258,7 @@ In `ExecutorConfigs::load()` the discovery pass must **not** block VK startup:
    doesn't have.
 3. On completion, take the write lock on `EXECUTOR_PROFILES_CACHE`, merge, and update
    `DISCOVERED_VARIANTS`.
-4. Notify the frontend so open selectors refresh (VK already has an SSE/msg-store path
+4. Notify the frontend so open selectors refresh (LR already has an SSE/msg-store path
    for config; otherwise a simple refetch on the existing profiles query).
 
 ### 6. Disk cache
@@ -302,7 +302,7 @@ would re-introduce exactly the hand-maintained staleness this whole design remov
 
 Add `POST /config/agents/refresh-models` and a "Refresh models" button in agent
 settings that forces a re-probe ignoring the TTL. This is the escape hatch for "a model
-launched an hour ago and I don't want to restart VK".
+launched an hour ago and I don't want to restart LR".
 
 ## What this replaces
 
@@ -345,7 +345,7 @@ Deviations from the proposal above, all discovered during implementation:
   (`gpt-5.1-codex-mini` offers only medium/high). The trait therefore has two hooks:
   `discover_models` returns metadata, and `config_for_model(model, effort)` lets each
   executor map a (model, effort) pair onto a concrete config — or reject it. Codex
-  rejects `none`/`minimal`, which exist in the protocol enum but not in VK's config type.
+  rejects `none`/`minimal`, which exist in the protocol enum but not in LR's config type.
 - **Auth state is part of the cache key condition**, resolving the open question below in
   the affirmative. `ModelDiscovery { models, authenticated }`; unauthenticated results
   are used but never cached, so logging in re-probes instead of serving a day-old
@@ -369,7 +369,7 @@ Deviations from the proposal above, all discovered during implementation:
   CLI. It deliberately does *not* reuse `build_command_builder`: the session flags
   (`--permission-prompt-tool`, `--permission-mode`, `--model`) are irrelevant to a
   catalogue query, and `--model` would be circular. `--no-session-persistence` keeps
-  the probe from leaving a transcript behind on every VK startup. The probe carries its
+  the probe from leaving a transcript behind on every LR startup. The probe carries its
   own timeout, smaller than the outer per-agent budget, so a hang still leaves room for
   the REST fallback instead of consuming the whole slot.
 
@@ -398,7 +398,7 @@ the models file and applies it. Discovery runs only when you ask, from
 The reasoning: an automatic pass means the model list changes under you at launch, with
 no record of what changed and nothing to revert to. Making it explicit turns the file
 into something you can read, diff, and keep in version control — the same property the
-rest of VK's config has. The cost is accepting that a newly released model does not
+rest of LR's config has. The cost is accepting that a newly released model does not
 appear until you ask for it, which is the intended trade.
 
 ### The flow
@@ -510,13 +510,13 @@ edited:
 Delete the relevant file to fall back to the bundled list; rename a timestamped backup
 over it to revert to an earlier one.
 
-**Direct inspection**, bypassing VK's startup entirely:
+**Direct inspection**, bypassing LR's startup entirely:
 
 ```bash
 # Catalogue plus the full variant expansion, against the pinned CLI
 cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
 
-# Raw protocol, no VK at all
+# Raw protocol, no LR at all
 echo '{"type":"control_request","request_id":"r1","request":{"subtype":"list_models"}}' \
   | npx -y @anthropic-ai/claude-code@2.1.311 -p --input-format stream-json \
       --output-format stream-json --verbose --no-session-persistence
@@ -563,7 +563,7 @@ skipped and counted", with a `warn` naming how many were dropped.
 
 ### `expand_variants` is the choke point
 
-Every agent's parser feeds into it, so the invariants that protect the rest of VK are
+Every agent's parser feeds into it, so the invariants that protect the rest of LR are
 enforced there once rather than in each parser:
 
 | Guard | Why |
@@ -577,7 +577,7 @@ enforced there once rather than in each parser:
 Claude Code additionally filters effort levels to the set its own
 `CLAUDE_CODE_EFFORT_LEVEL` validator accepts. The catalogue and the validator are
 separate code paths in the CLI; passing a level the validator rejects would silently run
-at the default effort while VK's UI claimed otherwise.
+at the default effort while LR's UI claimed otherwise.
 
 ### The shape of the tests
 

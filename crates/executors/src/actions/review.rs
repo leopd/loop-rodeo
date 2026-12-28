@@ -70,10 +70,10 @@ impl Executable for ReviewRequest {
         agent.use_approvals(approvals.clone());
 
         // Agents without a question channel of their own reach the user through
-        // VK's MCP tool, which has to be registered in their config before they
+        // LR's MCP tool, which has to be registered in their config before they
         // start. Best-effort: a failure here only means the agent cannot ask
         // questions, which must not stop the run.
-        if let Err(err) = crate::mcp_config::ensure_vk_server_registered(&agent).await {
+        if let Err(err) = crate::mcp_config::ensure_lr_server_registered(&agent).await {
             tracing::warn!(
                 error = %err,
                 "Could not register the Loop Rodeo MCP server; the agent will not be able to ask questions."

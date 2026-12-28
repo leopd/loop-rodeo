@@ -506,7 +506,7 @@
         "discard": "Discard",
         "save": "Save Instructions"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Loop Rodeo system prompt",
         "helper": "Given to every agent on every project. The default describes Loop Rodeo's own tools; once you edit it you keep your text and no longer receive changes to the default. Leave it empty to give agents no Loop Rodeo instructions."
       },

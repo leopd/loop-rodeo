@@ -25,19 +25,19 @@ import { compareProfileKeys } from '@/utils/executor';
 import {
   type AgentPrompts,
   agentPromptsForSaving,
-  vkPromptForEditing,
-  vkPromptForSaving,
+  lrPromptForEditing,
+  lrPromptForSaving,
 } from '@/utils/agentInstructions';
-import { DEFAULT_VK_SYSTEM_PROMPT } from 'shared/types';
+import { DEFAULT_LR_SYSTEM_PROMPT } from 'shared/types';
 import { PromptEditor } from './PromptEditor';
 
 interface Draft {
-  vk: string;
+  lr: string;
   agents: AgentPrompts;
 }
 
 /**
- * The global standing instructions: the VK system prompt, and one prompt per
+ * The global standing instructions: the LR system prompt, and one prompt per
  * agent that every variant of that agent shares. The project prompt lives in
  * project settings.
  */
@@ -48,7 +48,7 @@ export function AgentInstructionsCard() {
   const saved = useMemo<Draft | null>(
     () =>
       config && {
-        vk: vkPromptForEditing(config.vk_system_prompt),
+        lr: lrPromptForEditing(config.vk_system_prompt),
         agents: config.agent_prompts ?? {},
       },
     [config]
@@ -81,7 +81,7 @@ export function AgentInstructionsCard() {
     setSaving(true);
     setResult(null);
     const ok = await updateAndSaveConfig({
-      vk_system_prompt: vkPromptForSaving(draft.vk),
+      vk_system_prompt: lrPromptForSaving(draft.lr),
       agent_prompts: agentPromptsForSaving(draft.agents),
     });
     setSaving(false);
@@ -107,12 +107,12 @@ export function AgentInstructionsCard() {
         )}
 
         <PromptEditor
-          id="vk-system-prompt"
-          label={t('settings.prompts.vkSystemPrompt.label')}
-          helper={t('settings.prompts.vkSystemPrompt.helper')}
-          value={draft.vk}
-          defaultValue={DEFAULT_VK_SYSTEM_PROMPT}
-          onChange={(vk) => setEdits({ ...draft, vk })}
+          id="lr-system-prompt"
+          label={t('settings.prompts.lrSystemPrompt.label')}
+          helper={t('settings.prompts.lrSystemPrompt.helper')}
+          value={draft.lr}
+          defaultValue={DEFAULT_LR_SYSTEM_PROMPT}
+          onChange={(lr) => setEdits({ ...draft, lr })}
           rows={10}
         />
 

@@ -577,7 +577,7 @@ mod tests {
     async fn rows_re_read_from_the_update_hook_see_the_committed_order() {
         use std::sync::{Arc, Mutex};
 
-        let path = std::env::temp_dir().join(format!("vk-reorder-{}.sqlite", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("lr-reorder-{}.sqlite", Uuid::new_v4()));
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(true)

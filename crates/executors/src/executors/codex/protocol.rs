@@ -1,8 +1,8 @@
-//! The slice of the Codex app-server protocol (v2) that VK uses.
+//! The slice of the Codex app-server protocol (v2) that LR uses.
 //!
-//! VK used to depend on OpenAI's `codex-*` crates for these types, which pulled
-//! a whole agent runtime into the build and tied VK to one Codex release. The
-//! wire format is plain JSON-RPC over stdio, so VK defines only the messages it
+//! LR used to depend on OpenAI's `codex-*` crates for these types, which pulled
+//! a whole agent runtime into the build and tied LR to one Codex release. The
+//! wire format is plain JSON-RPC over stdio, so LR defines only the messages it
 //! sends and reads, and reads them leniently: unknown fields are ignored and
 //! unknown item types become [`ThreadItem::Unknown`]. `codex app-server
 //! generate-ts` prints the full protocol for the pinned CLI version.
@@ -68,7 +68,7 @@ pub enum JSONRPCMessage {
     Notification(JSONRPCNotification),
 }
 
-/// JSON-RPC "method not found", for server requests VK does not handle.
+/// JSON-RPC "method not found", for server requests LR does not handle.
 pub const METHOD_NOT_FOUND: i64 = -32601;
 
 // --- Client requests -------------------------------------------------------
@@ -310,7 +310,7 @@ pub enum McpAuthStatus {
     Unknown,
 }
 
-// --- Server requests (Codex asks VK) ---------------------------------------
+// --- Server requests (Codex asks LR) ---------------------------------------
 
 pub mod server_request {
     /// Codex wants to run a command.
@@ -576,7 +576,7 @@ pub enum ThreadItem {
     },
     #[serde(rename_all = "camelCase")]
     ContextCompaction { id: String },
-    /// Item types VK does not show (user messages, sub-agents, hooks, …).
+    /// Item types LR does not show (user messages, sub-agents, hooks, …).
     #[serde(other)]
     Unknown,
 }

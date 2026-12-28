@@ -83,8 +83,8 @@ pub struct Config {
     pub commit_reminder_prompt: Option<String>,
     #[serde(default)]
     pub send_message_shortcut: SendMessageShortcut,
-    /// Instructions given to every agent. `None` means VK's built-in default,
-    /// `DEFAULT_VK_SYSTEM_PROMPT`; an empty string turns them off.
+    /// Instructions given to every agent. `None` means LR's built-in default,
+    /// `DEFAULT_LR_SYSTEM_PROMPT`; an empty string turns them off.
     #[serde(default)]
     pub vk_system_prompt: Option<String>,
     /// Instructions for one agent, shared by all of its variants.

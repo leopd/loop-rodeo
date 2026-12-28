@@ -5,15 +5,15 @@ import { test, expect } from '../support/fixtures';
 // project navbar loses its IDE button.
 test('turning off "Use an editor" hides the IDE button', async ({
   page,
-  vk,
+  lr,
 }, testInfo) => {
-  const project = await vk.createProject('editor-toggle');
+  const project = await lr.createProject('editor-toggle');
   const ideButton = page.getByRole('button', { name: /^Open in / });
 
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
   await expect(ideButton).toBeVisible();
 
-  await page.goto(`${vk.url}/settings/general`);
+  await page.goto(`${lr.url}/settings/general`);
   const useEditor = page.getByRole('checkbox', { name: 'Use an editor' });
   await expect(useEditor).toBeChecked();
   await expect(page.getByText('Editor Type')).toBeVisible();
@@ -35,7 +35,7 @@ test('turning off "Use an editor" hides the IDE button', async ({
     fullPage: true,
   });
 
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
   await expect(
     page.getByRole('button', { name: 'Create new task' })
   ).toBeVisible();

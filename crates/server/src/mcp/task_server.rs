@@ -654,9 +654,11 @@ impl TaskServer {
             for name in WORKSPACE_TOOLS {
                 self.tool_router.map.remove(*name);
             }
-            tracing::debug!("VK context not available, workspace tools will not be registered");
+            tracing::debug!(
+                "Loop Rodeo context not available, workspace tools will not be registered"
+            );
         } else {
-            tracing::info!("VK context loaded, workspace tools available");
+            tracing::info!("Loop Rodeo context loaded, workspace tools available");
         }
 
         self.context = context;
@@ -673,7 +675,11 @@ impl TaskServer {
         self.fetch_context(std::time::Duration::from_secs(5))
             .await
             .ok_or_else(|| {
-                Self::err("Could not load the current workspace context from VK", None).unwrap()
+                Self::err(
+                    "Could not load the current workspace context from Loop Rodeo",
+                    None,
+                )
+                .unwrap()
             })
     }
 
@@ -806,25 +812,28 @@ impl TaskServer {
         &self,
         rb: reqwest::RequestBuilder,
     ) -> Result<T, CallToolResult> {
-        let resp = rb
-            .send()
-            .await
-            .map_err(|e| Self::err("Failed to connect to VK API", Some(&e.to_string())).unwrap())?;
+        let resp = rb.send().await.map_err(|e| {
+            Self::err("Failed to connect to Loop Rodeo API", Some(&e.to_string())).unwrap()
+        })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
             let detail = api_error_detail(&body);
-            tracing::error!(%status, %detail, "VK API returned non-success status");
+            tracing::error!(%status, %detail, "Loop Rodeo API returned non-success status");
             return Err(Self::err(
-                format!("VK API returned error status: {status}"),
+                format!("Loop Rodeo API returned error status: {status}"),
                 Some(detail),
             )
             .unwrap());
         }
 
         let api_response = resp.json::<ApiResponseEnvelope<T>>().await.map_err(|e| {
-            Self::err("Failed to parse VK API response", Some(&e.to_string())).unwrap()
+            Self::err(
+                "Failed to parse Loop Rodeo API response",
+                Some(&e.to_string()),
+            )
+            .unwrap()
         })?;
 
         if !api_response.success {
@@ -832,29 +841,28 @@ impl TaskServer {
                 .message
                 .or_else(|| api_response.error_data.map(|d| d.to_string()))
                 .unwrap_or_else(|| "Unknown error".to_string());
-            tracing::error!(error = %msg, "VK API returned success=false");
-            return Err(Self::err("VK API returned error", Some(&msg)).unwrap());
+            tracing::error!(error = %msg, "Loop Rodeo API returned success=false");
+            return Err(Self::err("Loop Rodeo API returned error", Some(&msg)).unwrap());
         }
 
         api_response
             .data
-            .ok_or_else(|| Self::err("VK API response missing data field", None).unwrap())
+            .ok_or_else(|| Self::err("Loop Rodeo API response missing data field", None).unwrap())
     }
 
     #[allow(clippy::result_large_err)]
     async fn send_empty_json(&self, rb: reqwest::RequestBuilder) -> Result<(), CallToolResult> {
-        let resp = rb
-            .send()
-            .await
-            .map_err(|e| Self::err("Failed to connect to VK API", Some(&e.to_string())).unwrap())?;
+        let resp = rb.send().await.map_err(|e| {
+            Self::err("Failed to connect to Loop Rodeo API", Some(&e.to_string())).unwrap()
+        })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
             let detail = api_error_detail(&body);
-            tracing::error!(%status, %detail, "VK API returned non-success status");
+            tracing::error!(%status, %detail, "Loop Rodeo API returned non-success status");
             return Err(Self::err(
-                format!("VK API returned error status: {status}"),
+                format!("Loop Rodeo API returned error status: {status}"),
                 Some(detail),
             )
             .unwrap());
@@ -867,13 +875,17 @@ impl TaskServer {
         }
 
         let api_response = resp.json::<EmptyApiResponse>().await.map_err(|e| {
-            Self::err("Failed to parse VK API response", Some(&e.to_string())).unwrap()
+            Self::err(
+                "Failed to parse Loop Rodeo API response",
+                Some(&e.to_string()),
+            )
+            .unwrap()
         })?;
 
         if !api_response.success {
             let msg = api_response.message.as_deref().unwrap_or("Unknown error");
-            tracing::error!(error = %msg, "VK API returned success=false");
-            return Err(Self::err("VK API returned error", Some(msg)).unwrap());
+            tracing::error!(error = %msg, "Loop Rodeo API returned success=false");
+            return Err(Self::err("Loop Rodeo API returned error", Some(msg)).unwrap());
         }
 
         Ok(())
@@ -1430,7 +1442,7 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
-        description = "Get VK's git status for this workspace, per repo: commits ahead of/behind the target branch, uncommitted and untracked file counts, rebase/conflict state, and merges or pull requests VK knows about. This is the status the user sees in the VK UI."
+        description = "Get Loop Rodeo's git status for this workspace, per repo: commits ahead of/behind the target branch, uncommitted and untracked file counts, rebase/conflict state, and merges or pull requests Loop Rodeo knows about. This is the status the user sees in the Loop Rodeo UI."
     )]
     async fn get_branch_status(
         &self,
@@ -1514,7 +1526,7 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
-        description = "Change the target branch VK uses for this workspace: the branch the user's diff view compares against, and that merges and PRs go into. Does not touch the worktree or rebase anything. The VK UI follows the change within a few seconds."
+        description = "Change the target branch Loop Rodeo uses for this workspace: the branch the user's diff view compares against, and that merges and PRs go into. Does not touch the worktree or rebase anything. The Loop Rodeo UI follows the change within a few seconds."
     )]
     async fn set_target_branch(
         &self,
@@ -1578,7 +1590,7 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
-        description = "Rename this workspace's git branch, in every repo of the workspace, and record the new name in VK. Use this instead of `git branch -m`, which VK would not know about. Refused while a pull request is open for the branch."
+        description = "Rename this workspace's git branch, in every repo of the workspace, and record the new name in Loop Rodeo. Use this instead of `git branch -m`, which Loop Rodeo would not know about. Refused while a pull request is open for the branch."
     )]
     async fn rename_branch(
         &self,
@@ -1607,7 +1619,7 @@ Prefer this over writing a question in your reply and ending your turn, which no
     }
 
     #[tool(
-        description = "Show the code diff exactly as the user sees it in VK's diff view: per repo, the worktree (including uncommitted and untracked changes) against the merge-base with the target branch. Returns each changed file with its line counts and a unified patch. Patches are capped by `max_bytes`; omitted ones can be fetched with `paths`."
+        description = "Show the code diff exactly as the user sees it in Loop Rodeo's diff view: per repo, the worktree (including uncommitted and untracked changes) against the merge-base with the target branch. Returns each changed file with its line counts and a unified patch. Patches are capped by `max_bytes`; omitted ones can be fetched with `paths`."
     )]
     async fn get_diff(
         &self,

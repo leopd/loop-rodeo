@@ -227,7 +227,7 @@ pub(super) struct PermissionToolInfo {
     pub(super) call_id: String,
 }
 
-/// Parse OpenCode's question payload into VK question specs.
+/// Parse OpenCode's question payload into LR question specs.
 ///
 /// Accepts either the `question.asked` `questions` array or a tool input object
 /// shaped `{ "questions": [ ... ] }`. `multiple` maps to `multi_select`.

@@ -800,7 +800,7 @@ struct EditInput {
 
 #[cfg(test)]
 mod tests {
-    //! Fixtures are the `AcpEvent` JSON lines VK's ACP harness writes to the
+    //! Fixtures are the `AcpEvent` JSON lines LR's ACP harness writes to the
     //! log for Gemini, Qwen and Copilot (see `acp/harness.rs`). They are
     //! synthetic, built from the `agent_client_protocol` serde shapes; tool
     //! ids follow Gemini's `<tool_name>-<timestamp>` convention.

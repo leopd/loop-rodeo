@@ -6,10 +6,10 @@ MODE="${1:-release}"
 
 case "$MODE" in
   dev)
-    tmux new-session -A -s vk "cd '$REPO_ROOT' && make dev-server; exec bash"
+    tmux new-session -A -s lr "cd '$REPO_ROOT' && make dev-server; exec bash"
     ;;
   release)
-    tmux new-session -A -s vk "cd '$REPO_ROOT' && make release-server; exec bash"
+    tmux new-session -A -s lr "cd '$REPO_ROOT' && make release-server; exec bash"
     ;;
   *)
     echo "Usage: $0 [dev|release]  (default: release)"

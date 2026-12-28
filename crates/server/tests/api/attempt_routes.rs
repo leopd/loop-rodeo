@@ -831,7 +831,7 @@ async fn open_editor_uses_the_configured_editor() {
     // A command that isn't installed.
     set_editor(json!({
         "editor_type": "CUSTOM",
-        "custom_command": "vk-no-such-editor",
+        "custom_command": "lr-no-such-editor",
         "remote_ssh_host": null,
         "remote_ssh_user": null,
     }))
@@ -848,7 +848,7 @@ async fn open_editor_uses_the_configured_editor() {
         resp["message"]
             .as_str()
             .unwrap()
-            .contains("vk-no-such-editor"),
+            .contains("lr-no-such-editor"),
         "{resp}"
     );
 

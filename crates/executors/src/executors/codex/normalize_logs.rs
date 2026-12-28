@@ -1,7 +1,7 @@
 //! Turns the Codex app-server's v2 notifications (`item/*`, `turn/*`) into
-//! VK conversation entries.
+//! LR conversation entries.
 //!
-//! The log holds the JSON lines Codex writes, plus lines VK writes itself:
+//! The log holds the JSON lines Codex writes, plus lines LR writes itself:
 //! [`Error`], [`Approval`] and [`StaticReply`]. Entries are keyed by Codex's
 //! item id: an item is created on `item/started`, grows with its deltas and is
 //! settled on `item/completed`.
@@ -876,7 +876,7 @@ fn mcp_result(result: McpToolCallResult) -> ToolResult {
     }
 }
 
-/// A reply VK produces itself, without Codex (e.g. `/status`).
+/// A reply LR produces itself, without Codex (e.g. `/status`).
 #[derive(Serialize, Deserialize, Debug)]
 pub enum StaticReply {
     Message { message: String },
@@ -1026,7 +1026,7 @@ impl ToNormalizedEntryOpt for Approval {
 
 #[cfg(test)]
 mod tests {
-    //! `fixtures/*.jsonl` are real Codex 0.180 app-server sessions (VK's own
+    //! `fixtures/*.jsonl` are real Codex 0.180 app-server sessions (LR's own
     //! requests removed, paths and account details scrubbed). The synthetic
     //! lines below follow the same shapes for what those runs did not cover.
 
@@ -1425,7 +1425,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reviews_compaction_vk_lines_and_unknown_items() {
+    async fn reviews_compaction_lr_lines_and_unknown_items() {
         let run = run(&[
             completed(json!({ "type": "agentMessage", "id": "m", "text": "No issues found." })),
             // The same review again, as Codex 0.180 sends it: not repeated.

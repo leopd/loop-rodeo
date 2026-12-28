@@ -37,11 +37,11 @@ server is pointed into it with:
 - `VK_TEMP_DIR`: worktrees (`utils::path::get_vibe_kanban_temp_dir`)
 - `VK_CACHE_DIR`: image cache (`utils::cache_dir`)
 - `HOME` / `XDG_*`: anything an agent or git would read from home
-- `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under VK**, where the
+- `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under LR**, where the
   shell inherits `BACKEND_PORT` set to the user's live server port.
 - No `DBUS_SESSION_BUS_ADDRESS` / `DISPLAY`: otherwise a finished run pops a real
   desktop notification.
-- `VK_*` variables of the agent running the tests are removed.
+- `LR_*` variables of the agent running the tests are removed.
 
 The starting `config.json` is the server's own default (a throwaway server
 writes it once per run), with onboarding done and sounds and
@@ -59,7 +59,7 @@ change is the new file and merges stay predictable.
 
 - `VK_QA_MOCK_LINE_DELAY_SECS` sets the gap between log lines (default 1 s).
   The harnesses set 0; a test that needs to watch output stream in sets it
-  higher (`test.use({ vkEnv: … })` in Playwright, `TestServer::start_with` in
+  higher (`test.use({ lrEnv: … })` in Playwright, `TestServer::start_with` in
   Rust).
 - A prompt containing `[qa-mock:ask]` makes the mock call the MCP server's
   `ask_user_question` tool first and then go quiet for
@@ -88,11 +88,11 @@ sandbox and point `VK_ASSET_DIR` at the copy.
 
 `e2e/` is its own pnpm workspace package (Playwright 1.65.1, Chromium only).
 
-- `support/server.ts`: `VkServer` starts and stops the sandboxed server, and
+- `support/server.ts`: `LrServer` starts and stops the sandboxed server, and
   has API helpers (`createProject`, `createTask`, `startAttempt`, `followUp`,
   `waitForIdle`, `git`).
-- `support/fixtures.ts`: the `vk` fixture, one server per test; its log is
-  attached to the report when a test fails. `vkEnv` passes extra environment.
+- `support/fixtures.ts`: the `lr` fixture, one server per test; its log is
+  attached to the report when a test fails. `lrEnv` passes extra environment.
 - Two projects: `desktop` (1440×900) and `phone` (390×844, touch, mobile).
   `phone.spec.ts` runs only on `phone`. It is Chromium emulating a phone, not
   Safari, so the iOS keyboard notes in `phone-layout.md` still need a device.

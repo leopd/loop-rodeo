@@ -1,6 +1,6 @@
-//! Standing instructions VK gives coding agents on top of the task prompt.
+//! Standing instructions LR gives coding agents on top of the task prompt.
 //!
-//! Three layers, each optional and each user-editable: the VK system prompt
+//! Three layers, each optional and each user-editable: the LR system prompt
 //! (global, with a built-in default), the project prompt, and the agent prompt
 //! (one per agent, shared by all of its variants). They are combined, in that
 //! order, under headings so the agent can tell them apart, and `{{variables}}`
@@ -15,17 +15,17 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-/// The VK system prompt used until the user edits it. Describes VK's own
+/// The LR system prompt used until the user edits it. Describes LR's own
 /// tools, so it changes along with them; a user who has edited the prompt
 /// keeps their text and stops receiving changes to this default.
-pub const DEFAULT_VK_SYSTEM_PROMPT: &str = "\
+pub const DEFAULT_LR_SYSTEM_PROMPT: &str = "\
 You are working on a task in Loop Rodeo, a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.
 
 If you have the vibe_kanban MCP tools:
 - Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.
 - When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.
 
-To point the user at a file worth reading in a browser (a Markdown write-up, an HTML report, an image), link it by its path, e.g. `[the report](docs/report.md)`: VK opens it from your working copy in a new tab, with Markdown rendered.";
+To point the user at a file worth reading in a browser (a Markdown write-up, an HTML report, an image), link it by its path, e.g. `[the report](docs/report.md)`: Loop Rodeo opens it from your working copy in a new tab, with Markdown rendered.";
 
 /// A `{{name}}` placeholder that can be used in any of the prompts.
 #[derive(Debug, Clone, Copy, Serialize, TS)]
@@ -38,11 +38,11 @@ pub struct PromptVariable {
 pub const PROMPT_VARIABLES: &[PromptVariable] = &[
     PromptVariable {
         name: "project_name",
-        description: "Name of the VK project",
+        description: "Name of the Loop Rodeo project",
     },
     PromptVariable {
         name: "project_id",
-        description: "ID of the VK project",
+        description: "ID of the Loop Rodeo project",
     },
     PromptVariable {
         name: "task_title",
@@ -151,7 +151,7 @@ pub fn substitute_variables(text: &str, ctx: &PromptContext) -> String {
 /// The user's settings for one run, before variables are filled in.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PromptLayers<'a> {
-    /// The VK system prompt as configured: `None` means the default.
+    /// The LR system prompt as configured: `None` means the default.
     pub vk_system_prompt: Option<&'a str>,
     pub project_prompt: Option<&'a str>,
     pub agent_prompt: Option<&'a str>,
@@ -160,9 +160,9 @@ pub struct PromptLayers<'a> {
 /// Combine the layers into the text given to the agent, or `None` if every
 /// layer is empty.
 pub fn compose_system_prompt(layers: PromptLayers<'_>, ctx: &PromptContext) -> Option<String> {
-    let vk = layers.vk_system_prompt.unwrap_or(DEFAULT_VK_SYSTEM_PROMPT);
+    let lr = layers.vk_system_prompt.unwrap_or(DEFAULT_LR_SYSTEM_PROMPT);
     let sections: Vec<String> = [
-        ("Loop Rodeo instructions", Some(vk)),
+        ("Loop Rodeo instructions", Some(lr)),
         ("Project instructions", layers.project_prompt),
         ("Agent instructions", layers.agent_prompt),
     ]
@@ -291,7 +291,7 @@ mod tests {
 
     fn ctx() -> PromptContext {
         PromptContext {
-            project_name: "VK".into(),
+            project_name: "LR".into(),
             project_id: "p-1".into(),
             task_title: "Fix it".into(),
             task_id: "t-1".into(),
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(
             composed.as_deref(),
             Some(
-                "# Loop Rodeo instructions\n\nGlobal for VK\n\n\
+                "# Loop Rodeo instructions\n\nGlobal for LR\n\n\
                  # Project instructions\n\nUse pnpm\n\n\
                  # Agent instructions\n\nBe brief"
             )
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn unset_vk_prompt_means_the_default_and_empty_means_none() {
+    fn unset_lr_prompt_means_the_default_and_empty_means_none() {
         let default = compose_system_prompt(PromptLayers::default(), &ctx()).unwrap();
         assert!(default.contains("set_status_summary"));
 

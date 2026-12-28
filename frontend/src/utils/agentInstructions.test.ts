@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_VK_SYSTEM_PROMPT } from 'shared/types';
+import { DEFAULT_LR_SYSTEM_PROMPT } from 'shared/types';
 import {
   agentPromptsForSaving,
-  vkPromptForEditing,
-  vkPromptForSaving,
+  lrPromptForEditing,
+  lrPromptForSaving,
 } from './agentInstructions';
 
-describe('VK system prompt', () => {
+describe('LR system prompt', () => {
   it('edits the default when none is saved', () => {
-    expect(vkPromptForEditing(null)).toBe(DEFAULT_VK_SYSTEM_PROMPT);
-    expect(vkPromptForEditing('Mine')).toBe('Mine');
-    expect(vkPromptForEditing('')).toBe('');
+    expect(lrPromptForEditing(null)).toBe(DEFAULT_LR_SYSTEM_PROMPT);
+    expect(lrPromptForEditing('Mine')).toBe('Mine');
+    expect(lrPromptForEditing('')).toBe('');
   });
 
   it('saves the default, even re-typed with trailing space, as unset', () => {
-    expect(vkPromptForSaving(DEFAULT_VK_SYSTEM_PROMPT)).toBeNull();
-    expect(vkPromptForSaving(`${DEFAULT_VK_SYSTEM_PROMPT}\n`)).toBeNull();
+    expect(lrPromptForSaving(DEFAULT_LR_SYSTEM_PROMPT)).toBeNull();
+    expect(lrPromptForSaving(`${DEFAULT_LR_SYSTEM_PROMPT}\n`)).toBeNull();
   });
 
   it('saves edits, and empty text to turn the instructions off', () => {
-    expect(vkPromptForSaving('Mine')).toBe('Mine');
-    expect(vkPromptForSaving('')).toBe('');
+    expect(lrPromptForSaving('Mine')).toBe('Mine');
+    expect(lrPromptForSaving('')).toBe('');
   });
 });
 

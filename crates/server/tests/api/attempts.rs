@@ -456,7 +456,7 @@ async fn inside_a_worktree_the_mcp_server_knows_its_task() {
     attempt.wait_until_in_review(&server, &fx).await;
     let checkout = attempt.checkout(&server, &fx).await;
 
-    // VK knows which task an agent works on from the directory it runs in.
+    // LR knows which task an agent works on from the directory it runs in.
     let (mut mcp, init) = McpClient::start(&server, &checkout);
     assert!(
         init["instructions"]
@@ -513,14 +513,14 @@ async fn the_workspace_terminal_runs_a_shell_in_the_checkout() {
     .await
     .expect("terminal ws connect");
     // `$((40+2))` so the echoed keystrokes alone can't satisfy the check.
-    let input = json!({ "type": "input", "data": BASE64.encode("echo vk-$((40+2)); pwd\n") });
+    let input = json!({ "type": "input", "data": BASE64.encode("echo lr-$((40+2)); pwd\n") });
     ws.send(Message::Text(input.to_string().into()))
         .await
         .unwrap();
 
     let mut output = String::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !(output.contains("vk-42") && output.contains(checkout.to_str().unwrap())) {
+    while !(output.contains("lr-42") && output.contains(checkout.to_str().unwrap())) {
         let msg = tokio::time::timeout_at(deadline, ws.next())
             .await
             .unwrap_or_else(|_| panic!("no shell output in time; got {output:?}"))

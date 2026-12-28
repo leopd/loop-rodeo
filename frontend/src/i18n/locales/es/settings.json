@@ -506,7 +506,7 @@
         "discard": "Descartar",
         "save": "Guardar instrucciones"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Prompt del sistema de Loop Rodeo",
         "helper": "Se da a todos los agentes en todos los proyectos. El texto predeterminado describe las herramientas de Loop Rodeo; si lo editas, se conserva tu texto y dejas de recibir los cambios del predeterminado. Déjalo vacío para no dar instrucciones de Loop Rodeo a los agentes."
       },

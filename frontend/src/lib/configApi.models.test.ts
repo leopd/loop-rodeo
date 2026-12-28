@@ -85,7 +85,7 @@ describe('configApi.applyDiscoveredModels', () => {
           total_removed: 0,
           total_unchanged: 0,
           is_noop: false,
-          backup_path: '/data/vk/models_cache.20261007T031451Z.json',
+          backup_path: '/data/lr/models_cache.20261007T031451Z.json',
         },
       })
     );
@@ -95,7 +95,7 @@ describe('configApi.applyDiscoveredModels', () => {
     // The backup path is what the UI tells the user to revert with, so it has
     // to survive the round trip.
     expect(result.backup_path).toBe(
-      '/data/vk/models_cache.20261007T031451Z.json'
+      '/data/lr/models_cache.20261007T031451Z.json'
     );
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/agents/models/apply');

@@ -2,25 +2,25 @@ import { test, expect } from '../support/fixtures';
 import path from 'node:path';
 import { writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import type { Project, VkServer } from '../support/server';
+import type { Project, LrServer } from '../support/server';
 
-async function finishedAttempt(vk: VkServer, title: string) {
-  const project = await vk.createProject('demo', { 'data.csv': 'a,b\n1,2\n' });
-  const task = await vk.createTask(project.id, title);
-  const attempt = await vk.startAttempt(project, task.id);
-  await vk.waitForIdle(project.id, task.id);
+async function finishedAttempt(lr: LrServer, title: string) {
+  const project = await lr.createProject('demo', { 'data.csv': 'a,b\n1,2\n' });
+  const task = await lr.createTask(project.id, title);
+  const attempt = await lr.startAttempt(project, task.id);
+  await lr.waitForIdle(project.id, task.id);
   return { project, task, attempt };
 }
 
 async function openGitActions(
   page: Page,
-  vk: VkServer,
+  lr: LrServer,
   project: Project,
   taskId: string,
   attemptId: string
 ) {
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/${taskId}/attempts/${attemptId}`
+    `${lr.url}/local-projects/${project.id}/tasks/${taskId}/attempts/${attemptId}`
   );
   await page.getByRole('button', { name: 'Git Actions' }).click();
   await expect(
@@ -30,10 +30,10 @@ async function openGitActions(
 
 test('merging from the UI lands the change on main and moves the card to Done', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const { project, task, attempt } = await finishedAttempt(vk, 'Ship it');
-  await openGitActions(page, vk, project, task.id, attempt.id);
+  const { project, task, attempt } = await finishedAttempt(lr, 'Ship it');
+  await openGitActions(page, lr, project, task.id, attempt.id);
   const merge = page.getByRole('button', { name: 'Merge' });
   await expect(merge).toContainText('↑1');
 
@@ -42,24 +42,24 @@ test('merging from the UI lands the change on main and moves the card to Done', 
   await expect(
     page.locator('[data-column-id="done"]').getByText('Ship it')
   ).toBeVisible();
-  const log = vk.git(project.repoPath, 'log', '--format=%s', 'main');
+  const log = lr.git(project.repoPath, 'log', '--format=%s', 'main');
   expect(log.split('\n')[0]).toMatch(/^Ship it/);
 });
 
 test('a conflicting change on main: merge is locked until a rebase, and main is untouched', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const { project, task, attempt } = await finishedAttempt(vk, 'Edit the data');
-  const ws = await vk.workspace(attempt.id);
+  const { project, task, attempt } = await finishedAttempt(lr, 'Edit the data');
+  const ws = await lr.workspace(attempt.id);
   const checkout = path.join(ws.container_ref, 'demo');
   writeFileSync(path.join(checkout, 'data.csv'), 'a,b\n1,attempt\n');
-  vk.git(checkout, 'commit', '-qam', 'attempt edit');
+  lr.git(checkout, 'commit', '-qam', 'attempt edit');
   writeFileSync(path.join(project.repoPath, 'data.csv'), 'a,b\n1,main\n');
-  vk.git(project.repoPath, 'commit', '-qam', 'main edit');
-  const mainBefore = vk.git(project.repoPath, 'rev-parse', 'main');
+  lr.git(project.repoPath, 'commit', '-qam', 'main edit');
+  const mainBefore = lr.git(project.repoPath, 'rev-parse', 'main');
 
-  await openGitActions(page, vk, project, task.id, attempt.id);
+  await openGitActions(page, lr, project, task.id, attempt.id);
   // The server would refuse this merge, so the button doesn't offer it, and
   // says why.
   const merge = page.getByRole('button', { name: 'Merge' });
@@ -86,23 +86,23 @@ test('a conflicting change on main: merge is locked until a rebase, and main is 
   await expect(status).toBeHidden();
   await page.getByRole('button', { name: 'Git Actions' }).click();
   await expect(page.getByRole('button', { name: 'Rebase' })).toBeEnabled();
-  expect(vk.git(checkout, 'status', '--porcelain')).toBe('');
+  expect(lr.git(checkout, 'status', '--porcelain')).toBe('');
 
-  expect(vk.git(project.repoPath, 'rev-parse', 'main')).toBe(mainBefore);
-  expect(vk.git(project.repoPath, 'status', '--porcelain')).toBe('');
+  expect(lr.git(project.repoPath, 'rev-parse', 'main')).toBe(mainBefore);
+  expect(lr.git(project.repoPath, 'status', '--porcelain')).toBe('');
 });
 
 test('diffs open collapsed, and a rebase says when it is done', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const { project, task, attempt } = await finishedAttempt(vk, 'Edit the data');
+  const { project, task, attempt } = await finishedAttempt(lr, 'Edit the data');
   writeFileSync(path.join(project.repoPath, 'other.csv'), 'x\n');
-  vk.git(project.repoPath, 'add', '-A');
-  vk.git(project.repoPath, 'commit', '-qm', 'main moved');
+  lr.git(project.repoPath, 'add', '-A');
+  lr.git(project.repoPath, 'commit', '-qm', 'main moved');
 
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}?view=diffs`
+    `${lr.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}?view=diffs`
   );
 
   // The file is listed with its counts, but its contents are not rendered

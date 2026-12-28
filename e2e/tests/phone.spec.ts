@@ -16,15 +16,15 @@ async function noHorizontalOverflow(page: Page) {
 
 test('board, task, follow-up and back, one screen at a time', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  const reviewed = await vk.createTask(project.id, 'Reviewed task');
-  await vk.createTask(project.id, 'Waiting task');
-  await vk.startAttempt(project, reviewed.id);
-  await vk.waitForIdle(project.id, reviewed.id);
+  const project = await lr.createProject('demo');
+  const reviewed = await lr.createTask(project.id, 'Reviewed task');
+  await lr.createTask(project.id, 'Waiting task');
+  await lr.startAttempt(project, reviewed.id);
+  await lr.waitForIdle(project.id, reviewed.id);
 
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
 
   // One column at a time, as tabs with counts.
   const tabs = page.getByRole('tablist', { name: 'Task status' });
@@ -67,9 +67,9 @@ test('board, task, follow-up and back, one screen at a time', async ({
   ).toBeVisible();
 });
 
-test('creating a task from the phone', async ({ page, vk }) => {
-  const project = await vk.createProject('demo');
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+test('creating a task from the phone', async ({ page, lr }) => {
+  const project = await lr.createProject('demo');
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
 
   await page.getByRole('button', { name: 'Create new task' }).tap();
   const title = page.getByPlaceholder('Task title...');
@@ -92,17 +92,17 @@ test('creating a task from the phone', async ({ page, vk }) => {
 
 test.describe('while the agent is running', () => {
   // Slow enough for a person to queue something behind the first run.
-  test.use({ vkEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '1' } });
+  test.use({ lrEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '1' } });
 
   test('queueing a message: labelled, cancellable, sent when the run ends', async ({
     page,
-    vk,
+    lr,
   }) => {
-    const project = await vk.createProject('demo');
-    const task = await vk.createTask(project.id, 'First thing');
-    const attempt = await vk.startAttempt(project, task.id);
+    const project = await lr.createProject('demo');
+    const task = await lr.createTask(project.id, 'First thing');
+    const attempt = await lr.startAttempt(project, task.id);
     await page.goto(
-      `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
+      `${lr.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
     );
 
     const composer = page.getByRole('textbox', { name: 'Markdown editor' });
@@ -140,15 +140,15 @@ test.describe('while the agent is running', () => {
 
 test('the task title in the diffs view leads to the task, not a blank page', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  const task = await vk.createTask(project.id, 'Look at me');
-  const attempt = await vk.startAttempt(project, task.id);
-  await vk.waitForIdle(project.id, task.id);
+  const project = await lr.createProject('demo');
+  const task = await lr.createTask(project.id, 'Look at me');
+  const attempt = await lr.startAttempt(project, task.id);
+  await lr.waitForIdle(project.id, task.id);
 
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}?view=diffs`
+    `${lr.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}?view=diffs`
   );
   await expect(page.getByText('1 file changed')).toBeVisible();
 

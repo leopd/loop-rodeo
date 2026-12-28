@@ -170,7 +170,7 @@ const CATALOG_DEFAULT_VALUE: &str = "default";
 /// (`TP` in the bundled binary). Levels outside this set are dropped: the
 /// catalog and the env-var validator are separate code paths in the CLI, and
 /// passing a level the validator rejects would silently run at the default
-/// effort while VK's UI claimed otherwise.
+/// effort while LR's UI claimed otherwise.
 const CLAUDE_KNOWN_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 fn catalog_to_discovered(catalog: ModelCatalog) -> Vec<DiscoveredModel> {
@@ -233,8 +233,8 @@ fn catalog_to_discovered(catalog: ModelCatalog) -> Vec<DiscoveredModel> {
         unknown_efforts.sort();
         unknown_efforts.dedup();
         tracing::warn!(
-            "Claude Code reported effort level(s) this VK doesn't know: {}. \
-             They were dropped; upgrade VK to select them.",
+            "Claude Code reported effort level(s) this LR doesn't know: {}. \
+             They were dropped; upgrade LR to select them.",
             unknown_efforts.join(", ")
         );
     }
@@ -711,7 +711,7 @@ impl StandardCodingAgentExecutor for ClaudeCode {
     }
 
     /// Claude Code has no `--list-models` subcommand, but its stream-json control
-    /// channel answers a `list_models` request — the same channel VK already uses
+    /// channel answers a `list_models` request — the same channel LR already uses
     /// to drive a session. That is the preferred path: it works regardless of how
     /// the CLI is authenticated, and it returns the richer selectable catalog
     /// (display names, descriptions, per-model effort levels).
@@ -814,7 +814,7 @@ impl ClaudeCode {
             .current_dir(current_dir)
             .env("NPM_CONFIG_LOGLEVEL", "error")
             .args(&args);
-        // VK's MCP server, resolved from this process at spawn time rather than
+        // LR's MCP server, resolved from this process at spawn time rather than
         // read from ~/.claude.json, where a path written by an earlier build
         // outlives its checkout. The `=` form matters: the flag is variadic and
         // would otherwise swallow the following argument.
@@ -1125,16 +1125,16 @@ impl ClaudeLogProcessor {
         }
     }
 
-    /// An error entry when VK's own MCP server did not start.
+    /// An error entry when LR's own MCP server did not start.
     ///
     /// Claude Code treats a failed MCP server as non-fatal and carries on
-    /// without its tools, and VK's prompt only says to use them *if* present,
+    /// without its tools, and LR's prompt only says to use them *if* present,
     /// so without this the run looks normal: the card summary never updates
     /// and questions come back as prose.
-    fn vk_mcp_server_failure(servers: &[ClaudeMcpServerStatus]) -> Option<NormalizedEntry> {
+    fn lr_mcp_server_failure(servers: &[ClaudeMcpServerStatus]) -> Option<NormalizedEntry> {
         let server = servers
             .iter()
-            .find(|s| s.name == crate::mcp_config::VK_SERVER_NAME)?;
+            .find(|s| s.name == crate::mcp_config::LR_SERVER_NAME)?;
         // Only "failed" is final; "pending" may still connect.
         if server.status != "failed" {
             return None;
@@ -1450,7 +1450,7 @@ impl ClaudeLogProcessor {
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, warning));
                 }
-                if let Some(error) = Self::vk_mcp_server_failure(mcp_servers) {
+                if let Some(error) = Self::lr_mcp_server_failure(mcp_servers) {
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, error));
                 }
@@ -3155,7 +3155,7 @@ mod tests {
         // The catalog and the CLAUDE_CODE_EFFORT_LEVEL validator are separate
         // code paths in the CLI. If the catalog starts advertising a level the
         // validator doesn't accept, passing it through would silently run at the
-        // default effort while VK's UI claimed otherwise.
+        // default effort while LR's UI claimed otherwise.
         let models = parse_fixture(
             r#"{"models":[{"value":"opus",
                  "supportedEffortLevels":["low","ultra","high","turbo"]}]}"#,
@@ -3271,7 +3271,7 @@ mod tests {
         let args = format!("{:?}", parts);
         assert!(args.contains("--input-format=stream-json"));
         assert!(args.contains("--output-format=stream-json"));
-        // A probe must not leave a transcript behind on every VK startup.
+        // A probe must not leave a transcript behind on every LR startup.
         assert!(args.contains("--no-session-persistence"));
         // Session-only plumbing would make the CLI wait for a prompt, and pinning
         // --model would be circular: we're asking which models exist.
@@ -3331,10 +3331,10 @@ mod tests {
     }
 
     /// Claude Code carries on without a server that failed to start, so the
-    /// only sign of a broken VK server is in the init message; it has to reach
+    /// only sign of a broken LR server is in the init message; it has to reach
     /// the conversation rather than be dropped with the rest of init.
     #[test]
-    fn a_failed_vk_mcp_server_is_reported() {
+    fn a_failed_lr_mcp_server_is_reported() {
         let json = r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"playwright","status":"connected"},{"name":"vibe_kanban","status":"failed","source":"user"}]}"#;
         let parsed: ClaudeJson = serde_json::from_str(json).unwrap();
         let entries = normalize(&parsed, "");
@@ -3347,7 +3347,7 @@ mod tests {
 
         for ok in [
             r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"vibe_kanban","status":"connected","source":"dynamic"}]}"#,
-            // Another server failing is the user's business, not VK's.
+            // Another server failing is the user's business, not LR's.
             r#"{"type":"system","subtype":"init","session_id":"abc123","mcp_servers":[{"name":"playwright","status":"failed"}]}"#,
         ] {
             let parsed: ClaudeJson = serde_json::from_str(ok).unwrap();
@@ -3523,7 +3523,7 @@ mod tests {
         assert_eq!(questions[1].options[2].label, "S3");
     }
 
-    /// The original bug: VK passed `--disallowedTools=AskUserQuestion` and only
+    /// The original bug: LR passed `--disallowedTools=AskUserQuestion` and only
     /// enabled the stdio permission channel in plan/approvals mode, so questions
     /// could never reach the user. Both halves are asserted here because either
     /// one regressing silently breaks question answering entirely.
@@ -3743,7 +3743,7 @@ mod tests {
 
     /// Rebuilding a finished conversation from its stored log: everything is
     /// in the store before normalization starts. Stderr written after the
-    /// agent's output must come after it in the conversation — VK's own
+    /// agent's output must come after it in the conversation — LR's own
     /// "Stopped: no output for 30 minutes" notice is written there, and used
     /// to land at the top of the response, above everything the agent did.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4149,7 +4149,7 @@ mod wire_format_tests {
 
     #[test]
     fn real_tool_use_content_block_normalizes_to_user_question() {
-        // Verbatim tool_use content block captured from the VK execution log,
+        // Verbatim tool_use content block captured from the LR execution log,
         // including the `caller` field the CLI adds.
         let raw = r#"{"type":"tool_use","id":"toolu_013xxCXyTaghk3fPUynTguqG","name":"AskUserQuestion","input":{"questions":[{"question":"Which executor should I wire up next?","header":"Next executor","multiSelect":false,"options":[{"label":"OpenCode","description":"d1"},{"label":"ACP agents","description":"d2"}]}]},"caller":{"type":"direct"}}"#;
         let item: ClaudeContentItem =

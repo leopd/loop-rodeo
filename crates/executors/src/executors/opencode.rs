@@ -537,7 +537,7 @@ fn setup_permissions_env(auto_approve: bool, env: &ExecutionEnv) -> ExecutionEnv
 
 /// Older OpenCode builds route the question tool through `permission.asked`.
 /// It must be `ask`, not `deny`: on `deny` OpenCode rejects the call internally
-/// and VK never sees an event. On `ask`, VK can redirect to the MCP tool.
+/// and LR never sees an event. On `ask`, LR can redirect to the MCP tool.
 /// OpenCode 1.18+ emits `question.asked` instead; that path is answered directly.
 const QUESTION_PERMISSION: &str = "ask";
 
@@ -783,11 +783,11 @@ mod live_tests {
     }
 }
 
-/// Measures how OpenCode behaves under VK, for
-/// docs/design/agent-run-lifecycle.md. Drives VK's real executor: spawns it as
-/// VK does, prints the log VK would store and the server's process tree over
+/// Measures how OpenCode behaves under LR, for
+/// docs/design/agent-run-lifecycle.md. Drives LR's real executor: spawns it as
+/// LR does, prints the log LR would store and the server's process tree over
 /// time, waits for the executor's "run finished" signal, then kills the process
-/// group the way VK's exit monitor does and reports what survives.
+/// group the way LR's exit monitor does and reports what survives.
 ///
 /// `VK_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe -- --ignored --nocapture`
 /// Put the word `probe-marker` in any command you want followed after the kill.
@@ -851,7 +851,7 @@ mod run_probe {
     async fn opencode_run_probe() {
         let prompt = std::env::var("VK_PROBE_PROMPT").expect("set VK_PROBE_PROMPT");
         let repo =
-            std::path::PathBuf::from(format!("/var/tmp/vk-oc-probe-{}", uuid::Uuid::new_v4()));
+            std::path::PathBuf::from(format!("/var/tmp/lr-oc-probe-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&repo).unwrap();
         std::process::Command::new("git")
             .args(["init", "-q"])
@@ -861,7 +861,7 @@ mod run_probe {
 
         let agent: Opencode =
             serde_json::from_value(serde_json::json!({ "auto_approve": true })).unwrap();
-        // Tagged and tracked the way VK's container does it.
+        // Tagged and tracked the way LR's container does it.
         let execution_id = uuid::Uuid::new_v4();
         let workspace_id = uuid::Uuid::new_v4();
         let mut env =
@@ -913,7 +913,7 @@ mod run_probe {
             snapshot(pid, "probe-marker")
         );
 
-        // What VK's exit monitor does next.
+        // What LR's exit monitor does next.
         tracker.scan().await;
         let _ = workspace_utils::process::kill_process_group(&mut spawned.child).await;
         tracker.unregister_agent(&execution_id);
@@ -940,9 +940,9 @@ mod run_probe {
 mod question_permission_tests {
     use super::*;
 
-    /// `deny` makes OpenCode reject its question tool internally, so VK never
+    /// `deny` makes OpenCode reject its question tool internally, so LR never
     /// sees an event and cannot redirect the agent to the MCP tool. `ask` is what
-    /// routes the call to VK.
+    /// routes the call to LR.
     #[test]
     fn auto_approve_keeps_the_approval_service_so_questions_can_be_answered() {
         use crate::approvals::NoopExecutorApprovalService;
@@ -957,7 +957,7 @@ mod question_permission_tests {
     }
 
     #[test]
-    fn the_question_tool_is_routed_to_vk_not_denied() {
+    fn the_question_tool_is_routed_to_lr_not_denied() {
         for auto_approve in [true, false] {
             let permissions: Map<String, serde_json::Value> =
                 serde_json::from_str(&build_default_permissions(auto_approve)).expect("json");
@@ -1229,7 +1229,7 @@ mod spawn_tests {
     }
 
     fn workdir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("vk-oc-spawn-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("lr-oc-spawn-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

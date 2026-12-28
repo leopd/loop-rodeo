@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 BASE=${1:-$(git merge-base HEAD main)}
 
-WORK=$(mktemp -d /var/tmp/vk-visual-XXXXXX)
+WORK=$(mktemp -d /var/tmp/lr-visual-XXXXXX)
 git worktree add --quiet --detach "$WORK/base" "$BASE"
 trap 'git -C "$ROOT" worktree remove --force "$WORK/base"' EXIT
 

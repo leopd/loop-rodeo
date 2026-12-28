@@ -234,7 +234,7 @@ const MAX_VARIANTS_PER_AGENT: usize = 500;
 /// don't produce a single variant. Combinations the agent rejects are skipped.
 ///
 /// Hostile to malformed input on purpose — this is the choke point every agent's
-/// parser feeds into, so the invariants that protect the rest of VK (non-empty
+/// parser feeds into, so the invariants that protect the rest of LR (non-empty
 /// keys, no `DEFAULT` shadowing, no duplicates, a bounded count) are enforced
 /// here once rather than in each parser.
 pub fn expand_variants(agent: &CodingAgent, models: &[DiscoveredModel]) -> Vec<DiscoveredVariant> {
@@ -274,7 +274,7 @@ pub fn expand_variants(agent: &CodingAgent, models: &[DiscoveredModel]) -> Vec<D
             if variants.len() >= MAX_VARIANTS_PER_AGENT {
                 tracing::warn!(
                     "Truncating discovered variants at {MAX_VARIANTS_PER_AGENT}; \
-                     the agent reported more models than VK will synthesize"
+                     the agent reported more models than LR will synthesize"
                 );
                 return variants;
             }
@@ -1018,7 +1018,7 @@ mod tests {
 
     // -----------------------------------------------------------------------
     // expand_variants is the choke point every agent's parser feeds into, so
-    // it enforces the invariants that protect the rest of VK.
+    // it enforces the invariants that protect the rest of LR.
     // -----------------------------------------------------------------------
 
     #[test]
@@ -1060,7 +1060,7 @@ mod tests {
 
     #[test]
     fn a_model_that_normalises_to_default_cannot_shadow_it() {
-        // DEFAULT is the one key VK's profile layer requires to exist. A
+        // DEFAULT is the one key LR's profile layer requires to exist. A
         // discovered variant taking it over would hijack the fallback config.
         let agent = sample_agent();
         let variants = expand_variants(&agent, &[model("default", &[])]);
@@ -1279,16 +1279,16 @@ mod tests {
         let when = chrono::DateTime::parse_from_rfc3339("2026-10-07T03:14:51Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let backup = backup_path_for(std::path::Path::new("/data/vk/models_cache.json"), when);
+        let backup = backup_path_for(std::path::Path::new("/data/lr/models_cache.json"), when);
 
         assert_eq!(
             backup,
-            std::path::PathBuf::from("/data/vk/models_cache.20261007T031451Z.json")
+            std::path::PathBuf::from("/data/lr/models_cache.20261007T031451Z.json")
         );
         // Colons are illegal in Windows filenames.
         assert!(!backup.to_string_lossy().contains(':'));
         // Stays beside the original, so reverting is a rename in place.
-        assert_eq!(backup.parent(), Some(std::path::Path::new("/data/vk")));
+        assert_eq!(backup.parent(), Some(std::path::Path::new("/data/lr")));
     }
 
     #[test]

@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { test, expect } from '../support/fixtures';
-import { REPO_ROOT, type Project, type VkServer } from '../support/server';
+import { REPO_ROOT, type Project, type LrServer } from '../support/server';
 
 const builds: { name: string; dir: string }[] = (
   process.env.VISUAL_BUILDS ??
@@ -47,10 +47,10 @@ const TYPES: Record<string, string> = {
 };
 
 /** Serves `current.dir` for every same-origin request outside /api. */
-async function serveBuild(page: Page, vk: VkServer) {
+async function serveBuild(page: Page, lr: LrServer) {
   const current = { dir: builds[0].dir };
   await page.route(
-    (url) => url.origin === vk.url && !url.pathname.startsWith('/api'),
+    (url) => url.origin === lr.url && !url.pathname.startsWith('/api'),
     async (route) => {
       const { pathname } = new URL(route.request().url());
       let file = path.join(current.dir, decodeURIComponent(pathname));
@@ -76,10 +76,10 @@ interface Shooter {
 
 async function shooter(
   page: Page,
-  vk: VkServer,
+  lr: LrServer,
   testInfo: TestInfo
 ): Promise<Shooter> {
-  const current = await serveBuild(page, vk);
+  const current = await serveBuild(page, lr);
   await page.clock.setFixedTime(Date.now() + 60_000);
   const dir = path.join(OUT, testInfo.project.name);
   mkdirSync(dir, { recursive: true });
@@ -127,12 +127,12 @@ async function shooter(
   };
 }
 
-async function setTheme(vk: VkServer, theme: 'LIGHT' | 'DARK') {
-  const info = await vk.api<{ config: Record<string, unknown> }>(
+async function setTheme(lr: LrServer, theme: 'LIGHT' | 'DARK') {
+  const info = await lr.api<{ config: Record<string, unknown> }>(
     'GET',
     '/info'
   );
-  await vk.api('PUT', '/config', { ...info.config, theme });
+  await lr.api('PUT', '/config', { ...info.config, theme });
 }
 
 const NOTES = Array.from(
@@ -141,13 +141,13 @@ const NOTES = Array.from(
 ).join('\n');
 
 /** A project with tasks in every column and a finished attempt with a diff. */
-async function seed(vk: VkServer) {
-  const project = await vk.createProject('demo', {
+async function seed(lr: LrServer) {
+  const project = await lr.createProject('demo', {
     README: 'hello\n',
     notes: NOTES + '\n',
   });
-  const todo = await vk.createTask(project.id, 'Waiting task');
-  await vk.api('PUT', `/tasks/${todo.id}`, {
+  const todo = await lr.createTask(project.id, 'Waiting task');
+  await lr.api('PUT', `/tasks/${todo.id}`, {
     title: 'Waiting task',
     description:
       'Add a health check endpoint that reports the database status and the uptime.',
@@ -155,48 +155,48 @@ async function seed(vk: VkServer) {
     parent_workspace_id: null,
     image_ids: null,
   });
-  await vk.createTask(project.id, 'Another thing to do');
-  const done = await vk.createTask(project.id, 'Finished task');
-  await vk.api('PUT', `/tasks/${done.id}`, {
+  await lr.createTask(project.id, 'Another thing to do');
+  const done = await lr.createTask(project.id, 'Finished task');
+  await lr.api('PUT', `/tasks/${done.id}`, {
     title: null,
     description: null,
     status: 'done',
     parent_workspace_id: null,
     image_ids: null,
   });
-  const reviewed = await vk.createTask(project.id, 'Reviewed task');
-  const attempt = await vk.startAttempt(project, reviewed.id);
-  await vk.waitForIdle(project.id, reviewed.id);
-  await vk.api('PUT', `/tasks/${reviewed.id}/status-summary`, {
+  const reviewed = await lr.createTask(project.id, 'Reviewed task');
+  const attempt = await lr.startAttempt(project, reviewed.id);
+  await lr.waitForIdle(project.id, reviewed.id);
+  await lr.api('PUT', `/tasks/${reviewed.id}/status-summary`, {
     status_summary: 'Done, **tests pass**; waiting for review.',
   });
   // A diff with additions, deletions and an edit, beyond the mock's new file.
-  const ws = await vk.workspace(attempt.id);
+  const ws = await lr.workspace(attempt.id);
   const checkout = path.join(ws.container_ref, 'demo');
   const edited = NOTES.split('\n');
   edited.splice(3, 2);
   edited[10] = 'line 13: the quick brown fox naps beside the lazy dog';
   edited.push('a new line at the end');
   writeFileSync(path.join(checkout, 'notes'), edited.join('\n') + '\n');
-  vk.git(checkout, 'commit', '-qam', 'edit notes');
+  lr.git(checkout, 'commit', '-qam', 'edit notes');
   return { project, todo, reviewed, attempt };
 }
 
 function taskUrl(
-  vk: VkServer,
+  lr: LrServer,
   project: Project,
   taskId: string,
   attemptId: string
 ) {
-  return `${vk.url}/local-projects/${project.id}/tasks/${taskId}/attempts/${attemptId}`;
+  return `${lr.url}/local-projects/${project.id}/tasks/${taskId}/attempts/${attemptId}`;
 }
 
-test('desktop', async ({ page, vk }, testInfo) => {
+test('desktop', async ({ page, lr }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop');
-  const { project, reviewed, attempt } = await seed(vk);
-  const shoot = await shooter(page, vk, testInfo);
-  const board = `${vk.url}/local-projects/${project.id}/tasks`;
-  const attemptUrl = taskUrl(vk, project, reviewed.id, attempt.id);
+  const { project, reviewed, attempt } = await seed(lr);
+  const shoot = await shooter(page, lr, testInfo);
+  const board = `${lr.url}/local-projects/${project.id}/tasks`;
+  const attemptUrl = taskUrl(lr, project, reviewed.id, attempt.id);
 
   const openBoard = async () => {
     await page.goto(board);
@@ -210,11 +210,11 @@ test('desktop', async ({ page, vk }, testInfo) => {
   };
 
   for (const theme of ['LIGHT', 'DARK'] as const) {
-    await setTheme(vk, theme);
+    await setTheme(lr, theme);
     const t = theme.toLowerCase();
 
     await shoot(`${t}-projects`, async () => {
-      await page.goto(`${vk.url}/local-projects`);
+      await page.goto(`${lr.url}/local-projects`);
       await expect(page.getByText('demo').first()).toBeVisible();
     });
     await shoot(`${t}-board`, openBoard);
@@ -284,7 +284,7 @@ test('desktop', async ({ page, vk }, testInfo) => {
     });
     for (const section of ['general', 'projects', 'repos', 'agents', 'mcp']) {
       await shoot(`${t}-settings-${section}`, async () => {
-        await page.goto(`${vk.url}/settings/${section}`);
+        await page.goto(`${lr.url}/settings/${section}`);
         await expect(page.getByRole('navigation')).toBeVisible();
         await page.waitForLoadState('load');
       });
@@ -292,25 +292,25 @@ test('desktop', async ({ page, vk }, testInfo) => {
   }
 });
 
-test('phone', async ({ page, vk }, testInfo) => {
+test('phone', async ({ page, lr }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone');
-  const { project, reviewed, attempt } = await seed(vk);
-  const shoot = await shooter(page, vk, testInfo);
-  const board = `${vk.url}/local-projects/${project.id}/tasks`;
+  const { project, reviewed, attempt } = await seed(lr);
+  const shoot = await shooter(page, lr, testInfo);
+  const board = `${lr.url}/local-projects/${project.id}/tasks`;
   const tabs = () => page.getByRole('tablist', { name: 'Task status' });
   const openAttempt = async () => {
-    await page.goto(taskUrl(vk, project, reviewed.id, attempt.id));
+    await page.goto(taskUrl(lr, project, reviewed.id, attempt.id));
     await expect(
       page.getByText('Original prompt: Reviewed task')
     ).toBeVisible();
   };
 
   for (const theme of ['LIGHT', 'DARK'] as const) {
-    await setTheme(vk, theme);
+    await setTheme(lr, theme);
     const t = theme.toLowerCase();
 
     await shoot(`${t}-projects`, async () => {
-      await page.goto(`${vk.url}/local-projects`);
+      await page.goto(`${lr.url}/local-projects`);
       await expect(page.getByText('demo').first()).toBeVisible();
     });
     await shoot(`${t}-board-todo`, async () => {
@@ -337,7 +337,7 @@ test('phone', async ({ page, vk }, testInfo) => {
     });
     await shoot(`${t}-task-diffs`, async () => {
       await page.goto(
-        taskUrl(vk, project, reviewed.id, attempt.id) + '?view=diffs'
+        taskUrl(lr, project, reviewed.id, attempt.id) + '?view=diffs'
       );
       await expect(page.getByText('notes').first()).toBeVisible();
     });
@@ -356,7 +356,7 @@ test('phone', async ({ page, vk }, testInfo) => {
     });
     for (const section of ['general', 'agents']) {
       await shoot(`${t}-settings-${section}`, async () => {
-        await page.goto(`${vk.url}/settings/${section}`);
+        await page.goto(`${lr.url}/settings/${section}`);
         await page.waitForLoadState('load');
       });
     }

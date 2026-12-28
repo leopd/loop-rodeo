@@ -506,7 +506,7 @@
         "discard": "破棄",
         "save": "指示を保存"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Loop Rodeo システムプロンプト",
         "helper": "すべてのプロジェクトのすべてのエージェントに渡されます。デフォルトは Loop Rodeo 独自のツールを説明しています。編集すると、あなたの文章が保持され、デフォルトの変更は反映されなくなります。空にすると Loop Rodeo の指示は渡されません。"
       },

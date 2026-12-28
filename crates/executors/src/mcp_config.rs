@@ -417,19 +417,19 @@ impl CodingAgent {
     }
 }
 
-/// Name of the MCP server entry VK manages in agent configs.
-pub const VK_SERVER_NAME: &str = "vibe_kanban";
+/// Name of the MCP server entry LR manages in agent configs.
+pub const LR_SERVER_NAME: &str = "vibe_kanban";
 
 /// Note written beside the entry so someone reading the config knows why it is
 /// there. A sibling of the servers object, never a key inside the server
 /// definition: Cursor hashes the definition to compute its approval id, so a
 /// comment inside it would silently un-approve the server whenever the wording
 /// changed.
-pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Loop Rodeo so agents can ask you questions. Remove it to opt out.";
+pub const LR_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Loop Rodeo so agents can ask you questions. Remove it to opt out.";
 
-/// Earlier wordings of [`VK_CONFIG_NOTE`], still found in configs written before
+/// Earlier wordings of [`LR_CONFIG_NOTE`], still found in configs written before
 /// the rename. Ours to replace or remove, like the current one.
-const LEGACY_VK_CONFIG_NOTES: &[&str] = &[
+const LEGACY_LR_CONFIG_NOTES: &[&str] = &[
     "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.",
 ];
 
@@ -456,23 +456,23 @@ fn tolerates_note_key(agent: &CodingAgent) -> bool {
 
 /// Bring the note in line with `wanted`, returning whether the config changed.
 ///
-/// Removal is the half that matters: VK wrote the note into every JSON config it
+/// Removal is the half that matters: LR wrote the note into every JSON config it
 /// touched, including OpenCode's, where it is a hard startup error. The fix has
-/// to clean up after itself or those users stay broken. Only VK's own wording is
+/// to clean up after itself or those users stay broken. Only LR's own wording is
 /// removed - a hand-written `//` entry belongs to the user.
 fn sync_note(config: &mut Value, wanted: bool) -> bool {
     let Some(root) = config.as_object_mut() else {
         return false;
     };
     let note = root.get(NOTE_KEY).and_then(Value::as_str);
-    let current = note == Some(VK_CONFIG_NOTE);
-    let ours = current || note.is_some_and(|n| LEGACY_VK_CONFIG_NOTES.contains(&n));
+    let current = note == Some(LR_CONFIG_NOTE);
+    let ours = current || note.is_some_and(|n| LEGACY_LR_CONFIG_NOTES.contains(&n));
 
     match (wanted, current, ours) {
         (true, false, _) => {
             root.insert(
                 NOTE_KEY.to_string(),
-                Value::String(VK_CONFIG_NOTE.to_string()),
+                Value::String(LR_CONFIG_NOTE.to_string()),
             );
             true
         }
@@ -484,7 +484,7 @@ fn sync_note(config: &mut Value, wanted: bool) -> bool {
     }
 }
 
-/// The command that starts VK's MCP server, in canonical `{command, args}` form.
+/// The command that starts LR's MCP server, in canonical `{command, args}` form.
 ///
 /// Prefers an MCP binary beside the running executable so the tools offered match
 /// the server that is running. Only falls back to the published package when there
@@ -504,20 +504,20 @@ fn vibe_kanban_canonical_server() -> Value {
     server
 }
 
-/// The `--mcp-config` value for agents that take VK's server per launch.
+/// The `--mcp-config` value for agents that take LR's server per launch.
 ///
 /// Handing the server over on the command line, rather than through a config
-/// file the agent reads later, ties the agent to the VK that launched it: the
+/// file the agent reads later, ties the agent to the LR that launched it: the
 /// path is resolved from this process's own executable at spawn time, so it
-/// cannot go stale when a checkout is moved or rebuilt, and two VK instances on
+/// cannot go stale when a checkout is moved or rebuilt, and two LR instances on
 /// one machine cannot overwrite each other's entry. Claude Code gives a
 /// `--mcp-config` server precedence over a same-named entry in `~/.claude.json`.
 pub fn vibe_kanban_mcp_config_arg() -> String {
-    serde_json::json!({ "mcpServers": { VK_SERVER_NAME: vibe_kanban_canonical_server() } })
+    serde_json::json!({ "mcpServers": { LR_SERVER_NAME: vibe_kanban_canonical_server() } })
         .to_string()
 }
 
-/// Agents that receive VK's server per launch (see
+/// Agents that receive LR's server per launch (see
 /// [`vibe_kanban_mcp_config_arg`]) and so must not have it written into their
 /// config file.
 fn registered_per_launch(agent: &CodingAgent) -> bool {
@@ -548,16 +548,16 @@ fn canonical_server_in(dir: Option<&Path>) -> Value {
     serde_json::json!({ "command": "npx", "args": ["-y", "vibe-kanban@latest", "--mcp"] })
 }
 
-/// VK's MCP server definition in the shape this agent expects.
+/// LR's MCP server definition in the shape this agent expects.
 ///
 /// Built by running the canonical form through the same adapter as the
 /// preconfigured servers, so each agent gets its own spelling - OpenCode wants
 /// `{type: "local", command: [..]}`, Codex only accepts stdio, and so on - rather
 /// than a hand-written shape that would fail to load for some of them.
 pub fn vibe_kanban_server_definition(agent: &CodingAgent) -> Option<Value> {
-    let canonical = serde_json::json!({ VK_SERVER_NAME: vibe_kanban_canonical_server() });
+    let canonical = serde_json::json!({ LR_SERVER_NAME: vibe_kanban_canonical_server() });
     apply_adapter(adapter_for(agent), canonical)
-        .get(VK_SERVER_NAME)
+        .get(LR_SERVER_NAME)
         .cloned()
 }
 
@@ -610,10 +610,10 @@ fn entry_argv(entry: &Value) -> Option<(String, Vec<String>)> {
     }
 }
 
-/// Whether an existing entry is one VK wrote, as opposed to one the user
-/// pointed somewhere deliberately: it runs one of VK's MCP binaries or the
-/// published package. Only VK's own entries are kept up to date.
-fn is_vk_written(entry: &Value) -> bool {
+/// Whether an existing entry is one LR wrote, as opposed to one the user
+/// pointed somewhere deliberately: it runs one of LR's MCP binaries or the
+/// published package. Only LR's own entries are kept up to date.
+fn is_lr_written(entry: &Value) -> bool {
     let Some((program, args)) = entry_argv(entry) else {
         return false;
     };
@@ -631,22 +631,22 @@ fn is_vk_written(entry: &Value) -> bool {
             .any(|a| a == "vibe-kanban" || a.starts_with("vibe-kanban@"))
 }
 
-/// Insert `definition` under `VK_SERVER_NAME` at `path`, creating the path as
+/// Insert `definition` under `LR_SERVER_NAME` at `path`, creating the path as
 /// needed. Returns whether the config changed.
 ///
-/// An existing entry that VK wrote is brought up to date: it holds an absolute
-/// path to whichever VK build first registered it, and a path that outlives its
+/// An existing entry that LR wrote is brought up to date: it holds an absolute
+/// path to whichever LR build first registered it, and a path that outlives its
 /// checkout (moved, renamed, cleaned) makes every later agent start without the
 /// tools while appearing to run normally. Only the launch keys are rewritten,
 /// so the entry is left alone once it is current. Cursor's approval hash does
 /// change with them, which is why its approval pass runs after this one.
 /// An entry that runs anything else is the user's and is never touched.
-pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value) -> bool {
+pub fn register_lr_server(config: &mut Value, path: &[String], definition: Value) -> bool {
     if path.is_empty() {
         return false;
     }
-    if let Some(existing) = servers_at_path(config, path).and_then(|s| s.get(VK_SERVER_NAME)) {
-        if !is_vk_written(existing) || !existing.is_object() {
+    if let Some(existing) = servers_at_path(config, path).and_then(|s| s.get(LR_SERVER_NAME)) {
+        if !is_lr_written(existing) || !existing.is_object() {
             return false;
         }
         let stale = LAUNCH_KEYS
@@ -656,7 +656,7 @@ pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value
             return false;
         }
         let entry = servers_at_path_mut(config, path)
-            .and_then(|s| s.get_mut(VK_SERVER_NAME))
+            .and_then(|s| s.get_mut(LR_SERVER_NAME))
             .and_then(Value::as_object_mut)
             .expect("checked above");
         for key in LAUNCH_KEYS {
@@ -686,17 +686,17 @@ pub fn register_vk_server(config: &mut Value, path: &[String], definition: Value
     current
         .as_object_mut()
         .expect("object by construction")
-        .insert(VK_SERVER_NAME.to_string(), definition);
+        .insert(LR_SERVER_NAME.to_string(), definition);
     true
 }
 
-/// Ensure VK's MCP server is registered in this agent's config, so the agent can
+/// Ensure LR's MCP server is registered in this agent's config, so the agent can
 /// reach the user through `ask_user_question`.
 ///
 /// Returns whether the config was changed. Agents that take the server per
 /// launch (Claude Code, via `--mcp-config`) are skipped: writing a machine-wide
 /// file on their behalf is what let a stale path outlive its checkout.
-pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, ExecutorError> {
+pub async fn ensure_lr_server_registered(agent: &CodingAgent) -> Result<bool, ExecutorError> {
     if registered_per_launch(agent) {
         return Ok(false);
     }
@@ -727,7 +727,7 @@ pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, Ex
         Err(err) => return Err(ExecutorError::Io(err)),
     };
 
-    let registered = register_vk_server(&mut config, &mcpc.servers_path, definition);
+    let registered = register_lr_server(&mut config, &mcpc.servers_path, definition);
 
     // TOML has no place for a loose note key, and a stray top-level string would
     // be a parse hazard rather than a help.
@@ -760,7 +760,7 @@ pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, Ex
 }
 
 #[cfg(test)]
-mod vk_server_tests {
+mod lr_server_tests {
     use super::*;
     use crate::executors::CodingAgent;
 
@@ -771,7 +771,7 @@ mod vk_server_tests {
     }
 
     fn definition() -> Value {
-        serde_json::json!({ "command": "/opt/vk/vibe-kanban-mcp", "args": [] })
+        serde_json::json!({ "command": "/opt/lr/vibe-kanban-mcp", "args": [] })
     }
 
     #[test]
@@ -785,11 +785,11 @@ mod vk_server_tests {
             vec!["amp.mcpServers".to_string()],
         ] {
             let mut config = serde_json::json!({});
-            assert!(register_vk_server(&mut config, &path, definition()));
+            assert!(register_lr_server(&mut config, &path, definition()));
 
             let servers = servers_at_path(&config, &path).expect("servers object");
             assert!(
-                servers.contains_key(VK_SERVER_NAME),
+                servers.contains_key(LR_SERVER_NAME),
                 "expected registration at {path:?}, got {config}"
             );
         }
@@ -801,10 +801,10 @@ mod vk_server_tests {
         let mut config = serde_json::json!({
             "mcpServers": { "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] } }
         });
-        assert!(register_vk_server(&mut config, &path, definition()));
+        assert!(register_lr_server(&mut config, &path, definition()));
 
         assert_eq!(config["mcpServers"]["playwright"]["command"], "npx");
-        assert!(config["mcpServers"][VK_SERVER_NAME].is_object());
+        assert!(config["mcpServers"][LR_SERVER_NAME].is_object());
     }
 
     /// Rewriting an existing entry would change Cursor's approval hash, which is
@@ -813,11 +813,11 @@ mod vk_server_tests {
     fn leaves_an_existing_entry_untouched() {
         let path = vec!["mcpServers".to_string()];
         let mut config = serde_json::json!({
-            "mcpServers": { VK_SERVER_NAME: { "command": "my-own-build" } }
+            "mcpServers": { LR_SERVER_NAME: { "command": "my-own-build" } }
         });
-        assert!(!register_vk_server(&mut config, &path, definition()));
+        assert!(!register_lr_server(&mut config, &path, definition()));
         assert_eq!(
-            config["mcpServers"][VK_SERVER_NAME]["command"],
+            config["mcpServers"][LR_SERVER_NAME]["command"],
             "my-own-build"
         );
     }
@@ -825,37 +825,37 @@ mod vk_server_tests {
     /// The failure that prompted this: an entry written by a build whose
     /// checkout was later renamed. The agent got ENOENT and ran without tools.
     #[test]
-    fn refreshes_a_stale_entry_that_vk_wrote() {
+    fn refreshes_a_stale_entry_that_lr_wrote() {
         let path = vec!["mcpServers".to_string()];
         let mut config = serde_json::json!({
-            "mcpServers": { VK_SERVER_NAME: {
+            "mcpServers": { LR_SERVER_NAME: {
                 "command": "/home/me/old-checkout/target/release/mcp_task_server",
                 "args": [],
                 "env": { "RUST_LOG": "debug" }
             } }
         });
-        assert!(register_vk_server(&mut config, &path, definition()));
+        assert!(register_lr_server(&mut config, &path, definition()));
 
-        let entry = &config["mcpServers"][VK_SERVER_NAME];
-        assert_eq!(entry["command"], "/opt/vk/vibe-kanban-mcp");
+        let entry = &config["mcpServers"][LR_SERVER_NAME];
+        assert_eq!(entry["command"], "/opt/lr/vibe-kanban-mcp");
         // Only the launch keys are ours; the rest may be the user's.
         assert_eq!(entry["env"]["RUST_LOG"], "debug");
 
         // Once current, it is left alone - no rewrite on every launch.
-        assert!(!register_vk_server(&mut config, &path, definition()));
+        assert!(!register_lr_server(&mut config, &path, definition()));
     }
 
     #[test]
     fn refreshes_the_published_package_fallback() {
         let path = vec!["mcpServers".to_string()];
         let mut config = serde_json::json!({
-            "mcpServers": { VK_SERVER_NAME: {
+            "mcpServers": { LR_SERVER_NAME: {
                 "command": "npx", "args": ["-y", "vibe-kanban@latest", "--mcp"]
             } }
         });
-        assert!(register_vk_server(&mut config, &path, definition()));
+        assert!(register_lr_server(&mut config, &path, definition()));
         assert_eq!(
-            config["mcpServers"][VK_SERVER_NAME],
+            config["mcpServers"][LR_SERVER_NAME],
             definition(),
             "the fallback's args must not survive the refresh"
         );
@@ -867,37 +867,37 @@ mod vk_server_tests {
         let opencode = agent(serde_json::json!({ "OPENCODE": {} }));
         let path = vec!["mcp".to_string()];
         let mut config = serde_json::json!({
-            "mcp": { VK_SERVER_NAME: {
+            "mcp": { LR_SERVER_NAME: {
                 "type": "local",
                 "command": ["/gone/mcp_task_server"],
                 "enabled": true
             } }
         });
         let current = vibe_kanban_server_definition(&opencode).expect("definition");
-        assert!(register_vk_server(&mut config, &path, current.clone()));
-        assert_eq!(config["mcp"][VK_SERVER_NAME], current);
+        assert!(register_lr_server(&mut config, &path, current.clone()));
+        assert_eq!(config["mcp"][LR_SERVER_NAME], current);
     }
 
     #[test]
-    fn recognises_only_vk_launches_as_its_own() {
+    fn recognises_only_lr_launches_as_its_own() {
         for entry in [
             serde_json::json!({ "command": "/x/target/release/mcp_task_server" }),
-            serde_json::json!({ "command": "/opt/vk/vibe-kanban-mcp", "args": [] }),
+            serde_json::json!({ "command": "/opt/lr/vibe-kanban-mcp", "args": [] }),
             serde_json::json!({ "command": "npx", "args": ["-y", "vibe-kanban", "--mcp"] }),
             serde_json::json!({ "command": ["/x/mcp_task_server"] }),
         ] {
-            assert!(is_vk_written(&entry), "should be VK's: {entry}");
+            assert!(is_lr_written(&entry), "should be LR's: {entry}");
         }
         for entry in [
             serde_json::json!({ "command": "my-own-build" }),
             serde_json::json!({ "command": "npx", "args": ["-y", "some-other-mcp"] }),
             serde_json::json!({ "url": "http://localhost:1234/mcp" }),
         ] {
-            assert!(!is_vk_written(&entry), "should be the user's: {entry}");
+            assert!(!is_lr_written(&entry), "should be the user's: {entry}");
         }
     }
 
-    /// Claude Code gets the server through `--mcp-config` at spawn, so VK must
+    /// Claude Code gets the server through `--mcp-config` at spawn, so LR must
     /// not also write it into the machine-wide `~/.claude.json`.
     #[test]
     fn claude_code_is_registered_per_launch_not_in_its_config_file() {
@@ -910,7 +910,7 @@ mod vk_server_tests {
 
         let arg: Value = serde_json::from_str(&vibe_kanban_mcp_config_arg()).expect("valid JSON");
         assert!(
-            arg["mcpServers"][VK_SERVER_NAME]["command"].is_string(),
+            arg["mcpServers"][LR_SERVER_NAME]["command"].is_string(),
             "got {arg}"
         );
     }
@@ -919,9 +919,9 @@ mod vk_server_tests {
     fn registration_is_idempotent() {
         let path = vec!["mcpServers".to_string()];
         let mut config = serde_json::json!({});
-        assert!(register_vk_server(&mut config, &path, definition()));
+        assert!(register_lr_server(&mut config, &path, definition()));
         let after_first = config.clone();
-        assert!(!register_vk_server(&mut config, &path, definition()));
+        assert!(!register_lr_server(&mut config, &path, definition()));
         assert_eq!(config, after_first);
     }
 
@@ -929,9 +929,9 @@ mod vk_server_tests {
     fn the_note_is_never_inside_the_server_definition() {
         let path = vec!["mcpServers".to_string()];
         let mut config = serde_json::json!({});
-        register_vk_server(&mut config, &path, definition());
+        register_lr_server(&mut config, &path, definition());
         assert!(
-            config["mcpServers"][VK_SERVER_NAME].get("//").is_none(),
+            config["mcpServers"][LR_SERVER_NAME].get("//").is_none(),
             "a note inside the definition would change Cursor's approval hash"
         );
     }
@@ -953,11 +953,11 @@ mod vk_server_tests {
     fn the_note_is_added_once_and_taken_back_out() {
         let mut config = serde_json::json!({ "mcp": {} });
         assert!(sync_note(&mut config, true));
-        assert_eq!(config[NOTE_KEY], VK_CONFIG_NOTE);
+        assert_eq!(config[NOTE_KEY], LR_CONFIG_NOTE);
         // Already ours: nothing to write, so no needless rewrite of the file.
         assert!(!sync_note(&mut config, true));
 
-        // The repair path for configs VK already broke.
+        // The repair path for configs LR already broke.
         assert!(sync_note(&mut config, false));
         assert!(config.get(NOTE_KEY).is_none());
         assert!(!sync_note(&mut config, false));
@@ -987,17 +987,17 @@ mod vk_server_tests {
     /// ours: reworded where a note is wanted, removed where it is not.
     #[test]
     fn the_old_wording_of_the_note_is_still_ours() {
-        let legacy = LEGACY_VK_CONFIG_NOTES[0];
+        let legacy = LEGACY_LR_CONFIG_NOTES[0];
         let mut config = serde_json::json!({ "//": legacy });
         assert!(sync_note(&mut config, true));
-        assert_eq!(config[NOTE_KEY], VK_CONFIG_NOTE);
+        assert_eq!(config[NOTE_KEY], LR_CONFIG_NOTE);
 
         let mut config = serde_json::json!({ "//": legacy });
         assert!(sync_note(&mut config, false));
         assert!(config.get(NOTE_KEY).is_none());
     }
 
-    /// A `//` entry we did not write is the user's; dropping it would be VK
+    /// A `//` entry we did not write is the user's; dropping it would be LR
     /// editing a config it does not own.
     #[test]
     fn a_hand_written_note_is_left_alone() {
@@ -1012,7 +1012,7 @@ mod vk_server_tests {
     /// `make release-server` build the sibling binary to prevent it.
     #[test]
     fn prefers_a_sibling_mcp_binary_over_the_published_package() {
-        let dir = std::env::temp_dir().join(format!("vk-mcp-probe-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lr-mcp-probe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
 
         // Nothing beside the executable: fall back to npx.

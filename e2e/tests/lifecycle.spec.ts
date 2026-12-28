@@ -6,10 +6,10 @@ const column = (page: Page, status: string) =>
 
 test('create and start a task, watch the agent finish, follow up', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  const project = await lr.createProject('demo');
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
   await expect(
     page.getByText('No tasks found for this project.')
   ).toBeVisible();
@@ -45,20 +45,20 @@ test('create and start a task, watch the agent finish, follow up', async ({
 
 test('a task created elsewhere appears on an open board without a reload', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  const project = await lr.createProject('demo');
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
   await expect(
     page.getByText('No tasks found for this project.')
   ).toBeVisible();
 
-  const task = await vk.createTask(project.id, 'Made by the API');
+  const task = await lr.createTask(project.id, 'Made by the API');
   await expect(column(page, 'todo').getByText('Made by the API')).toBeVisible();
 
   // An agent run started elsewhere moves the card across.
-  await vk.startAttempt(project, task.id);
-  await vk.waitForIdle(project.id, task.id);
+  await lr.startAttempt(project, task.id);
+  await lr.waitForIdle(project.id, task.id);
   await expect(
     column(page, 'inreview').getByText('Made by the API')
   ).toBeVisible();
@@ -66,7 +66,7 @@ test('a task created elsewhere appears on an open board without a reload', async
 
 test('a new task opens even when the board hears about it late', async ({
   page,
-  vk,
+  lr,
 }) => {
   // The create request and the board's task stream are separate connections.
   // Hold the stream back so the reply to "create" wins the race, as it can on
@@ -78,8 +78,8 @@ test('a new task opens even when the board hears about it late', async ({
     });
   });
 
-  const project = await vk.createProject('demo');
-  await page.goto(`${vk.url}/local-projects/${project.id}/tasks`);
+  const project = await lr.createProject('demo');
+  await page.goto(`${lr.url}/local-projects/${project.id}/tasks`);
   await page.getByRole('button', { name: 'Create new task' }).click();
   await page.getByPlaceholder('Task title...').fill('Late to the board');
   await page.getByRole('switch', { name: 'Start' }).click(); // create only
@@ -91,13 +91,13 @@ test('a new task opens even when the board hears about it late', async ({
 
 test('a link to a task that no longer exists lands on the board', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const project = await vk.createProject('demo');
-  await vk.createTask(project.id, 'Still here');
+  const project = await lr.createProject('demo');
+  await lr.createTask(project.id, 'Still here');
 
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/00000000-0000-4000-8000-000000000000`
+    `${lr.url}/local-projects/${project.id}/tasks/00000000-0000-4000-8000-000000000000`
   );
 
   await expect(page).toHaveURL(

@@ -1,25 +1,25 @@
-# Codex: how VK drives the app-server
+# Codex: how LR drives the app-server
 
 Status: current (December 2026, `@openai/codex@0.180.0`)
 Scope: `crates/executors/src/executors/codex.rs` and `codex/`
 
-VK runs Codex as `npx -y @openai/codex@<version> app-server` and talks to it
+LR runs Codex as `npx -y @openai/codex@<version> app-server` and talks to it
 in JSON-RPC over stdio, one message per line. This note records how that works
 since the move from Codex 0.86 to 0.180, what was measured against the real
 CLI, and how to test against it again.
 
 ## No codex crates
 
-Until December 2026 VK depended on OpenAI's `codex-core`, `codex-protocol`,
+Until December 2026 LR depended on OpenAI's `codex-core`, `codex-protocol`,
 `codex-app-server-protocol` and `mcp-types` git crates, pinned at
 `rust-v0.86.0`. They pulled a whole agent runtime into the build (262 crates,
 including `starlark`, whose `allocative` dependency held the Rust toolchain
-back), their own `rmcp`, `reqwest` and `lru`, and tied VK to one Codex
+back), their own `rmcp`, `reqwest` and `lru`, and tied LR to one Codex
 release.
 
-`codex/protocol.rs` now defines only the messages VK sends and reads. It is
+`codex/protocol.rs` now defines only the messages LR sends and reads. It is
 read leniently: unknown fields are ignored, unknown item and status values
-become `Unknown`, so a newer CLI adding things does not break VK. To see the
+become `Unknown`, so a newer CLI adding things does not break LR. To see the
 whole protocol of the pinned CLI:
 
 ```bash
@@ -33,7 +33,7 @@ against the real CLI (below). There are no crates to move in step.
 
 ## The session
 
-| VK | Codex |
+| LR | Codex |
 | --- | --- |
 | initialize | `initialize`, then the `initialized` notification |
 | login check | `getAuthStatus` (`requiresOpenaiAuth`, `authMethod`) |
@@ -42,38 +42,38 @@ against the real CLI (below). There are no crates to move in step.
 | review | thread as above, then `review/start` with a custom target |
 | `/compact` | `thread/fork`, then `thread/compact/start` |
 | `/mcp` | `mcpServerStatus/list`, no thread |
-| `/status`, `/init` when `AGENTS.md` exists | no Codex at all: VK writes a `StaticReply` line |
-| run finished | `turn/completed`: `failed` → the VK run fails, otherwise it succeeds |
+| `/status`, `/init` when `AGENTS.md` exists | no Codex at all: LR writes a `StaticReply` line |
+| run finished | `turn/completed`: `failed` → the LR run fails, otherwise it succeeds |
 
 - **Session id = thread id.** The normalizer pushes the `thread.id` of every
   `thread/start` / `thread/fork` response. Follow-ups fork rather than resume,
-  so the earlier thread stays as it was and a VK follow-up that goes back to
-  an earlier run continues from that run (VK did the same before by copying
+  so the earlier thread stays as it was and a LR follow-up that goes back to
+  an earlier run continues from that run (LR did the same before by copying
   rollout files). `thread/fork` is sent with `excludeTurns: true`; without it
   the response carries the whole history.
 - **Settings.** `thread/start` takes model, provider, cwd, approval policy,
-  sandbox, base and developer instructions. Everything else VK lets you set
+  sandbox, base and developer instructions. Everything else LR lets you set
   (reasoning effort and summary, `profile`, `include_apply_patch_tool`,
   `compact_prompt`) goes in `config`, as `config.toml` keys.
 - **`on-failure` is gone.** Codex v2's approval policies are `untrusted`,
-  `on-request` and `never`. VK's `OnFailure` setting now behaves as
+  `on-request` and `never`. LR's `OnFailure` setting now behaves as
   `on-request`.
 - **Commit reminder and denial feedback** start another `turn/start` on the
   same thread when `turn/completed` arrives, instead of ending the run.
 
 ## Approvals and questions
 
-Codex asks VK with server requests:
+Codex asks LR with server requests:
 
 - `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`
-  → VK's approval service (`request_tool_approval`), under the item's id. The
+  → LR's approval service (`request_tool_approval`), under the item's id. The
   answer is `accept`, `acceptForSession` (auto-approve), `decline` (denied
   without a reason: the turn carries on) or `cancel` (denied with a reason:
   the turn stops and the reason goes back as a new turn, "User feedback: …").
   The feedback is queued before the answer is sent, because `cancel` produces
   the `turn/completed` that sends it.
-- `item/tool/requestUserInput` → VK's question cards
-  (`request_user_question`). Headers are made unique, since VK attributes
+- `item/tool/requestUserInput` → LR's question cards
+  (`request_user_question`). Headers are made unique, since LR attributes
   answers by header; Codex gets answers back by question id.
 - Anything else gets a JSON-RPC "method not found" error.
 
@@ -93,7 +93,7 @@ types only.
 Entries are keyed by Codex's item id: created on `item/started`, grown by
 deltas, settled on `item/completed`.
 
-| Codex | VK entry |
+| Codex | LR entry |
 | --- | --- |
 | `agentMessage` (+ `item/agentMessage/delta`) | assistant message, streamed |
 | `reasoning` (+ summary / text deltas) | thinking; the summary if there is one, else the raw text |
@@ -125,7 +125,7 @@ login, 0.180 offers only the `gpt-6*` / `gpt-5.6-luna` family:
 (`DEFAULT`, `HIGH`, `APPROVALS`, `MAX`) therefore name no model and use Codex's
 default; specific models come from discovery. `MAX` now means
 `model_reasoning_effort: max`. 0.180 adds the `max`, `ultra` and `persistent`
-effort levels; VK accepts the first two.
+effort levels; LR accepts the first two.
 
 ## Testing against the real CLI
 
@@ -138,7 +138,7 @@ sends. Spawn `app-server`, send `initialize`, `initialized`, `thread/start`
 and `turn/start`, answer server requests, and log every line; the fixtures were
 recorded that way. Use a cheap model (`gpt-6-luna`, effort `low`).
 
-**Through VK**, start a normal (not `qa-mode`) server in a sandbox like the API
+**Through LR**, start a normal (not `qa-mode`) server in a sandbox like the API
 tests do (`VK_ASSET_DIR`, `VK_TEMP_DIR`, `VK_CACHE_DIR`, `HOME`,
 `BACKEND_PORT=0`), with `CODEX_HOME` pointing at the real `~/.codex` for the
 login, and a `profiles.json` in the sandbox assets with a cheap variant:

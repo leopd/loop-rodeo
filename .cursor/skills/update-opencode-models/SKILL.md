@@ -8,7 +8,7 @@ description: Update vibe-kanban's OpenCode model presets. Use when the user ment
 This skill documents how to add/adjust model presets for vibe-kanban's OpenCode
 executor.
 
-## How OpenCode Models Work in VK
+## How OpenCode Models Work in LR
 
 The OpenCode CLI is **pinned** in `crates/executors/src/executors/opencode.rs`
 in `build_command_builder()`:
@@ -17,7 +17,7 @@ in `build_command_builder()`:
 let builder = CommandBuilder::new("npx -y opencode-ai@X.Y.Z")
 ```
 
-VK runs OpenCode as a **server** (`serve`) and drives it over its local HTTP
+LR runs OpenCode as a **server** (`serve`) and drives it over its local HTTP
 API. Model selection is not a CLI flag; the `model` and `variant` values from the
 profile are sent in the prompt request (see `sdk.rs`, `PromptRequest`).
 
@@ -33,7 +33,7 @@ Key fields on the `Opencode` executor struct (`opencode.rs`):
   `mode`.
 
 Because the model field is free-form and passed straight to the OpenCode
-server, VK does **not** gate models client-side. Any model your OpenCode
+server, LR does **not** gate models client-side. Any model your OpenCode
 providers expose will work.
 
 ## Step 1: Determine the provider and model IDs
@@ -53,7 +53,7 @@ for mid, info in p['models'].items():
 "
 ```
 
-- The **model ID** is the registry key (e.g. `grok-4.5`); the VK `model` value
+- The **model ID** is the registry key (e.g. `grok-4.5`); the LR `model` value
   is `<provider>/<model-id>` (e.g. `xai/grok-4.5`).
 - The **variant / thinking levels** come from each model's `reasoning_options`
   (`type: "effort"`, `values: [...]`). Only create variants for values a model

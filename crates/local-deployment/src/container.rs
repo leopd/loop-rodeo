@@ -956,7 +956,7 @@ impl LocalContainerService {
         )
         .await
     }
-    /// The standing instructions for one coding-agent run: the VK system
+    /// The standing instructions for one coding-agent run: the LR system
     /// prompt, the project's and the agent's, with variables filled in. Read
     /// afresh for every launch, so edits reach the next follow-up of an agent
     /// that takes a system prompt.

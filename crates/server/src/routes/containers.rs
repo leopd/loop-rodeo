@@ -138,12 +138,12 @@ mod tests {
     fn missing_workspace_is_bad_request_not_500() {
         let err = api_error_for_container_resolve(
             "containers/attempt-context",
-            "/tmp/vk-worktree/vibe-kanban",
+            "/tmp/lr-worktree/vibe-kanban",
             sqlx::Error::RowNotFound,
         );
         match &err {
             ApiError::BadRequest(msg) => {
-                assert!(msg.contains("/tmp/vk-worktree/vibe-kanban"));
+                assert!(msg.contains("/tmp/lr-worktree/vibe-kanban"));
             }
             other => panic!("expected BadRequest, got {other:?}"),
         }
@@ -185,13 +185,13 @@ mod tests {
         )
         .await
         .unwrap();
-        Workspace::update_container_ref(&pool, workspace_id, "/tmp/vk-worktree")
+        Workspace::update_container_ref(&pool, workspace_id, "/tmp/lr-worktree")
             .await
             .unwrap();
 
         let info = resolve_workspace_for_container_ref(
             &pool,
-            "/tmp/vk-worktree/vibe-kanban",
+            "/tmp/lr-worktree/vibe-kanban",
             "containers/attempt-context",
         )
         .await
