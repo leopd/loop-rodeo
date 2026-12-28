@@ -171,7 +171,8 @@
         "descriptionWithRepo": "Elige una nueva rama de destino para {{repo}}.",
         "inProgress": "Cambiando...",
         "placeholder": "Selecciona una rama de destino",
-        "title": "Cambiar rama de destino"
+        "title": "Cambiar rama de destino",
+        "rebaseNow": "Hacer rebase sobre ella ahora"
       }
     }
   },
@@ -367,6 +368,30 @@
       "commits_other": "commits",
       "conflicts": "Conflictos",
       "upToDate": "Al día"
+    },
+    "blocked": {
+      "agentRunning": "Espera a que termine el agente",
+      "conflicts": "Resuelve primero los conflictos",
+      "rebaseInProgress": "Termina o cancela primero el rebase en curso",
+      "mergedPr": "Ya fusionado mediante pull request",
+      "openPr": "Hay un pull request abierto: fusiónalo allí",
+      "remoteTarget": "{{branch}} es una rama remota: abre un pull request",
+      "nothingToMerge": "No hay commits que fusionar en {{branch}}",
+      "behind_one": "{{branch}} tiene 1 commit nuevo: haz rebase primero",
+      "behind_other": "{{branch}} tiene {{count}} commits nuevos: haz rebase primero",
+      "uncommitted_one": "1 cambio sin confirmar: confírmalo primero",
+      "uncommitted_other": "{{count}} cambios sin confirmar: confírmalos primero",
+      "upToDate": "Al día con {{branch}}"
+    },
+    "hint": {
+      "merge_one": "Fusionar (squash) 1 commit en {{branch}}",
+      "merge_other": "Fusionar (squash) {{count}} commits en {{branch}}",
+      "rebase_one": "Rebase sobre {{branch}}, que tiene 1 commit nuevo",
+      "rebase_other": "Rebase sobre {{branch}}, que tiene {{count}} commits nuevos"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "loading": "Cargando tareas...",

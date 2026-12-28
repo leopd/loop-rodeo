@@ -171,7 +171,8 @@
         "descriptionWithRepo": "{{repo}} の新しいターゲットブランチを選択してください。",
         "inProgress": "変更中...",
         "placeholder": "ターゲットブランチを選択",
-        "title": "ターゲットブランチを変更"
+        "title": "ターゲットブランチを変更",
+        "rebaseNow": "今すぐそのブランチにリベースする"
       }
     }
   },
@@ -367,6 +368,30 @@
       "commits_other": "コミット",
       "conflicts": "競合",
       "upToDate": "最新"
+    },
+    "blocked": {
+      "agentRunning": "エージェントの終了を待ってください",
+      "conflicts": "先に競合を解決してください",
+      "rebaseInProgress": "進行中のリベースを先に完了または中止してください",
+      "mergedPr": "プルリクエストでマージ済みです",
+      "openPr": "プルリクエストが開いています。そちらでマージしてください",
+      "remoteTarget": "{{branch}} はリモートブランチです。プルリクエストを作成してください",
+      "nothingToMerge": "{{branch}} にマージするコミットはありません",
+      "behind_one": "{{branch}} に新しいコミットが 1 件あります。先にリベースしてください",
+      "behind_other": "{{branch}} に新しいコミットが {{count}} 件あります。先にリベースしてください",
+      "uncommitted_one": "未コミットの変更が 1 件あります。先にコミットしてください",
+      "uncommitted_other": "未コミットの変更が {{count}} 件あります。先にコミットしてください",
+      "upToDate": "{{branch}} と同期済みです"
+    },
+    "hint": {
+      "merge_one": "1 件のコミットを {{branch}} にスカッシュマージ",
+      "merge_other": "{{count}} 件のコミットを {{branch}} にスカッシュマージ",
+      "rebase_one": "{{branch}} にリベース(新しいコミット 1 件)",
+      "rebase_other": "{{branch}} にリベース(新しいコミット {{count}} 件)"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "loading": "タスクを読み込み中...",

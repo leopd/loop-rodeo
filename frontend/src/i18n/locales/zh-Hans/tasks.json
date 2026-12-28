@@ -57,7 +57,8 @@
         "descriptionWithRepo": "为 {{repo}} 选择新的目标分支。",
         "placeholder": "选择目标分支",
         "action": "更改分支",
-        "inProgress": "更改中..."
+        "inProgress": "更改中...",
+        "rebaseNow": "同时立即变基到该分支"
       }
     }
   },
@@ -416,6 +417,30 @@
       "states": {
         "creating": "创建中..."
       }
+    },
+    "blocked": {
+      "agentRunning": "请等待代理完成",
+      "conflicts": "请先解决冲突",
+      "rebaseInProgress": "请先完成或中止进行中的变基",
+      "mergedPr": "已通过拉取请求合并",
+      "openPr": "有一个打开的拉取请求:请在那里合并",
+      "remoteTarget": "{{branch}} 是远程分支:请改为创建拉取请求",
+      "nothingToMerge": "没有可合并到 {{branch}} 的提交",
+      "behind_one": "{{branch}} 有 1 个新提交:请先变基",
+      "behind_other": "{{branch}} 有 {{count}} 个新提交:请先变基",
+      "uncommitted_one": "1 个未提交的更改:请先提交",
+      "uncommitted_other": "{{count}} 个未提交的更改:请先提交",
+      "upToDate": "已与 {{branch}} 同步"
+    },
+    "hint": {
+      "merge_one": "将 1 个提交压缩合并到 {{branch}}",
+      "merge_other": "将 {{count}} 个提交压缩合并到 {{branch}}",
+      "rebase_one": "变基到 {{branch}}(有 1 个新提交)",
+      "rebase_other": "变基到 {{branch}}(有 {{count}} 个新提交)"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "createAttemptDialog": {

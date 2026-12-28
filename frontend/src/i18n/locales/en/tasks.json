@@ -57,7 +57,8 @@
         "descriptionWithRepo": "Choose a new target branch for {{repo}}.",
         "placeholder": "Select a target branch",
         "action": "Change Branch",
-        "inProgress": "Changing..."
+        "inProgress": "Changing...",
+        "rebaseNow": "Also rebase onto it now"
       }
     }
   },
@@ -493,6 +494,30 @@
       "states": {
         "creating": "Creating..."
       }
+    },
+    "blocked": {
+      "agentRunning": "Wait for the agent to finish",
+      "conflicts": "Resolve the conflicts first",
+      "rebaseInProgress": "Finish or abort the rebase in progress first",
+      "mergedPr": "Already merged by pull request",
+      "openPr": "A pull request is open: merge it there",
+      "remoteTarget": "{{branch}} is a remote branch: open a pull request instead",
+      "nothingToMerge": "No commits to merge into {{branch}}",
+      "behind_one": "{{branch}} has 1 new commit: rebase first",
+      "behind_other": "{{branch}} has {{count}} new commits: rebase first",
+      "uncommitted_one": "1 uncommitted change: commit it first",
+      "uncommitted_other": "{{count}} uncommitted changes: commit them first",
+      "upToDate": "Up to date with {{branch}}"
+    },
+    "hint": {
+      "merge_one": "Squash-merge 1 commit into {{branch}}",
+      "merge_other": "Squash-merge {{count}} commits into {{branch}}",
+      "rebase_one": "Rebase onto {{branch}}, which has 1 new commit",
+      "rebase_other": "Rebase onto {{branch}}, which has {{count}} new commits"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "createAttemptDialog": {

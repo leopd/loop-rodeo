@@ -57,7 +57,8 @@
         "descriptionWithRepo": "Choisissez une nouvelle branche cible pour {{repo}}.",
         "placeholder": "Sélectionner une branche cible",
         "action": "Changer de branche",
-        "inProgress": "Changement en cours..."
+        "inProgress": "Changement en cours...",
+        "rebaseNow": "Rebaser dessus maintenant"
       }
     }
   },
@@ -492,6 +493,30 @@
       "states": {
         "creating": "Création en cours..."
       }
+    },
+    "blocked": {
+      "agentRunning": "Attendez que l'agent ait terminé",
+      "conflicts": "Résolvez d'abord les conflits",
+      "rebaseInProgress": "Terminez ou annulez d'abord le rebase en cours",
+      "mergedPr": "Déjà fusionné par pull request",
+      "openPr": "Une pull request est ouverte : fusionnez-la là-bas",
+      "remoteTarget": "{{branch}} est une branche distante : ouvrez une pull request",
+      "nothingToMerge": "Aucun commit à fusionner dans {{branch}}",
+      "behind_one": "{{branch}} a 1 nouveau commit : faites d'abord un rebase",
+      "behind_other": "{{branch}} a {{count}} nouveaux commits : faites d'abord un rebase",
+      "uncommitted_one": "1 modification non commitée : commitez-la d'abord",
+      "uncommitted_other": "{{count}} modifications non commitées : commitez-les d'abord",
+      "upToDate": "À jour avec {{branch}}"
+    },
+    "hint": {
+      "merge_one": "Fusionner (squash) 1 commit dans {{branch}}",
+      "merge_other": "Fusionner (squash) {{count}} commits dans {{branch}}",
+      "rebase_one": "Rebaser sur {{branch}}, qui a 1 nouveau commit",
+      "rebase_other": "Rebaser sur {{branch}}, qui a {{count}} nouveaux commits"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "createAttemptDialog": {

@@ -15,11 +15,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip.tsx';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Diff, RepoBranchStatus, Merge, Workspace } from 'shared/types';
 import { ChangeTargetBranchDialog } from '@/components/dialogs/tasks/ChangeTargetBranchDialog';
 import RepoSelector from '@/components/tasks/RepoSelector';
-import { RebaseDialog } from '@/components/dialogs/tasks/RebaseDialog';
 import { useTranslation } from 'react-i18next';
 import { useAttemptRepo } from '@/hooks/useAttemptRepo';
 import { useGitOperations } from '@/hooks/useGitOperations';
@@ -29,6 +29,14 @@ import {
   pickDefaultRepoId,
   summarizeRepoChanges,
 } from '@/utils/repoChangeSummary';
+import {
+  getMergeState,
+  getRebaseState,
+  type GitActionState,
+} from '@/utils/gitActionState';
+
+/** How long the diff must sit still before branch status is re-read. */
+const DIFF_SETTLE_MS = 500;
 
 interface GitOperationsProps {
   selectedAttempt: Workspace;
@@ -91,6 +99,50 @@ function GitOperations({
   const { data: branches = [] } = useRepoBranches(selectedRepoId);
   const isChangingTargetBranch = git.states.changeTargetBranchPending;
 
+  // Branch status is polled, so after an action it can show the old counts
+  // for a few seconds. Actions wait for a fresh read before saying they are
+  // done, so the buttons never offer to repeat what just happened.
+  const queryClient = useQueryClient();
+  const refreshBranchStatus = useCallback(
+    () =>
+      queryClient.refetchQueries({
+        queryKey: ['branchStatus', selectedAttempt.id],
+      }),
+    [queryClient, selectedAttempt.id]
+  );
+
+  // Edits in the worktree change what merge and rebase can do (uncommitted
+  // changes block both), and the diff stream hears about them long before
+  // the next poll would.
+  const diffSignature = useMemo(
+    () =>
+      diffStats
+        .map(
+          (d) =>
+            `${d.repoId}:${d.newPath ?? d.oldPath}:${d.additions}:${d.deletions}`
+        )
+        .join('|'),
+    [diffStats]
+  );
+  const lastDiffSignature = useRef(diffSignature);
+  useEffect(() => {
+    if (diffSignature === lastDiffSignature.current) return;
+    lastDiffSignature.current = diffSignature;
+    // While the agent runs the buttons are locked anyway.
+    if (isAttemptRunning) return;
+    const timer = setTimeout(() => {
+      void refreshBranchStatus();
+    }, DIFF_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [diffSignature, isAttemptRunning, refreshBranchStatus]);
+
+  // The agent usually commits as it finishes, so re-read the counts then.
+  const wasRunning = useRef(isAttemptRunning);
+  useEffect(() => {
+    if (wasRunning.current && !isAttemptRunning) void refreshBranchStatus();
+    wasRunning.current = isAttemptRunning;
+  }, [isAttemptRunning, refreshBranchStatus]);
+
   // Local state for git operations
   const [merging, setMerging] = useState(false);
   const [rebasing, setRebasing] = useState(false);
@@ -113,10 +165,17 @@ function GitOperations({
         branches,
         isChangingTargetBranch: isChangingTargetBranch,
         repoName: selectedRepoName,
+        offerRebase: canRebaseOntoAnotherBranch,
       });
 
       if (result.action === 'confirmed' && result.branchName) {
-        await handleChangeTargetBranchClick(result.branchName);
+        const currentTarget = getSelectedRepoStatus()?.target_branch_name;
+        if (result.rebase && currentTarget) {
+          // The rebase endpoint switches the target branch too.
+          await performRebase(result.branchName, currentTarget);
+        } else {
+          await handleChangeTargetBranchClick(result.branchName);
+        }
       }
     } catch (error) {
       // User cancelled - do nothing
@@ -183,6 +242,49 @@ function GitOperations({
     };
   }, [getSelectedRepoStatus]);
 
+  const mergeState = useMemo(
+    () =>
+      selectedRepoStatus
+        ? getMergeState({ status: selectedRepoStatus, isAttemptRunning })
+        : null,
+    [selectedRepoStatus, isAttemptRunning]
+  );
+  const rebaseState = useMemo(
+    () =>
+      selectedRepoStatus
+        ? getRebaseState({ status: selectedRepoStatus, isAttemptRunning })
+        : null,
+    [selectedRepoStatus, isAttemptRunning]
+  );
+  // Rebasing onto a different branch is offered from the target branch
+  // dialog; being up to date with the current target doesn't rule it out.
+  const canRebaseOntoAnotherBranch =
+    !!rebaseState &&
+    (rebaseState.enabled || rebaseState.blocker === 'upToDate');
+
+  const targetBranchName =
+    selectedRepoStatus?.target_branch_name ||
+    selectedBranch ||
+    t('git.branch.current');
+
+  /** Tooltip saying what the button does, or why it can't. */
+  const actionHint = (action: 'merge' | 'rebase', s: GitActionState) => {
+    if (s.blocker === null) {
+      return t(`git.hint.${action}`, {
+        count: s.count,
+        branch: targetBranchName,
+      });
+    }
+    // Only the pluralised reasons take a count.
+    const count =
+      s.blocker === 'behind'
+        ? (selectedRepoStatus?.commits_behind ?? 0)
+        : s.blocker === 'uncommitted'
+          ? (selectedRepoStatus?.uncommitted_count ?? 0)
+          : undefined;
+    return t(`git.blocked.${s.blocker}`, { count, branch: targetBranchName });
+  };
+
   const mergeButtonLabel = useMemo(() => {
     if (mergeSuccess) return t('git.states.merged');
     if (merging) return t('git.states.merging');
@@ -208,6 +310,7 @@ function GitOperations({
       await git.actions.merge({
         repoId,
       });
+      await refreshBranchStatus();
       setMergeSuccess(true);
       setTimeout(() => setMergeSuccess(false), 2000);
     } finally {
@@ -215,9 +318,9 @@ function GitOperations({
     }
   };
 
-  const handleRebaseWithNewBranchAndUpstream = async (
+  const performRebase = async (
     newBaseBranch: string,
-    selectedUpstream: string
+    oldBaseBranch: string
   ) => {
     setRebasing(true);
     try {
@@ -225,11 +328,12 @@ function GitOperations({
       if (!repoId) return;
       await git.actions.rebase({
         repoId,
-        newBaseBranch: newBaseBranch,
-        oldBaseBranch: selectedUpstream,
+        newBaseBranch,
+        oldBaseBranch,
       });
-      // The dialog has already closed, and a clean rebase otherwise changes
-      // nothing on screen but a commit count: say that it happened.
+      await refreshBranchStatus();
+      // A clean rebase otherwise changes nothing on screen but a commit
+      // count: say that it happened.
       setRebaseSuccess(true);
       setTimeout(() => setRebaseSuccess(false), 2000);
     } catch {
@@ -240,29 +344,10 @@ function GitOperations({
     }
   };
 
-  const handleRebaseDialogOpen = async () => {
-    try {
-      const defaultTargetBranch = getSelectedRepoStatus()?.target_branch_name;
-      const result = await RebaseDialog.show({
-        branches,
-        isRebasing: rebasing,
-        initialTargetBranch: defaultTargetBranch,
-        initialUpstreamBranch: defaultTargetBranch,
-        repoName: selectedRepoName,
-      });
-      if (
-        result.action === 'confirmed' &&
-        result.branchName &&
-        result.upstreamBranch
-      ) {
-        await handleRebaseWithNewBranchAndUpstream(
-          result.branchName,
-          result.upstreamBranch
-        );
-      }
-    } catch (error) {
-      // User cancelled - do nothing
-    }
+  const handleRebaseClick = async () => {
+    const target = getSelectedRepoStatus()?.target_branch_name;
+    if (!target) return;
+    await performRebase(target, target);
   };
 
   const isVertical = layout === 'vertical';
@@ -277,14 +362,11 @@ function GitOperations({
 
   const actionsClasses = isVertical
     ? 'flex flex-wrap items-center gap-2'
-    : 'shrink-0 flex flex-wrap items-center gap-2 overflow-y-hidden overflow-x-visible max-h-8';
+    : 'shrink-0 flex items-center gap-2';
 
   const statusChips = (
-    <div className="flex items-center gap-2 text-xs min-w-0 overflow-hidden whitespace-nowrap">
+    <div className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap">
       {(() => {
-        const commitsAhead = selectedRepoStatus?.commits_ahead ?? 0;
-        const commitsBehind = selectedRepoStatus?.commits_behind ?? 0;
-
         if (hasConflictsCalculated) {
           return (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/60 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
@@ -334,38 +416,8 @@ function GitOperations({
           );
         }
 
-        const chips: React.ReactNode[] = [];
-        if (commitsAhead > 0) {
-          chips.push(
-            <span
-              key="ahead"
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100/70 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300"
-            >
-              +{commitsAhead} {t('git.status.commits', { count: commitsAhead })}{' '}
-              {t('git.status.ahead')}
-            </span>
-          );
-        }
-        if (commitsBehind > 0) {
-          chips.push(
-            <span
-              key="behind"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100/60 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300"
-            >
-              {commitsBehind}{' '}
-              {t('git.status.commits', { count: commitsBehind })}{' '}
-              {t('git.status.behind')}
-            </span>
-          );
-        }
-        if (chips.length > 0)
-          return <div className="flex items-center gap-2">{chips}</div>;
-
-        return (
-          <span className="text-muted-foreground hidden sm:inline">
-            {t('git.status.upToDate')}
-          </span>
-        );
+        // Ahead/behind counts live on the merge and rebase buttons.
+        return null;
       })()}
     </div>
   );
@@ -396,11 +448,7 @@ function GitOperations({
             <TooltipTrigger asChild>
               <span className="inline-flex items-center gap-1.5 max-w-[280px] px-2 py-0.5 rounded-full bg-muted text-xs font-medium min-w-0">
                 <GitBranchIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                <span className="truncate">
-                  {getSelectedRepoStatus()?.target_branch_name ||
-                    selectedBranch ||
-                    t('git.branch.current')}
-                </span>
+                <span className="truncate">{targetBranchName}</span>
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom">
@@ -482,49 +530,95 @@ function GitOperations({
           </div>
         ) : selectedRepoStatus ? (
           <div className={actionsClasses}>
-            <Button
-              onClick={handleMergeClick}
-              disabled={
-                mergeInfo.hasMergedPR ||
-                mergeInfo.hasOpenPR ||
-                merging ||
-                hasConflictsCalculated ||
-                isAttemptRunning ||
-                selectedRepoStatus?.is_target_remote ||
-                ((selectedRepoStatus?.commits_ahead ?? 0) === 0 &&
-                  !mergeSuccess)
-              }
-              variant="outline"
-              size="xs"
-              className="border-success text-success hover:bg-success gap-1 shrink-0"
-              aria-label={mergeButtonLabel}
-            >
-              <GitBranchIcon className="h-3.5 w-3.5" />
-              <span className="truncate max-w-[10ch]">{mergeButtonLabel}</span>
-            </Button>
-
-            <Button
-              onClick={handleRebaseDialogOpen}
-              disabled={
-                rebasing ||
-                rebaseSuccess ||
-                isAttemptRunning ||
-                hasConflictsCalculated
-              }
-              variant="outline"
-              size="xs"
-              className="border-warning text-warning hover:bg-warning gap-1 shrink-0"
-              aria-label={rebaseButtonLabel}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${rebasing ? 'animate-spin' : ''}`}
+            {mergeState && (
+              <ActionButton
+                hint={actionHint('merge', mergeState)}
+                onClick={handleMergeClick}
+                disabled={!mergeState.enabled || merging || mergeSuccess}
+                className="border-success text-success hover:bg-success"
+                label={mergeButtonLabel}
+                icon={<GitBranchIcon className="h-3.5 w-3.5" />}
+                count={
+                  merging || mergeSuccess || mergeState.count === 0
+                    ? null
+                    : t('git.count.ahead', { count: mergeState.count })
+                }
               />
-              <span className="truncate max-w-[10ch]">{rebaseButtonLabel}</span>
-            </Button>
+            )}
+            {rebaseState && (
+              <ActionButton
+                hint={actionHint('rebase', rebaseState)}
+                onClick={handleRebaseClick}
+                disabled={!rebaseState.enabled || rebasing || rebaseSuccess}
+                className="border-warning text-warning hover:bg-warning"
+                label={rebaseButtonLabel}
+                icon={
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${rebasing ? 'animate-spin' : ''}`}
+                  />
+                }
+                count={
+                  rebasing || rebaseSuccess || rebaseState.count === 0
+                    ? null
+                    : t('git.count.behind', { count: rebaseState.count })
+                }
+              />
+            )}
           </div>
         ) : null}
       </div>
     </div>
+  );
+}
+
+interface ActionButtonProps {
+  hint: string;
+  onClick: () => void;
+  disabled: boolean;
+  className: string;
+  label: string;
+  icon: React.ReactNode;
+  /** Commits the action would take in, shown on the button; null hides it. */
+  count: string | null;
+}
+
+/**
+ * A merge or rebase button with a tooltip saying what it would do, or why it
+ * is disabled. A disabled button gets no pointer events, so the tooltip
+ * hangs off a wrapper instead.
+ */
+function ActionButton({
+  hint,
+  onClick,
+  disabled,
+  className,
+  label,
+  icon,
+  count,
+}: ActionButtonProps) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex shrink-0" tabIndex={disabled ? 0 : -1}>
+            <Button
+              onClick={onClick}
+              disabled={disabled}
+              variant="outline"
+              size="xs"
+              className={`${className} gap-1 shrink-0`}
+              aria-label={label}
+              aria-description={hint}
+            >
+              {icon}
+              <span>{label}</span>
+              {count && <span className="tabular-nums">{count}</span>}
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{hint}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 

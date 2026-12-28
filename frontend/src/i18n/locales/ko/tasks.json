@@ -171,7 +171,8 @@
         "descriptionWithRepo": "{{repo}}의 새 대상 브랜치를 선택하세요.",
         "inProgress": "변경 중...",
         "placeholder": "대상 브랜치 선택",
-        "title": "대상 브랜치 변경"
+        "title": "대상 브랜치 변경",
+        "rebaseNow": "지금 해당 브랜치로 리베이스"
       }
     }
   },
@@ -367,6 +368,30 @@
       "states": {
         "creating": "생성 중..."
       }
+    },
+    "blocked": {
+      "agentRunning": "에이전트가 끝날 때까지 기다리세요",
+      "conflicts": "먼저 충돌을 해결하세요",
+      "rebaseInProgress": "진행 중인 리베이스를 먼저 완료하거나 중단하세요",
+      "mergedPr": "풀 리퀘스트로 이미 병합되었습니다",
+      "openPr": "풀 리퀘스트가 열려 있습니다. 거기서 병합하세요",
+      "remoteTarget": "{{branch}}은(는) 원격 브랜치입니다. 풀 리퀘스트를 여세요",
+      "nothingToMerge": "{{branch}}에 병합할 커밋이 없습니다",
+      "behind_one": "{{branch}}에 새 커밋 1개가 있습니다. 먼저 리베이스하세요",
+      "behind_other": "{{branch}}에 새 커밋 {{count}}개가 있습니다. 먼저 리베이스하세요",
+      "uncommitted_one": "커밋되지 않은 변경 1개: 먼저 커밋하세요",
+      "uncommitted_other": "커밋되지 않은 변경 {{count}}개: 먼저 커밋하세요",
+      "upToDate": "{{branch}}와(과) 최신 상태입니다"
+    },
+    "hint": {
+      "merge_one": "커밋 1개를 {{branch}}에 스쿼시 병합",
+      "merge_other": "커밋 {{count}}개를 {{branch}}에 스쿼시 병합",
+      "rebase_one": "{{branch}}에 리베이스 (새 커밋 1개)",
+      "rebase_other": "{{branch}}에 리베이스 (새 커밋 {{count}}개)"
+    },
+    "count": {
+      "ahead": "↑{{count}}",
+      "behind": "↓{{count}}"
     }
   },
   "loading": "작업 로딩 중...",

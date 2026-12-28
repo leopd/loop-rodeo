@@ -34,9 +34,10 @@ test('merging from the UI lands the change on main and moves the card to Done', 
 }) => {
   const { project, task, attempt } = await finishedAttempt(vk, 'Ship it');
   await openGitActions(page, vk, project, task.id, attempt.id);
-  await expect(page.getByText('+1 commit ahead')).toBeVisible();
+  const merge = page.getByRole('button', { name: 'Merge' });
+  await expect(merge).toContainText('↑1');
 
-  await page.getByRole('button', { name: 'Merge' }).click();
+  await merge.click();
 
   await expect(
     page.locator('[data-column-id="done"]').getByText('Ship it')
@@ -45,7 +46,7 @@ test('merging from the UI lands the change on main and moves the card to Done', 
   expect(log.split('\n')[0]).toMatch(/^Ship it/);
 });
 
-test('a conflicting change on main: merge is refused and main is untouched', async ({
+test('a conflicting change on main: merge is locked until a rebase, and main is untouched', async ({
   page,
   vk,
 }) => {
@@ -59,18 +60,17 @@ test('a conflicting change on main: merge is refused and main is untouched', asy
   const mainBefore = vk.git(project.repoPath, 'rev-parse', 'main');
 
   await openGitActions(page, vk, project, task.id, attempt.id);
-  await expect(page.getByText(/1 commit behind/)).toBeVisible();
-  await page.getByRole('button', { name: 'Merge' }).click();
-  // Git's own explanation, not "an internal error occurred".
-  await expect(
-    page.getByText(/base branch 'main' is 1 commits ahead/)
-  ).toBeVisible();
+  // The server would refuse this merge, so the button doesn't offer it, and
+  // says why.
+  const merge = page.getByRole('button', { name: 'Merge' });
+  await expect(merge).toBeDisabled();
+  await expect(merge).toHaveAccessibleDescription(
+    'main has 1 new commit: rebase first'
+  );
 
-  await page.getByRole('button', { name: 'Rebase' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Rebase Task Attempt' })
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Rebase' }).last().click();
+  const rebase = page.getByRole('button', { name: 'Rebase' });
+  await expect(rebase).toContainText('↓1');
+  await rebase.click();
 
   // The rebase stops on the conflict: the panel says so and names the file,
   // and merging is off until it is resolved or aborted.
@@ -113,19 +113,15 @@ test('diffs open collapsed, and a rebase says when it is done', async ({
   await file.click();
   await expect(page.getByText('QA mode created this file')).toBeVisible();
 
-  await expect(page.getByText(/1 commit behind/)).toBeVisible();
-  await page.getByRole('button', { name: 'Rebase', exact: true }).click();
-  // The dialog's own Rebase, next to Cancel; the toolbar's is behind it.
-  await page
-    .getByRole('button', { name: 'Cancel' })
-    .locator('..')
-    .getByRole('button', { name: 'Rebase', exact: true })
-    .click();
+  // The count is on the button, where the layout can't squeeze it out.
+  const rebase = page.getByRole('button', { name: 'Rebase', exact: true });
+  await expect(rebase).toContainText('↓1');
+  await expect(rebase).toBeInViewport({ ratio: 1 });
+  await rebase.click();
 
   await expect(page.getByRole('button', { name: 'Rebased!' })).toBeVisible();
-  await expect(page.getByText(/1 commit behind/)).toHaveCount(0);
-  // ...and the button comes back for next time.
-  await expect(
-    page.getByRole('button', { name: 'Rebase', exact: true })
-  ).toBeEnabled();
+  // ...then, now that there is nothing to rebase, it stays off and says so.
+  await expect(rebase).toBeDisabled();
+  await expect(rebase).not.toContainText('↓');
+  await expect(rebase).toHaveAccessibleDescription('Up to date with main');
 });
