@@ -29,6 +29,7 @@
     "editBranchName": "브랜치 이름 편집",
     "gitActions": "Git 작업",
     "openInIde": "Open attempt in IDE",
+    "openFile": "파일 열기",
     "task": "Task",
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
@@ -160,8 +161,7 @@
     "copyBranchName": "브랜치 이름 복사",
     "showDiffs": "변경 사항 표시",
     "hideDiffs": "변경 사항 숨기기",
-    "backToBoard": "보드로 돌아가기",
-    "openFile": "파일 열기"
+    "backToBoard": "보드로 돌아가기"
   },
   "branches": {
     "changeTarget": {

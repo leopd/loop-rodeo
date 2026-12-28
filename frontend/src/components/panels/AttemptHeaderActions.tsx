@@ -8,7 +8,6 @@ import {
   CodeXml,
   Copy,
   FileDiff,
-  FileSearch,
   X,
 } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -32,7 +31,6 @@ import { WorkspaceWithSession } from '@/types/attempt';
 import { useConversationScroll } from '@/contexts/ConversationScrollContext';
 import { useTurnCollapseControls } from '@/stores/useTurnCollapseStore';
 import { writeClipboardViaBridge } from '@/vscode/bridge';
-import { OpenFileDialog } from '@/components/dialogs/tasks/OpenFileDialog';
 
 interface AttemptHeaderActionsProps {
   onClose: () => void;
@@ -62,10 +60,6 @@ export const AttemptHeaderActions = ({
   const { hasTurns, setAllCollapsed } = useTurnCollapseControls();
 
   const containerRef = attempt?.container_ref ?? null;
-  const attemptId = attempt?.id;
-  const openFile = useCallback(() => {
-    if (attemptId) void OpenFileDialog.show({ attemptId });
-  }, [attemptId]);
   const [copied, setCopied] = useState(false);
   const copiedTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -128,12 +122,6 @@ export const AttemptHeaderActions = ({
               >
                 <Copy />
                 {t('attemptHeaderActions.copyBranchName')}
-              </DropdownMenuItem>
-            )}
-            {attemptId && (
-              <DropdownMenuItem onClick={openFile}>
-                <FileSearch />
-                {t('attemptHeaderActions.openFile')}
               </DropdownMenuItem>
             )}
             {containerRef && (
@@ -200,24 +188,6 @@ export const AttemptHeaderActions = ({
             </TooltipTrigger>
             <TooltipContent side="bottom">
               {t('attemptHeaderActions.scrollToBottom')}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )}
-      {attemptId && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="icon"
-                aria-label={t('attemptHeaderActions.openFile')}
-                onClick={openFile}
-              >
-                <FileSearch className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {t('attemptHeaderActions.openFile')}
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

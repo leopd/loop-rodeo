@@ -26,11 +26,6 @@ vi.mock('@/contexts/ConversationScrollContext', () => ({
   useConversationScroll: () => scroll.value,
 }));
 
-const showOpenFile = vi.hoisted(() => vi.fn());
-vi.mock('@/components/dialogs/tasks/OpenFileDialog', () => ({
-  OpenFileDialog: { show: showOpenFile },
-}));
-
 import { AttemptHeaderActions } from './AttemptHeaderActions';
 import type { WorkspaceWithSession } from '@/types/attempt';
 
@@ -176,11 +171,7 @@ describe('AttemptHeaderActions scroll-to-bottom', () => {
 });
 
 describe('AttemptHeaderActions open file', () => {
-  const openFile = () =>
-    screen.queryByRole('button', { name: 'attemptHeaderActions.openFile' });
-
-  it('opens the quick-open dialog for the attempt', () => {
-    showOpenFile.mockReset();
+  it('lives in the actions menu, not as a header button', () => {
     render(
       <AttemptHeaderActions
         onClose={() => {}}
@@ -188,62 +179,6 @@ describe('AttemptHeaderActions open file', () => {
         attempt={{ id: 'a1' } as WorkspaceWithSession}
       />
     );
-    act(() => openFile()!.click());
-    expect(showOpenFile).toHaveBeenCalledWith({ attemptId: 'a1' });
-  });
-
-  it('is not offered without an attempt', () => {
-    renderHeader();
-    expect(openFile()).toBeNull();
-  });
-});
-
-describe('AttemptHeaderActions layout mode', () => {
-  const renderWithMode = (mode: 'diffs' | null, onModeChange = vi.fn()) => {
-    render(
-      <AttemptHeaderActions
-        onClose={() => {}}
-        task={task}
-        mode={mode}
-        onModeChange={onModeChange}
-      />
-    );
-    return onModeChange;
-  };
-  const item = (label: 'Diffs') => screen.getByLabelText(label);
-
-  it('has no mode toggles without a mode handler', () => {
-    renderHeader();
-    expect(screen.queryByLabelText('Layout mode')).toBeNull();
-  });
-
-  it('switches to diffs and records it', () => {
-    const capture = vi.fn();
-    posthog.value = { capture };
-    const onModeChange = renderWithMode(null);
-    act(() => item('Diffs').click());
-    expect(onModeChange).toHaveBeenCalledWith('diffs');
-    expect(capture).toHaveBeenCalledWith(
-      'diffs_navigated',
-      expect.objectContaining({ trigger: 'button' })
-    );
-  });
-
-  it('closes the view when the active toggle is clicked again', () => {
-    const capture = vi.fn();
-    posthog.value = { capture };
-    const onModeChange = renderWithMode('diffs');
-    act(() => item('Diffs').click());
-    expect(onModeChange).toHaveBeenCalledWith(null);
-    expect(capture).toHaveBeenCalledWith(
-      'view_closed',
-      expect.objectContaining({ from_view: 'diffs' })
-    );
-  });
-
-  it('still switches mode without analytics', () => {
-    const onModeChange = renderWithMode(null);
-    act(() => item('Diffs').click());
-    expect(onModeChange).toHaveBeenCalledWith('diffs');
+    expect(screen.queryByRole('button', { name: /open ?file/i })).toBeNull();
   });
 });

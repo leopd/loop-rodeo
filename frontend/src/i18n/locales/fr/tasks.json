@@ -568,12 +568,12 @@
     "copyBranchName": "Copier le nom de la branche",
     "showDiffs": "Afficher les diffs",
     "hideDiffs": "Masquer les diffs",
-    "backToBoard": "Retour au tableau",
-    "openFile": "Ouvrir un fichier"
+    "backToBoard": "Retour au tableau"
   },
   "actionsMenu": {
     "attempt": "Tentative",
     "openInIde": "Ouvrir la tentative dans l'IDE",
+    "openFile": "Ouvrir un fichier",
     "viewProcesses": "Voir les processus",
     "viewRelatedTasks": "Voir les tâches associées",
     "createNewAttempt": "Créer une nouvelle tentative",

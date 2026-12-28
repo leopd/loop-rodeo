@@ -59,6 +59,9 @@ vi.mock('@/components/dialogs/tasks/GitActionsDialog', () => ({
 vi.mock('@/components/dialogs/tasks/EditBranchNameDialog', () => ({
   EditBranchNameDialog: dialog(),
 }));
+vi.mock('@/components/dialogs/tasks/OpenFileDialog', () => ({
+  OpenFileDialog: dialog(),
+}));
 
 import { ActionsDropdown } from './actions-dropdown';
 import { DropdownMenuItem } from './dropdown-menu';
@@ -68,6 +71,7 @@ import { ViewRelatedTasksDialog } from '@/components/dialogs/tasks/ViewRelatedTa
 import { CreateAttemptDialog } from '@/components/dialogs/tasks/CreateAttemptDialog';
 import { GitActionsDialog } from '@/components/dialogs/tasks/GitActionsDialog';
 import { EditBranchNameDialog } from '@/components/dialogs/tasks/EditBranchNameDialog';
+import { OpenFileDialog } from '@/components/dialogs/tasks/OpenFileDialog';
 
 const attempt = {
   id: 'attempt-1',
@@ -267,6 +271,14 @@ describe('ActionsDropdown actions', () => {
     expect(openInEditorFor).toHaveBeenLastCalledWith('attempt-1');
     click('actionsMenu.openInIde');
     expect(openInEditor).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the quick-open file dialog for the attempt', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    click('actionsMenu.openFile');
+    expect(OpenFileDialog.show).toHaveBeenCalledWith({
+      attemptId: 'attempt-1',
+    });
   });
 
   it('opens the attempt dialogs with the attempt they are for', () => {

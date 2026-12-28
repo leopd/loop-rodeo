@@ -152,12 +152,11 @@ describe('AttemptHeaderActions, compact', () => {
       .getAllByRole('menuitem')
       .map((el) => el.textContent);
 
-    expect(names.slice(0, 6)).toEqual([
+    expect(names.slice(0, 5)).toEqual([
       COLLAPSE,
       EXPAND,
       'attemptHeaderActions.showDiffs',
       'attemptHeaderActions.copyBranchName',
-      'attemptHeaderActions.openFile',
       'attemptHeaderActions.copyWorktreePath',
     ]);
     expect(names).toContain('actionsMenu.openInIde');
@@ -173,7 +172,7 @@ describe('AttemptHeaderActions, compact', () => {
   it('opens the quick-open dialog for the attempt from the menu', () => {
     openFileDialog.show.mockReset();
     renderHeader();
-    choose('attemptHeaderActions.openFile');
+    choose('actionsMenu.openFile');
     expect(openFileDialog.show).toHaveBeenCalledWith({
       attemptId: expect.any(String),
     });

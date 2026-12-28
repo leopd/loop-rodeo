@@ -29,6 +29,7 @@
     "editBranchName": "Editar nombre de rama",
     "gitActions": "Acciones de Git",
     "openInIde": "Open attempt in IDE",
+    "openFile": "Abrir archivo",
     "task": "Task",
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
@@ -160,8 +161,7 @@
     "copyBranchName": "Copiar nombre de rama",
     "showDiffs": "Mostrar diferencias",
     "hideDiffs": "Ocultar diferencias",
-    "backToBoard": "Volver al tablero",
-    "openFile": "Abrir archivo"
+    "backToBoard": "Volver al tablero"
   },
   "branches": {
     "changeTarget": {

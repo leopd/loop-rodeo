@@ -479,12 +479,12 @@
     "copyBranchName": "複製分支名稱",
     "showDiffs": "顯示差異",
     "hideDiffs": "隱藏差異",
-    "backToBoard": "返回看板",
-    "openFile": "開啟檔案"
+    "backToBoard": "返回看板"
   },
   "actionsMenu": {
     "attempt": "嘗試",
     "openInIde": "在 IDE 中開啟嘗試",
+    "openFile": "開啟檔案",
     "viewProcesses": "查看程序",
     "viewRelatedTasks": "查看相關任務",
     "createNewAttempt": "建立新嘗試",

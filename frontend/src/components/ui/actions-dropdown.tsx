@@ -19,6 +19,7 @@ import { ViewRelatedTasksDialog } from '@/components/dialogs/tasks/ViewRelatedTa
 import { CreateAttemptDialog } from '@/components/dialogs/tasks/CreateAttemptDialog';
 import { GitActionsDialog } from '@/components/dialogs/tasks/GitActionsDialog';
 import { EditBranchNameDialog } from '@/components/dialogs/tasks/EditBranchNameDialog';
+import { OpenFileDialog } from '@/components/dialogs/tasks/OpenFileDialog';
 import { useProject } from '@/contexts/ProjectContext';
 import { openTaskForm } from '@/lib/openTaskForm';
 import { tasksApi } from '@/lib/api';
@@ -92,6 +93,12 @@ export function ActionsDropdown({
     e.stopPropagation();
     if (!attempt?.id) return;
     openInEditor();
+  };
+
+  const handleOpenFile = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!attempt?.id) return;
+    void OpenFileDialog.show({ attemptId: attempt.id });
   };
 
   const handleViewProcesses = (e: React.MouseEvent) => {
@@ -182,6 +189,12 @@ export function ActionsDropdown({
                   {t('actionsMenu.openInIde')}
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem
+                disabled={!attempt?.id}
+                onClick={handleOpenFile}
+              >
+                {t('actionsMenu.openFile')}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!attempt?.id}
                 onClick={handleViewProcesses}

@@ -29,6 +29,7 @@
     "editBranchName": "ブランチ名を編集",
     "gitActions": "Gitアクション",
     "openInIde": "Open attempt in IDE",
+    "openFile": "ファイルを開く",
     "task": "Task",
     "viewProcesses": "View processes",
     "viewRelatedTasks": "View related tasks",
@@ -160,8 +161,7 @@
     "copyBranchName": "ブランチ名をコピー",
     "showDiffs": "差分を表示",
     "hideDiffs": "差分を隠す",
-    "backToBoard": "ボードに戻る",
-    "openFile": "ファイルを開く"
+    "backToBoard": "ボードに戻る"
   },
   "branches": {
     "changeTarget": {
