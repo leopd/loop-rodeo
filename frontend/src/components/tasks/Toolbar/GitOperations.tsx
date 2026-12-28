@@ -606,7 +606,9 @@ function ActionButton({
               disabled={disabled}
               variant="outline"
               size="xs"
-              className={`${className} gap-1 shrink-0`}
+              // Fading alone leaves the green/amber readable as "go"; drain
+              // the colour too so an unavailable action looks it.
+              className={`${className} gap-1 shrink-0 disabled:grayscale`}
               aria-label={label}
               aria-description={hint}
             >
