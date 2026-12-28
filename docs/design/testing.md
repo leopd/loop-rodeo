@@ -44,7 +44,7 @@ server is pointed into it with:
 - `VK_*` variables of the agent running the tests are removed.
 
 The starting `config.json` is the server's own default (a throwaway server
-writes it once per run), with onboarding done and analytics, sounds and
+writes it once per run), with onboarding done and sounds and
 notifications off.
 
 ### Agents are always the mock

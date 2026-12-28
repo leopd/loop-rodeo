@@ -5,16 +5,11 @@ import { useTurnCollapseStore } from '@/stores/useTurnCollapseStore';
 import type { TaskWithAttemptStatus } from 'shared/types';
 
 // The collapse controls are the only thing under test here; the rest of the
-// header drags in routing, analytics and a dropdown that have nothing to do
+// header drags in routing and a dropdown that have nothing to do
 // with them.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-
-const posthog = vi.hoisted(() => ({
-  value: undefined as { capture: (...args: unknown[]) => void } | undefined,
-}));
-vi.mock('posthog-js/react', () => ({ usePostHog: () => posthog.value }));
 
 vi.mock('../ui/actions-dropdown', () => ({ ActionsDropdown: () => null }));
 
@@ -47,7 +42,6 @@ const expandAll = () =>
 
 beforeEach(() => {
   scroll.value = null;
-  posthog.value = undefined;
   act(() => store().reset('attempt-1'));
 });
 

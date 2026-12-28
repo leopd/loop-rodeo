@@ -66,7 +66,6 @@ export function makeConfig(overrides: Partial<Config> = {}): Config {
       remote_ssh_user: null,
     },
     use_editor: true,
-    analytics_enabled: false,
     workspace_dir: null,
     language: 'BROWSER',
     git_branch_prefix: 'vk',

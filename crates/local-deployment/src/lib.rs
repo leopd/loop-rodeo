@@ -7,7 +7,6 @@ use executors::profile::ExecutorConfigs;
 use git::GitService;
 use services::services::{
     agent_prompt::{merge_agent_prompt, migrate_variant_prompts},
-    analytics::{AnalyticsConfig, AnalyticsContext, AnalyticsService, generate_user_id},
     approvals::Approvals,
     auth::AuthContext,
     config::{Config, load_config_from_file, save_config_to_file},
@@ -42,9 +41,7 @@ pub mod pty;
 #[derive(Clone)]
 pub struct LocalDeployment {
     config: Arc<RwLock<Config>>,
-    user_id: String,
     db: DBService,
-    analytics: Option<AnalyticsService>,
     container: LocalContainerService,
     git: GitService,
     project: ProjectService,
@@ -109,17 +106,8 @@ impl Deployment for LocalDeployment {
             raw_config.executor_profile = recommended_executor;
         }
 
-        // Check if app version has changed and set release notes flag
-        {
-            let current_version = utils::version::APP_VERSION;
-            let stored_version = raw_config.last_app_version.as_deref();
-
-            if stored_version != Some(current_version) {
-                // Show release notes only if this is an upgrade (not first install)
-                raw_config.show_release_notes = stored_version.is_some();
-                raw_config.last_app_version = Some(current_version.to_string());
-            }
-        }
+        // Record the version that last wrote this config
+        raw_config.last_app_version = Some(utils::version::APP_VERSION.to_string());
 
         // Always save config (may have been migrated or version updated)
         save_config_to_file(&raw_config, &config_path()).await?;
@@ -141,8 +129,6 @@ impl Deployment for LocalDeployment {
         }
 
         let config = Arc::new(RwLock::new(raw_config));
-        let user_id = generate_user_id();
-        let analytics = AnalyticsConfig::new().map(AnalyticsService::new);
         let git = GitService::new();
         let project = ProjectService::new();
         let repo = RepoService::new();
@@ -208,19 +194,12 @@ impl Deployment for LocalDeployment {
 
         let oauth_handoffs = Arc::new(RwLock::new(HashMap::new()));
 
-        // We need to make analytics accessible to the ContainerService
-        // TODO: Handle this more gracefully
-        let analytics_ctx = analytics.as_ref().map(|s| AnalyticsContext {
-            user_id: user_id.clone(),
-            analytics_service: s.clone(),
-        });
         let container = LocalContainerService::new(
             db.clone(),
             msg_stores.clone(),
             config.clone(),
             git.clone(),
             image.clone(),
-            analytics_ctx,
             approvals.clone(),
             queued_message_service.clone(),
             remote_client.clone().ok(),
@@ -234,21 +213,15 @@ impl Deployment for LocalDeployment {
         let pty = PtyService::new();
         {
             let db = db.clone();
-            let analytics = analytics.as_ref().map(|s| AnalyticsContext {
-                user_id: user_id.clone(),
-                analytics_service: s.clone(),
-            });
             let container = container.clone();
             let rc = remote_client.clone().ok();
-            PrMonitorService::spawn(db, analytics, container, rc).await;
+            PrMonitorService::spawn(db, container, rc).await;
         }
         ScheduledFollowUpService::spawn(db.clone(), container.clone());
 
         let deployment = Self {
             config,
-            user_id,
             db,
-            analytics,
             container,
             git,
             project,
@@ -268,20 +241,12 @@ impl Deployment for LocalDeployment {
         Ok(deployment)
     }
 
-    fn user_id(&self) -> &str {
-        &self.user_id
-    }
-
     fn config(&self) -> &Arc<RwLock<Config>> {
         &self.config
     }
 
     fn db(&self) -> &DBService {
         &self.db
-    }
-
-    fn analytics(&self) -> &Option<AnalyticsService> {
-        &self.analytics
     }
 
     fn container(&self) -> &impl ContainerService {

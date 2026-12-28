@@ -128,7 +128,7 @@ async function stop(child: ChildProcess) {
 
 /**
  * The config every server starts with: the server's own defaults, with
- * onboarding done and analytics/notifications/sounds off. Written once by the
+ * onboarding done and notifications/sounds off. Written once by the
  * global setup.
  */
 export async function writeConfigTemplate() {
@@ -141,7 +141,6 @@ export async function writeConfigTemplate() {
     );
     config.disclaimer_acknowledged = true;
     config.onboarding_acknowledged = true;
-    config.analytics_enabled = false;
     config.notifications.sound_enabled = false;
     config.notifications.push_enabled = false;
     // The task panel's feature showcase would cover the page on first open.

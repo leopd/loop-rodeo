@@ -290,8 +290,8 @@ fn parse_port(log: &str) -> Option<u16> {
 
 /// The config every test server starts with: the server's own defaults (so
 /// this never goes stale when fields are added), with onboarding done and
-/// anything that reaches outside the sandbox — analytics, desktop
-/// notifications, sounds — switched off. Produced once per test binary by
+/// anything that reaches outside the sandbox — desktop notifications,
+/// sounds — switched off. Produced once per test binary by
 /// letting a throwaway server write its default config.
 fn config_template() -> &'static str {
     static TEMPLATE: OnceLock<String> = OnceLock::new();
@@ -308,7 +308,6 @@ fn config_template() -> &'static str {
         let mut config: Value = serde_json::from_str(&raw).unwrap();
         config["disclaimer_acknowledged"] = json!(true);
         config["onboarding_acknowledged"] = json!(true);
-        config["analytics_enabled"] = json!(false);
         config["notifications"]["sound_enabled"] = json!(false);
         config["notifications"]["push_enabled"] = json!(false);
         serde_json::to_string_pretty(&config).unwrap()

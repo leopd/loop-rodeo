@@ -8,7 +8,7 @@ async fn config_round_trips_and_is_saved_to_disk() {
     let info: Value = server.get("/info").await;
     let mut config = info["config"].clone();
     assert_eq!(
-        config["analytics_enabled"], false,
+        config["notifications"]["sound_enabled"], false,
         "test template not applied"
     );
 

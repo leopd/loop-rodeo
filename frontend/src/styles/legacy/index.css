@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Chivo+Mono:ital,wght@0,100..900;1,100..900&family=Noto+Emoji:wght@300..700&display=swap');
-
 /*
  * The classic UI's Tailwind build.
  *
@@ -54,7 +52,7 @@
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     'Courier New', monospace;
-  --font-chivo-mono: 'Chivo Mono', 'Noto Emoji', monospace;
+  --font-chivo-mono: 'Chivo Mono Variable', 'Noto Emoji Variable', monospace;
 
   /* One step smaller than Tailwind's. */
   --text-xs: 0.625rem;
@@ -465,14 +463,14 @@ body,
    characters per line than a proportional face, so prose switches to the
    system font there. Code keeps its own monospace stack. */
 .legacy-design {
-  --font-prose: 'Chivo Mono', 'Noto Emoji', monospace;
+  --font-prose: 'Chivo Mono Variable', 'Noto Emoji Variable', monospace;
 }
 
 @media (max-width: 639px) {
   .legacy-design {
     --font-prose:
       system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
-      'Noto Emoji', sans-serif;
+      'Noto Emoji Variable', sans-serif;
   }
 }
 

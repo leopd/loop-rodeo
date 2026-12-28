@@ -149,12 +149,10 @@ pnpm build
 
 ### Environment variables
 
-The following environment variables can be configured at build time or runtime:
+The following environment variables are read when the application starts:
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `POSTHOG_API_KEY` | Build-time | Empty | PostHog analytics API key (analytics are disabled if empty) |
-| `POSTHOG_API_ENDPOINT` | Build-time | Empty | PostHog analytics endpoint (analytics are disabled if empty) |
 | `PORT` | Runtime | Auto-assign | **Production**: Server port. **Dev**: Frontend port (backend uses PORT+1) |
 | `BACKEND_PORT` | Runtime | `0` (auto-assign) | Backend server port (dev mode only, overrides PORT+1) |
 | `FRONTEND_PORT` | Runtime | `3000` | Frontend dev server port (dev mode only, overrides PORT) |
@@ -164,9 +162,8 @@ The following environment variables can be configured at build time or runtime:
 | `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup |
 | `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://vk.example.com`). Their host names are also accepted in the `Host` header; see below |
 
-**Build-time variables** must be set when running `pnpm run build`. **Runtime
-variables** are read when the application starts. Analytics are off unless you
-build with the PostHog variables set.
+Loop Rodeo has no analytics or telemetry, and the UI's fonts are bundled, so
+the app itself contacts no third-party services.
 
 ### Self-hosting behind a reverse proxy or custom domain
 

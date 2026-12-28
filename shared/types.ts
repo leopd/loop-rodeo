@@ -364,7 +364,7 @@ export type TagSearchParams = { search: string | null, };
 
 export type TokenResponse = { access_token: string, expires_at: string | null, };
 
-export type UserSystemInfo = { config: Config, analytics_user_id: string, login_status: LoginStatus, environment: Environment, 
+export type UserSystemInfo = { config: Config, login_status: LoginStatus, environment: Environment, 
 /**
  * Capabilities supported per executor (e.g., { "CLAUDE_CODE": ["SESSION_FORK"] })
  */
@@ -554,7 +554,7 @@ export type Config = { config_version: string, theme: ThemeMode, executor_profil
  * external editor (`editor`). When false, every "Open in editor/IDE"
  * button and menu item is hidden.
  */
-use_editor: boolean, github: GitHubConfig, analytics_enabled: boolean, workspace_dir: string | null, last_app_version: string | null, show_release_notes: boolean, language: UiLanguage, git_branch_prefix: string, showcases: ShowcaseState, pr_auto_description_enabled: boolean, pr_auto_description_prompt: string | null, 
+use_editor: boolean, github: GitHubConfig, workspace_dir: string | null, last_app_version: string | null, language: UiLanguage, git_branch_prefix: string, showcases: ShowcaseState, pr_auto_description_enabled: boolean, pr_auto_description_prompt: string | null, 
 /**
  * DOA: opts into the Workspaces beta UI (the `ui-new` directories under `frontend/src`), which is
  * deprecated-on-arrival. We ship the classic projects + Kanban UI; this stays
