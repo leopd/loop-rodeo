@@ -20,6 +20,11 @@ import {
   searchTagsAndFiles,
   type SearchResultItem,
 } from '@/lib/searchTagsAndFiles';
+import {
+  getMatchingDiffFiles,
+  matchFileTagTrigger,
+  mergeFileTagResults,
+} from '@/components/ui/wysiwyg/lib/file-tag-search';
 import { TypeaheadMenu } from './typeahead-menu-components';
 
 class FileTagOption extends MenuOption {
@@ -31,44 +36,6 @@ class FileTagOption extends MenuOption {
     super(key);
     this.item = item;
   }
-}
-
-const MAX_FILE_RESULTS = 10;
-
-interface DiffFileResult {
-  path: string;
-  name: string;
-  is_file: boolean;
-  match_type: 'FileName' | 'DirectoryName' | 'FullPath';
-  score: bigint;
-}
-
-function getMatchingDiffFiles(
-  query: string,
-  diffPaths: Set<string>
-): DiffFileResult[] {
-  if (!query) return [];
-  const lowerQuery = query.toLowerCase();
-  return Array.from(diffPaths)
-    .filter((path) => {
-      const name = path.split('/').pop() || path;
-      return (
-        name.toLowerCase().includes(lowerQuery) ||
-        path.toLowerCase().includes(lowerQuery)
-      );
-    })
-    .map((path) => {
-      const name = path.split('/').pop() || path;
-      const nameMatches = name.toLowerCase().includes(lowerQuery);
-      return {
-        path,
-        name,
-        is_file: true,
-        match_type: nameMatches ? ('FileName' as const) : ('FullPath' as const),
-        // High score to rank diff files above server results
-        score: BigInt(Number.MAX_SAFE_INTEGER),
-      };
-    });
 }
 
 export function FileTagTypeaheadPlugin({
@@ -100,32 +67,11 @@ export function FileTagTypeaheadPlugin({
 
       // Get local diff files first (files from current workspace changes)
       const localFiles = getMatchingDiffFiles(query, diffPaths);
-      const localFilePaths = new Set(localFiles.map((f) => f.path));
 
       // Here query is a string, including possible empty string ''
       searchTagsAndFiles(query, { repoIds, projectId })
         .then((serverResults) => {
-          // Separate tags and files from server results
-          const tagResults = serverResults.filter((r) => r.type === 'tag');
-          const serverFileResults = serverResults
-            .filter((r) => r.type === 'file')
-            .filter((r) => !localFilePaths.has(r.file!.path)); // Dedupe
-
-          // Limit total file results: prioritize local diff files
-          const limitedLocalFiles = localFiles.slice(0, MAX_FILE_RESULTS);
-          const remainingSlots = MAX_FILE_RESULTS - limitedLocalFiles.length;
-          const limitedServerFiles = serverFileResults.slice(0, remainingSlots);
-
-          // Build merged results: tags, then local files (ranked higher), then server files
-          const mergedResults: SearchResultItem[] = [
-            ...tagResults,
-            ...limitedLocalFiles.map((file) => ({
-              type: 'file' as const,
-              file,
-            })),
-            ...limitedServerFiles,
-          ];
-
+          const mergedResults = mergeFileTagResults(serverResults, localFiles);
           setOptions(mergedResults.map((r) => new FileTagOption(r)));
         })
         .catch((err) => {
@@ -137,17 +83,7 @@ export function FileTagTypeaheadPlugin({
 
   return (
     <LexicalTypeaheadMenuPlugin<FileTagOption>
-      triggerFn={(text) => {
-        // Match @ followed by any non-whitespace characters
-        const match = /(?:^|\s)@([^\s@]*)$/.exec(text);
-        if (!match) return null;
-        const offset = match.index + match[0].indexOf('@');
-        return {
-          leadOffset: offset,
-          matchingString: match[1],
-          replaceableString: match[0].slice(match[0].indexOf('@')),
-        };
-      }}
+      triggerFn={matchFileTagTrigger}
       options={options}
       onQueryChange={onQueryChange}
       onOpen={() => setIsOpen(true)}

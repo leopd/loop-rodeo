@@ -16,6 +16,10 @@ mod streams;
 mod tasks;
 
 #[cfg(feature = "qa-mode")]
+mod attempt_pr;
+#[cfg(feature = "qa-mode")]
+mod attempt_routes;
+#[cfg(feature = "qa-mode")]
 mod attempts;
 #[cfg(feature = "qa-mode")]
 mod files;

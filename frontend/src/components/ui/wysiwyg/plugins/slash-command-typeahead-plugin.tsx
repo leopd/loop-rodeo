@@ -13,6 +13,10 @@ import { usePortalContainer } from '@/contexts/PortalContainerContext';
 import { useSlashCommands } from '@/hooks/useSlashCommands';
 import { useTaskAttemptId } from '@/components/ui/wysiwyg/context/task-attempt-context';
 import { useTypeaheadOpen } from '@/components/ui/wysiwyg/context/typeahead-open-context';
+import {
+  filterSlashCommands,
+  matchSlashCommandTrigger,
+} from '@/components/ui/wysiwyg/lib/slash-command-search';
 import { TypeaheadMenu } from './typeahead-menu-components';
 
 class SlashCommandOption extends MenuOption {
@@ -22,20 +26,6 @@ class SlashCommandOption extends MenuOption {
     super(`slash-command-${command.name}`);
     this.command = command;
   }
-}
-
-function filterSlashCommands(
-  all: SlashCommandDescription[],
-  query: string
-): SlashCommandDescription[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return all;
-
-  const startsWith = all.filter((c) => c.name.toLowerCase().startsWith(q));
-  const includes = all.filter(
-    (c) => !startsWith.includes(c) && c.name.toLowerCase().includes(q)
-  );
-  return [...startsWith, ...includes];
 }
 
 export function SlashCommandTypeaheadPlugin({
@@ -94,17 +84,7 @@ export function SlashCommandTypeaheadPlugin({
 
   return (
     <LexicalTypeaheadMenuPlugin<SlashCommandOption>
-      triggerFn={(text) => {
-        const match = /^(\s*)\/([^\s/]*)$/.exec(text);
-        if (!match) return null;
-
-        const slashOffset = match[1].length;
-        return {
-          leadOffset: slashOffset,
-          matchingString: match[2],
-          replaceableString: match[0].slice(slashOffset),
-        };
-      }}
+      triggerFn={matchSlashCommandTrigger}
       options={options}
       onQueryChange={updateOptions}
       onOpen={() => setIsOpen(true)}

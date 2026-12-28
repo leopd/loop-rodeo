@@ -231,6 +231,11 @@ fn spawn_server(root: &Path, extra_env: &[(&str, &str)]) -> (Child, u16) {
         .env("VK_QA_MOCK_LINE_DELAY_SECS", "0")
         .env("RUST_LOG", "debug")
         .env_remove("PORT")
+        // Would point agent config (MCP servers) or `gh` at the real ones.
+        .env_remove("CODEX_HOME")
+        .env_remove("GH_CONFIG_DIR")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")

@@ -176,6 +176,13 @@ Both leave out the dormant client of the deprecated hosted service (see
 CLAUDE.md): remote client, cloud migration, organizations, sign-in. The lists
 are in `frontend/vitest.config.ts` and `scripts/coverage.sh`.
 
+The frontend also leaves out files that sit outside `ui-new/` but are only
+imported from it, so the classic UI never runs them (`useCreateModeState`,
+`CreatePRDialog`, `SequenceTracker`…). That list is hand-kept: a file that
+gains a classic-UI importer should come off it. To regenerate it, walk the
+imports from `src/main.tsx` without following edges out of `ui-new` files;
+whatever is left unreachable belongs on the list.
+
 A process only writes its coverage profile when it exits normally, so the
 harnesses stop what they start gracefully: the server gets SIGTERM (it shuts
 down cleanly on it), `mcp_task_server` gets end-of-input, and either is killed

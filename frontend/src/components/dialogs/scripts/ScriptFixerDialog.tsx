@@ -27,8 +27,15 @@ import { repoApi, attemptsApi } from '@/lib/api';
 import { useLogStream } from '@/hooks/useLogStream';
 import { useExecutionProcesses } from '@/hooks/useExecutionProcesses';
 import type { RepoWithTargetBranch, PatchType, UpdateRepo } from 'shared/types';
+import {
+  latestScriptProcess,
+  scriptFromRepo,
+  scriptRunStatus,
+  scriptUpdate,
+  type ScriptType,
+} from './scriptFixerUtils';
 
-export type ScriptType = 'setup' | 'cleanup' | 'dev_server' | 'archive';
+export type { ScriptType };
 
 export interface ScriptFixerDialogProps {
   scriptType: ScriptType;
@@ -69,25 +76,10 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
     const { executionProcesses } = useExecutionProcesses(activeSessionId);
 
     // Find the latest process for this script type
-    const latestProcess = useMemo(() => {
-      const runReason =
-        scriptType === 'setup'
-          ? 'setupscript'
-          : scriptType === 'cleanup'
-            ? 'cleanupscript'
-            : scriptType === 'archive'
-              ? 'archivescript'
-              : 'devserver';
-      const filtered = executionProcesses.filter(
-        (p) => p.run_reason === runReason && !p.dropped
-      );
-      // Sort by created_at descending and return the first one
-      return filtered.sort(
-        (a, b) =>
-          new Date(b.created_at as unknown as string).getTime() -
-          new Date(a.created_at as unknown as string).getTime()
-      )[0];
-    }, [executionProcesses, scriptType]);
+    const latestProcess = useMemo(
+      () => latestScriptProcess(executionProcesses, scriptType),
+      [executionProcesses, scriptType]
+    );
 
     // Stream logs for the latest process
     const { logs: rawLogs, error: logsError } = useLogStream(
@@ -98,16 +90,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
     );
 
     // Compute status for the latest process
-    const isProcessRunning = latestProcess?.status === 'running';
-    const isProcessCompleted = latestProcess?.status === 'completed';
-    const isProcessKilled = latestProcess?.status === 'killed';
-    const isProcessFailed = latestProcess?.status === 'failed';
-    // exit_code can be null, number, or BigInt - convert to Number for comparison
-    const exitCode = latestProcess?.exit_code;
-    const isExitCodeZero = exitCode == null || Number(exitCode) === 0;
-    const isProcessSuccessful = isProcessCompleted && isExitCodeZero;
-    const hasProcessError =
-      isProcessFailed || (isProcessCompleted && !isExitCodeZero);
+    const runStatus = scriptRunStatus(latestProcess);
 
     // Reset selectedRepoId on dialog re-open
     useEffect(() => {
@@ -128,14 +111,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
           const repo = await repoApi.getById(selectedRepoId);
           if (cancelled) return;
 
-          const scriptContent =
-            scriptType === 'setup'
-              ? (repo.setup_script ?? '')
-              : scriptType === 'cleanup'
-                ? (repo.cleanup_script ?? '')
-                : scriptType === 'archive'
-                  ? (repo.archive_script ?? '')
-                  : (repo.dev_server_script ?? '');
+          const scriptContent = scriptFromRepo(repo, scriptType);
 
           setScript(scriptContent);
           setOriginalScript(scriptContent);
@@ -175,15 +151,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
 
       try {
         // Only send the field being edited - other fields will be preserved by the backend
-        const scriptValue = script.trim() || null;
-        const updateData: Partial<UpdateRepo> =
-          scriptType === 'setup'
-            ? { setup_script: scriptValue }
-            : scriptType === 'cleanup'
-              ? { cleanup_script: scriptValue }
-              : scriptType === 'archive'
-                ? { archive_script: scriptValue }
-                : { dev_server_script: scriptValue };
+        const updateData = scriptUpdate(scriptType, script);
 
         await repoApi.update(selectedRepoId, updateData as UpdateRepo);
 
@@ -210,15 +178,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
 
       try {
         // Only send the field being edited - other fields will be preserved by the backend
-        const scriptValue = script.trim() || null;
-        const updateData: Partial<UpdateRepo> =
-          scriptType === 'setup'
-            ? { setup_script: scriptValue }
-            : scriptType === 'cleanup'
-              ? { cleanup_script: scriptValue }
-              : scriptType === 'archive'
-                ? { archive_script: scriptValue }
-                : { dev_server_script: scriptValue };
+        const updateData = scriptUpdate(scriptType, script);
 
         await repoApi.update(selectedRepoId, updateData as UpdateRepo);
 
@@ -343,21 +303,21 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
                 {/* Status indicator */}
                 {latestProcess && (
                   <div className="flex items-center gap-2 text-sm">
-                    {isProcessRunning ? (
+                    {runStatus === 'running' ? (
                       <>
                         <RunningDots />
                         <span className="text-muted-foreground">
                           {t('scriptFixer.statusRunning')}
                         </span>
                       </>
-                    ) : isProcessSuccessful ? (
+                    ) : runStatus === 'success' ? (
                       <>
                         <span className="size-2 rounded-full bg-success" />
                         <span className="text-success">
                           {t('scriptFixer.statusSuccess')}
                         </span>
                       </>
-                    ) : hasProcessError ? (
+                    ) : runStatus === 'failed' ? (
                       <>
                         <span className="size-2 rounded-full bg-destructive bg-error" />
                         <span className="text-destructive text-error">
@@ -366,7 +326,7 @@ const ScriptFixerDialogImpl = NiceModal.create<ScriptFixerDialogProps>(
                           })}
                         </span>
                       </>
-                    ) : isProcessKilled ? (
+                    ) : runStatus === 'killed' ? (
                       <>
                         <span className="size-2 rounded-full bg-low" />
                         <span className="text-muted-foreground">

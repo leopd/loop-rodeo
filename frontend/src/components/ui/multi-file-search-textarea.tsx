@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AutoExpandingTextarea } from '@/components/ui/auto-expanding-textarea';
 import { usePortalContainer } from '@/contexts/PortalContainerContext';
 import { projectsApi, repoApi } from '@/lib/api';
+import { findFileListToken, insertFileListPath } from '@/utils/fileListInput';
 
 import type { SearchResult } from 'shared/types';
 
@@ -134,39 +135,6 @@ export function MultiFileSearchTextarea({
     };
   }, [searchQuery, searchId, searchType]);
 
-  // Find current token boundaries based on cursor position
-  const findCurrentToken = (text: string, cursorPosition: number) => {
-    const textBefore = text.slice(0, cursorPosition);
-    const textAfter = text.slice(cursorPosition);
-
-    // Find the last separator (comma or newline) before cursor
-    const lastSeparatorIndex = Math.max(
-      textBefore.lastIndexOf(','),
-      textBefore.lastIndexOf('\n')
-    );
-
-    // Find the next separator after cursor
-    const nextSeparatorIndex = Math.min(
-      textAfter.indexOf(',') === -1
-        ? Infinity
-        : textAfter.indexOf(',') + cursorPosition,
-      textAfter.indexOf('\n') === -1
-        ? Infinity
-        : textAfter.indexOf('\n') + cursorPosition
-    );
-
-    const tokenStart = lastSeparatorIndex + 1;
-    const tokenEnd =
-      nextSeparatorIndex === Infinity ? text.length : nextSeparatorIndex;
-    const token = text.slice(tokenStart, tokenEnd).trim();
-
-    return {
-      token,
-      start: tokenStart,
-      end: tokenEnd,
-    };
-  };
-
   // Handle text changes and detect current token
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const newValue = e.target.value;
@@ -174,7 +142,7 @@ export function MultiFileSearchTextarea({
 
     onChange(newValue);
 
-    const { token, start, end } = findCurrentToken(newValue, cursorPosition);
+    const { token, start, end } = findFileListToken(newValue, cursorPosition);
 
     setCurrentTokenStart(start);
     setCurrentTokenEnd(end);
@@ -229,23 +197,12 @@ export function MultiFileSearchTextarea({
   const selectFile = (file: FileSearchResult) => {
     if (currentTokenStart === -1) return;
 
-    const before = value.slice(0, currentTokenStart);
-    const after = value.slice(currentTokenEnd);
-
-    // Smart comma handling - add ", " if not at end and next char isn't comma/newline
-    let insertion = file.path;
-    const trimmedAfter = after.trimStart();
-    const needsComma =
-      trimmedAfter.length > 0 &&
-      !trimmedAfter.startsWith(',') &&
-      !trimmedAfter.startsWith('\n');
-
-    if (needsComma || trimmedAfter.length === 0) {
-      insertion += ', ';
-    }
-
-    const newValue =
-      before.trimEnd() + (before.trimEnd() ? ' ' : '') + insertion + after;
+    const { value: newValue, cursor: newCursorPos } = insertFileListPath(
+      value,
+      currentTokenStart,
+      currentTokenEnd,
+      file.path
+    );
     onChange(newValue);
 
     setShowDropdown(false);
@@ -254,8 +211,6 @@ export function MultiFileSearchTextarea({
     // Focus back to textarea and position cursor after insertion
     setTimeout(() => {
       if (textareaRef.current) {
-        const newCursorPos =
-          currentTokenStart + (before.trimEnd() ? 1 : 0) + insertion.length;
         textareaRef.current.focus();
         textareaRef.current.setSelectionRange(newCursorPos, newCursorPos);
       }

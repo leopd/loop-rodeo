@@ -16,11 +16,19 @@ import type { WorkspaceWithSession } from '@/types/attempt';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 vi.mock('@/contexts/ProjectContext', () => ({
   useProject: () => ({ projectId: 'project-1' }),
 }));
-vi.mock('@/hooks/useOpenInEditor', () => ({ useOpenInEditor: () => vi.fn() }));
+const openInEditor = vi.hoisted(() => vi.fn());
+const openInEditorFor = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/useOpenInEditor', () => ({
+  useOpenInEditor: (attemptId?: string) => {
+    openInEditorFor(attemptId);
+    return openInEditor;
+  },
+}));
 const editor = vi.hoisted(() => ({ enabled: true }));
 vi.mock('@/hooks/useEditorEnabled', () => ({
   useEditorEnabled: () => editor.enabled,
@@ -54,6 +62,12 @@ vi.mock('@/components/dialogs/tasks/EditBranchNameDialog', () => ({
 
 import { ActionsDropdown } from './actions-dropdown';
 import { DropdownMenuItem } from './dropdown-menu';
+import { DeleteTaskConfirmationDialog } from '@/components/dialogs/tasks/DeleteTaskConfirmationDialog';
+import { ViewProcessesDialog } from '@/components/dialogs/tasks/ViewProcessesDialog';
+import { ViewRelatedTasksDialog } from '@/components/dialogs/tasks/ViewRelatedTasksDialog';
+import { CreateAttemptDialog } from '@/components/dialogs/tasks/CreateAttemptDialog';
+import { GitActionsDialog } from '@/components/dialogs/tasks/GitActionsDialog';
+import { EditBranchNameDialog } from '@/components/dialogs/tasks/EditBranchNameDialog';
 
 const attempt = {
   id: 'attempt-1',
@@ -75,6 +89,18 @@ beforeEach(() => {
   reorder.mockReset();
   reorder.mockResolvedValue({});
   openTaskForm.mockReset();
+  navigate.mockReset();
+  openInEditor.mockReset();
+  for (const d of [
+    DeleteTaskConfirmationDialog,
+    ViewProcessesDialog,
+    ViewRelatedTasksDialog,
+    CreateAttemptDialog,
+    GitActionsDialog,
+    EditBranchNameDialog,
+  ]) {
+    vi.mocked(d.show).mockReset();
+  }
   editor.enabled = true;
 });
 
@@ -207,5 +233,111 @@ describe('ActionsDropdown layout', () => {
     expect(trigger().className).toContain('w-11');
     // The default icon height gives way to the larger target.
     expect(trigger().className.split(' ')).not.toContain('h-4');
+  });
+});
+
+describe('ActionsDropdown actions', () => {
+  const click = (name: string) =>
+    fireEvent.click(within(open()).getByRole('menuitem', { name }));
+
+  it('duplicates and deletes the task', async () => {
+    const task = makeTask({ id: 't1' });
+    vi.mocked(DeleteTaskConfirmationDialog.show).mockRejectedValue(
+      new Error('cancelled')
+    );
+    render(<ActionsDropdown task={task} />);
+
+    click('actionsMenu.duplicate');
+    expect(openTaskForm).toHaveBeenCalledWith({
+      mode: 'duplicate',
+      projectId: 'project-1',
+      initialTask: task,
+    });
+
+    // Cancelling the confirmation is not an error.
+    click('common:buttons.delete');
+    expect(DeleteTaskConfirmationDialog.show).toHaveBeenCalledWith({
+      task,
+      projectId: 'project-1',
+    });
+  });
+
+  it('opens the attempt in the editor', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    expect(openInEditorFor).toHaveBeenLastCalledWith('attempt-1');
+    click('actionsMenu.openInIde');
+    expect(openInEditor).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the attempt dialogs with the attempt they are for', () => {
+    const task = makeTask({ id: 't1' });
+    render(<ActionsDropdown task={task} attempt={attempt} />);
+
+    click('actionsMenu.viewProcesses');
+    expect(ViewProcessesDialog.show).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+    });
+
+    click('actionsMenu.createNewAttempt');
+    expect(CreateAttemptDialog.show).toHaveBeenCalledWith({ taskId: 't1' });
+
+    click('actionsMenu.gitActions');
+    expect(GitActionsDialog.show).toHaveBeenCalledWith({
+      attemptId: 'attempt-1',
+      task,
+    });
+
+    click('actionsMenu.editBranchName');
+    expect(EditBranchNameDialog.show).toHaveBeenCalledWith({
+      attemptId: 'attempt-1',
+      currentBranchName: 'vk/1234-fix',
+    });
+  });
+
+  it('creates a subtask based on the attempt branch', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    click('actionsMenu.createSubtask');
+    expect(openTaskForm).toHaveBeenCalledWith({
+      mode: 'subtask',
+      projectId: 'project-1',
+      parentTaskAttemptId: 'attempt-1',
+      initialBaseBranch: 'vk/1234-fix',
+    });
+  });
+
+  it('git actions need a task as well as an attempt', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    const item = within(open()).getByRole('menuitem', {
+      name: 'actionsMenu.gitActions',
+    });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('shows related tasks for the attempt', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    click('actionsMenu.viewRelatedTasks');
+    expect(ViewRelatedTasksDialog.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: 'attempt-1',
+        projectId: 'project-1',
+        attempt,
+      })
+    );
+  });
+
+  // BUG: picking a task in the related-tasks dialog navigates to
+  // `/projects/:id/tasks/:taskId/attempts/latest`, which is not a route:
+  // `/projects/...` belongs to the dormant Workspaces UI (and has no tasks
+  // route there either). The classic route is `paths.attempt(...)`, i.e.
+  // `/local-projects/:id/tasks/:taskId/attempts/latest`.
+  it.skip('navigates to a related task in the classic UI', () => {
+    render(<ActionsDropdown attempt={attempt} />);
+    click('actionsMenu.viewRelatedTasks');
+    const { onNavigateToTask } = vi.mocked(ViewRelatedTasksDialog.show).mock
+      .calls[0][0] as { onNavigateToTask: (taskId: string) => void };
+    onNavigateToTask('t2');
+    expect(navigate).toHaveBeenCalledWith(
+      '/local-projects/project-1/tasks/t2/attempts/latest'
+    );
   });
 });

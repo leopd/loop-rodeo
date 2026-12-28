@@ -910,3 +910,210 @@ mod tests {
         );
     }
 }
+
+/// `execute` against the in-process fake server.
+#[cfg(test)]
+mod execute_tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::executors::opencode::fake_server::{CapturedLog, FakeOpencode, Reply, kinds, sse};
+
+    fn config(server: &FakeOpencode, resume: Option<&str>) -> RunConfig {
+        RunConfig {
+            base_url: server.base_url.clone(),
+            directory: "/tmp/wt".into(),
+            prompt: String::new(),
+            resume_session_id: resume.map(str::to_string),
+            model: Some("xai/grok-4.5".into()),
+            model_variant: None,
+            agent: None,
+            approvals: None,
+            auto_approve: true,
+            server_password: "pw".into(),
+            models_cache_key: "k".into(),
+            commit_reminder: false,
+            commit_reminder_prompt: String::new(),
+            repo_context: RepoContext::default(),
+        }
+    }
+
+    async fn server() -> FakeOpencode {
+        let server = FakeOpencode::start().await;
+        server.on(
+            "GET /global/health",
+            Reply::Json(200, json!({ "healthy": true, "version": "x" })),
+        );
+        server
+    }
+
+    async fn run(
+        server: &FakeOpencode,
+        prompt: &str,
+        resume: Option<&str>,
+    ) -> (Result<(), ExecutorError>, Vec<Value>) {
+        let mut log = CapturedLog::new();
+        let command = OpencodeSlashCommand::parse(prompt).expect("a slash command");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            execute(
+                config(server, resume),
+                command,
+                log.writer.clone(),
+                client,
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("execute hung");
+        (result, log.lines().await)
+    }
+
+    fn result_text(lines: &[Value]) -> String {
+        lines
+            .iter()
+            .find(|l| l["type"] == "slash_command_result")
+            .and_then(|l| l["message"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn listing_commands_need_no_session() {
+        let server = server().await;
+        server
+            .on("GET /command", Reply::Json(200, json!([{ "name": "review" }])))
+            .on(
+                "GET /config/providers",
+                Reply::Json(200, json!({ "providers": [{ "id": "xai", "models": { "grok-4.5": {} } }], "default": {} })),
+            )
+            .on("GET /provider", Reply::Text(500, "down".into()))
+            .on("GET /agent", Reply::Json(200, json!([{ "name": "plan" }])))
+            .on("GET /mcp", Reply::Json(200, json!({ "vibe_kanban": { "status": "connected" } })))
+            .on("GET /lsp", Reply::Json(200, json!([])))
+            .on("GET /formatter", Reply::Json(200, json!([])))
+            .on("GET /config", Reply::Json(200, json!({})));
+
+        let cases = [
+            ("/commands", "- `/review`"),
+            ("/models xai", "- `xai/grok-4.5`"),
+            ("/agents", "- **plan**"),
+            ("/status", "**Plugins:** _none_"),
+            ("/mcp", "- **vibe_kanban**: connected"),
+        ];
+        for (prompt, expected) in cases {
+            let (result, lines) = run(&server, prompt, None).await;
+            result.unwrap();
+            assert_eq!(
+                kinds(&lines),
+                vec!["slash_command_result", "done"],
+                "{prompt}"
+            );
+            assert!(
+                result_text(&lines).contains(expected),
+                "{prompt}: {}",
+                result_text(&lines)
+            );
+        }
+        assert!(server.requests_to("POST /session").is_empty());
+    }
+
+    #[tokio::test]
+    async fn listing_failures_fail_the_command() {
+        let server = server().await;
+        let (result, lines) = run(&server, "/agents", None).await;
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("agent.list failed")
+        );
+        assert!(lines.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unknown_custom_commands_are_reported_not_sent() {
+        let server = server().await;
+        server.on(
+            "GET /command",
+            Reply::Json(200, json!([{ "name": "/review" }])),
+        );
+        let (result, lines) = run(&server, "/deploy now", None).await;
+        result.unwrap();
+        assert_eq!(result_text(&lines), "_Command not found: `/deploy`_");
+        assert!(server.requests_to("POST /session").is_empty());
+    }
+
+    #[tokio::test]
+    async fn custom_commands_run_in_a_new_session() {
+        let server = server().await;
+        server
+            .on(
+                "GET /command",
+                Reply::Json(200, json!([{ "name": "/review" }])),
+            )
+            .on("POST /session", Reply::Json(200, json!({ "id": "ses_c" })))
+            .on(
+                "GET /event",
+                Reply::SseAfter {
+                    route: "POST /session/ses_c/command".into(),
+                    count: 1,
+                    frames: vec![sse(
+                        &json!({ "type": "session.idle", "properties": { "sessionID": "ses_c" } }),
+                    )],
+                },
+            )
+            .on(
+                "POST /session/ses_c/command",
+                Reply::Json(200, json!({ "info": {}, "parts": [] })),
+            );
+        let (result, lines) = run(&server, "/review HEAD~2", None).await;
+        result.unwrap();
+        assert_eq!(kinds(&lines), vec!["session_start", "sdk_event", "done"]);
+        let body = &server.requests_to("POST /session/ses_c/command")[0].body;
+        assert_eq!(
+            body,
+            &json!({ "command": "review", "arguments": "HEAD~2", "model": "xai/grok-4.5" })
+        );
+    }
+
+    #[tokio::test]
+    async fn compact_needs_a_session_and_summarizes_a_fork_of_it() {
+        let server = server().await;
+        let (result, lines) = run(&server, "/compact", None).await;
+        result.unwrap();
+        assert_eq!(kinds(&lines), vec!["slash_command_result", "done"]);
+        assert_eq!(result_text(&lines), format_no_session());
+
+        server
+            .on(
+                "POST /session/ses_old/fork",
+                Reply::Json(200, json!({ "id": "ses_f" })),
+            )
+            .on(
+                "GET /event",
+                Reply::SseAfter {
+                    route: "POST /session/ses_f/summarize".into(),
+                    count: 1,
+                    frames: vec![sse(
+                        &json!({ "type": "session.idle", "properties": { "sessionID": "ses_f" } }),
+                    )],
+                },
+            )
+            .on(
+                "POST /session/ses_f/summarize",
+                Reply::Json(200, json!(true)),
+            );
+        let (result, lines) = run(&server, "/compact", Some("ses_old")).await;
+        result.unwrap();
+        assert_eq!(lines[0]["session_id"], "ses_f");
+        assert_eq!(kinds(&lines).last().map(String::as_str), Some("done"));
+        assert_eq!(
+            server.requests_to("POST /session/ses_f/summarize")[0].body,
+            json!({ "providerID": "xai", "modelID": "grok-4.5", "auto": false })
+        );
+    }
+}

@@ -1608,4 +1608,971 @@ mod tests {
             other => panic!("pending question was clobbered: {other:?}"),
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Whole-log tests: raw executor lines through `normalize_logs`.
+    // -----------------------------------------------------------------------
+
+    use serde_json::json;
+
+    use crate::logs::utils::test_support::{NormalizedRun, entry_kind, run_normalizer};
+
+    const WT: &str = "/tmp/wt";
+    const SESSION: &str = "ses_01";
+
+    async fn run<S: AsRef<str>>(lines: &[S]) -> NormalizedRun {
+        run_normalizer(lines, |store| normalize_logs(store, Path::new(WT))).await
+    }
+
+    /// One executor log line carrying an SDK event.
+    fn sdk(type_: &str, properties: Value) -> String {
+        json!({ "type": "sdk_event", "event": { "type": type_, "properties": properties } })
+            .to_string()
+    }
+
+    fn assistant(id: &str) -> String {
+        sdk(
+            "message.updated",
+            json!({ "info": { "id": id, "sessionID": SESSION, "role": "assistant" } }),
+        )
+    }
+
+    fn user(id: &str) -> String {
+        sdk(
+            "message.updated",
+            json!({ "info": { "id": id, "sessionID": SESSION, "role": "user" } }),
+        )
+    }
+
+    fn text_part(kind: &str, message_id: &str, text: &str, delta: Option<&str>) -> String {
+        let mut props = json!({
+            "part": { "type": kind, "id": "prt_x", "sessionID": SESSION, "messageID": message_id, "text": text }
+        });
+        if let Some(delta) = delta {
+            props["delta"] = json!(delta);
+        }
+        sdk("message.part.updated", props)
+    }
+
+    fn delta(message_id: &str, field: Option<&str>, text: &str) -> String {
+        let mut props = json!({ "sessionID": SESSION, "messageID": message_id, "delta": text });
+        if let Some(field) = field {
+            props["field"] = json!(field);
+        }
+        sdk("message.part.delta", props)
+    }
+
+    fn tool(call_id: &str, name: &str, state: Value) -> String {
+        sdk(
+            "message.part.updated",
+            json!({
+                "part": {
+                    "type": "tool", "id": format!("prt_{call_id}"), "sessionID": SESSION,
+                    "messageID": "msg_a1", "callID": call_id, "tool": name, "state": state
+                }
+            }),
+        )
+    }
+
+    fn permission(
+        call_id: Option<&str>,
+        permission: &str,
+        patterns: &[&str],
+        metadata: Value,
+    ) -> String {
+        let mut props = json!({
+            "id": "per_1", "sessionID": SESSION, "permission": permission,
+            "patterns": patterns, "metadata": metadata,
+        });
+        if let Some(call_id) = call_id {
+            props["tool"] = json!({ "messageID": "msg_a1", "callID": call_id });
+        }
+        sdk("permission.asked", props)
+    }
+
+    fn approval(call_id: &str, status: Value) -> String {
+        json!({ "type": "approval_response", "tool_call_id": call_id, "status": status })
+            .to_string()
+    }
+
+    fn only_tool(run: &NormalizedRun) -> (String, ActionType, ToolStatus, String) {
+        let tools = run.of_type("tool_use");
+        assert_eq!(tools.len(), 1, "{:?}", run.entries);
+        tool_parts(tools[0])
+    }
+
+    fn tool_parts(entry: &NormalizedEntry) -> (String, ActionType, ToolStatus, String) {
+        match &entry.entry_type {
+            NormalizedEntryType::ToolUse {
+                tool_name,
+                action_type,
+                status,
+            } => (
+                tool_name.clone(),
+                action_type.clone(),
+                status.clone(),
+                entry.content.clone(),
+            ),
+            other => panic!("not a tool use: {other:?}"),
+        }
+    }
+
+    fn call_id(entry: &NormalizedEntry) -> String {
+        serde_json::from_value::<ToolCallMetadata>(entry.metadata.clone().expect("metadata"))
+            .expect("tool call metadata")
+            .tool_call_id
+    }
+
+    fn summary(run: &NormalizedRun) -> Vec<(String, String)> {
+        run.entries
+            .iter()
+            .map(|e| (entry_kind(e), e.content.clone()))
+            .collect()
+    }
+
+    /// A rename-and-test turn in the shape OpenCode 1.18 streams it: model
+    /// line, streamed reasoning, read / edit / bash tools moving through
+    /// pending -> running -> completed, a todo list updated in place, and a
+    /// streamed final answer.
+    #[tokio::test]
+    async fn a_full_session_normalizes_to_one_entry_per_item() {
+        let lines: Vec<&str> = include_str!("fixtures/session.jsonl").lines().collect();
+        let run = run(&lines).await;
+
+        assert_eq!(run.session_ids, vec![SESSION.to_string()]);
+        assert_eq!(
+            summary(&run),
+            vec![
+                (
+                    "system_message".into(),
+                    "model: claude-sonnet-4-5  provider: anthropic".into()
+                ),
+                ("thinking".into(), "Let me look at the code.".into()),
+                ("tool_use".into(), "src/lib.rs".into()),
+                ("tool_use".into(), "TODO list updated".into()),
+                ("tool_use".into(), "src/lib.rs".into()),
+                ("tool_use".into(), "cargo test".into()),
+                (
+                    "assistant_message".into(),
+                    "Renamed `a` to `b`; tests pass.".into()
+                ),
+                (
+                    "token_usage_info".into(),
+                    "Tokens used: 2000 / Context window: 200000".into()
+                ),
+            ]
+        );
+
+        let (name, action, status, _) = tool_parts(&run.entries[2]);
+        assert_eq!(name, "read");
+        assert!(matches!(action, ActionType::FileRead { ref path } if path == "src/lib.rs"));
+        assert_eq!(status, ToolStatus::Success);
+        assert_eq!(call_id(&run.entries[2]), "call_read");
+        // pending, running, completed: one entry replaced in place.
+        assert_eq!(run.versions[&2].len(), 3);
+
+        // The second, identical `todo.updated` is dropped; the changed one
+        // replaces the entry rather than adding another.
+        assert_eq!(run.versions[&3].len(), 2);
+        match tool_parts(&run.entries[3]).1 {
+            ActionType::TodoManagement { todos, operation } => {
+                assert_eq!(operation, "update");
+                let got: Vec<_> = todos
+                    .iter()
+                    .map(|t| (t.content.as_str(), t.status.as_str(), t.priority.as_deref()))
+                    .collect();
+                assert_eq!(
+                    got,
+                    vec![
+                        ("Read the code", "completed", Some("high")),
+                        ("Rename a to b", "completed", Some("medium")),
+                    ]
+                );
+            }
+            other => panic!("expected todo management, got {other:?}"),
+        }
+
+        match tool_parts(&run.entries[4]) {
+            (name, ActionType::FileEdit { path, changes }, ToolStatus::Success, _) => {
+                assert_eq!(name, "edit");
+                assert_eq!(path, "src/lib.rs");
+                assert_eq!(changes.len(), 1);
+                match &changes[0] {
+                    FileChange::Edit {
+                        unified_diff,
+                        has_line_numbers,
+                    } => {
+                        assert!(has_line_numbers);
+                        assert!(unified_diff.contains("-pub fn a() {}"), "{unified_diff}");
+                        assert!(unified_diff.contains("+pub fn b() {}"), "{unified_diff}");
+                    }
+                    other => panic!("expected an edit, got {other:?}"),
+                }
+            }
+            other => panic!("unexpected edit entry {other:?}"),
+        }
+
+        match tool_parts(&run.entries[5]) {
+            (name, ActionType::CommandRun { command, result }, ToolStatus::Success, _) => {
+                assert_eq!(name, "bash");
+                assert_eq!(command, "cargo test");
+                let result = result.expect("result");
+                assert!(matches!(
+                    result.exit_status,
+                    Some(CommandExitStatus::ExitCode { code: 0 })
+                ));
+                assert_eq!(result.output.as_deref(), Some("test result: ok. 3 passed"));
+            }
+            other => panic!("unexpected bash entry {other:?}"),
+        }
+
+        // The user's own prompt text never shows up as an assistant message.
+        assert!(
+            run.entries
+                .iter()
+                .all(|e| !e.content.contains("Rename a to b")
+                    || matches!(e.entry_type, NormalizedEntryType::ToolUse { .. })),
+        );
+    }
+
+    #[tokio::test]
+    async fn executor_side_events_map_to_their_own_entries() {
+        let run = run(&[
+            json!({ "type": "startup_log", "message": "booting" }).to_string(),
+            json!({ "type": "session_start", "session_id": "ses_first" }).to_string(),
+            json!({ "type": "session_start", "session_id": "ses_second" }).to_string(),
+            json!({ "type": "slash_command_result", "message": "## Commands" }).to_string(),
+            json!({ "type": "system_message", "content": "Please commit your changes" })
+                .to_string(),
+            json!({ "type": "error", "message": "OpenCode executor error: boom" }).to_string(),
+            "   ".to_string(),
+            "npm warn deprecated something".to_string(),
+            json!({ "type": "done" }).to_string(),
+        ])
+        .await;
+
+        assert_eq!(run.session_ids, vec!["ses_first".to_string()]);
+        assert_eq!(
+            summary(&run),
+            vec![
+                ("assistant_message".into(), "## Commands".into()),
+                ("system_message".into(), "Please commit your changes".into()),
+                (
+                    "error_message".into(),
+                    "OpenCode executor error: boom".into()
+                ),
+                (
+                    "system_message".into(),
+                    "npm warn deprecated something".into()
+                ),
+            ]
+        );
+        assert!(matches!(
+            run.entries[2].entry_type,
+            NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::Other
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn session_errors_distinguish_auth_failures() {
+        let run = run(&[
+            sdk(
+                "session.error",
+                json!({ "sessionID": SESSION, "error": {
+                    "name": "ProviderAuthError",
+                    "data": { "providerID": "anthropic", "message": "No API key for anthropic" }
+                }}),
+            ),
+            sdk(
+                "session.error",
+                json!({ "sessionID": SESSION, "error": { "name": "ProviderAuthError", "data": {} } }),
+            ),
+            sdk(
+                "session.error",
+                json!({ "sessionID": SESSION, "error": { "name": "APIError", "data": { "message": "overloaded" } } }),
+            ),
+            sdk("session.error", json!({ "sessionID": SESSION })),
+        ])
+        .await;
+
+        let got: Vec<_> = run
+            .entries
+            .iter()
+            .map(|e| match &e.entry_type {
+                NormalizedEntryType::ErrorMessage { error_type } => {
+                    (error_type.clone(), e.content.clone())
+                }
+                other => panic!("expected error, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            got[0],
+            (
+                NormalizedEntryError::SetupRequired,
+                "No API key for anthropic".into()
+            )
+        );
+        // Auth error without a message falls back to the raw payload.
+        assert_eq!(got[1].0, NormalizedEntryError::SetupRequired);
+        assert!(
+            got[1].1.starts_with("OpenCode session error: {"),
+            "{}",
+            got[1].1
+        );
+        assert!(got[1].1.contains("ProviderAuthError"));
+        assert_eq!(got[2].0, NormalizedEntryError::Other);
+        assert!(
+            got[2].1.contains("APIError") && got[2].1.contains("overloaded"),
+            "{}",
+            got[2].1
+        );
+        assert_eq!(
+            got[3],
+            (NormalizedEntryError::Other, "OpenCode session error".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_status_is_announced_once_per_attempt() {
+        let retry = |attempt: u64, next: u64| {
+            sdk(
+                "session.status",
+                json!({ "sessionID": SESSION, "status": {
+                    "type": "retry", "attempt": attempt, "message": "rate limited", "next": next
+                }}),
+            )
+        };
+        let run = run(&[
+            sdk(
+                "session.status",
+                json!({ "sessionID": SESSION, "status": { "type": "busy" } }),
+            ),
+            retry(1, 2000),
+            retry(1, 2000),
+            retry(2, 4000),
+            sdk(
+                "session.status",
+                json!({ "sessionID": SESSION, "status": { "type": "weird" } }),
+            ),
+            sdk("session.compacted", json!({ "sessionID": SESSION })),
+            sdk("permission.replied", json!({ "sessionID": SESSION })),
+            sdk("message.removed", json!({})),
+            sdk("message.part.removed", json!({})),
+            sdk("command.executed", json!({})),
+            sdk("session.diff", json!({})),
+            sdk("tui.session.select", json!({})),
+            sdk("question.replied", json!({})),
+            sdk("question.rejected", json!({})),
+        ])
+        .await;
+
+        assert_eq!(
+            summary(&run),
+            vec![
+                (
+                    "system_message".into(),
+                    "OpenCode retry (attempt 1): rate limited (next in 2000ms)".into()
+                ),
+                (
+                    "system_message".into(),
+                    "OpenCode retry (attempt 2): rate limited (next in 4000ms)".into()
+                ),
+                ("system_message".into(), "Session compacted".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn model_line_is_emitted_once_and_reads_the_nested_model() {
+        let run = run(&[
+            // No model info yet: nothing to announce.
+            assistant("msg_0"),
+            sdk(
+                "message.updated",
+                json!({ "info": { "id": "msg_1", "role": "assistant",
+                    "model": { "providerId": "xai", "modelId": "grok-4.5" },
+                    "providerID": "ignored", "modelID": "ignored" } }),
+            ),
+            sdk(
+                "message.updated",
+                json!({ "info": { "id": "msg_2", "role": "assistant",
+                    "providerID": "anthropic", "modelID": "claude-sonnet-4-5" } }),
+            ),
+            // Provider without a model is not enough either.
+            sdk(
+                "message.updated",
+                json!({ "info": { "id": "msg_3", "role": "assistant", "providerID": "anthropic" } }),
+            ),
+        ])
+        .await;
+        assert_eq!(
+            summary(&run),
+            vec![(
+                "system_message".into(),
+                "model: grok-4.5  provider: xai".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn streaming_text_rules() {
+        let run = run(&[
+            user("msg_u"),
+            assistant("msg_a"),
+            // Text deltas on the user's own message are the prompt echo.
+            delta("msg_u", Some("text"), "my prompt"),
+            // Text parts for messages whose role we never saw are dropped.
+            text_part("text", "msg_unknown", "orphan", None),
+            // A lone newline never opens an entry.
+            delta("msg_a", None, "\n"),
+            delta("msg_a", Some("text"), ""),
+            // Fields we don't render are ignored.
+            delta("msg_a", Some("snapshot"), "xyz"),
+            // `field` defaults to text.
+            delta("msg_a", None, "Hello"),
+            // A part update with `delta` appends...
+            text_part("text", "msg_a", "ignored full text", Some(", world")),
+            // ...and one without replaces with the full text.
+            text_part("text", "msg_a", "Hello, world!", None),
+            // Reasoning via the `thinking` alias, then a full snapshot.
+            delta("msg_a", Some("thinking"), "hmm"),
+            text_part("reasoning", "msg_a", "ignored", Some(" ok")),
+            delta("msg_r", Some("reasoning"), "second"),
+            text_part("reasoning", "msg_r", "second thought", None),
+            // Unknown part types are ignored.
+            sdk(
+                "message.part.updated",
+                json!({ "part": { "type": "step-start", "messageID": "msg_a" } }),
+            ),
+        ])
+        .await;
+
+        assert_eq!(
+            summary(&run),
+            vec![
+                ("assistant_message".into(), "Hello, world!".into()),
+                ("thinking".into(), "hmm ok".into()),
+                ("thinking".into(), "second thought".into()),
+            ]
+        );
+        // Every update to the streamed message rewrites the same entry.
+        assert_eq!(run.versions[&0].len(), 3);
+    }
+
+    #[tokio::test]
+    async fn each_tool_kind_maps_to_its_action() {
+        let done = |input: Value, output: &str, metadata: Value| json!({ "status": "completed", "input": input, "output": output, "metadata": metadata });
+        let run = run(&[
+            tool(
+                "c_write",
+                "write",
+                done(json!({ "filePath": "/tmp/wt/new.txt", "content": "hello\n" }), "", json!({})),
+            ),
+            tool(
+                "c_multi",
+                "multiedit",
+                done(
+                    json!({ "filePath": "/tmp/wt/m.rs", "edits": [] }),
+                    "",
+                    json!({ "results": [
+                        { "diff": "--- a\n+++ b\n@@ -1 +1 @@\n-first\n+FIRST\n" },
+                        { "diff": "--- a\n+++ b\n@@ -2 +2 @@\n-second\n+SECOND\n" }
+                    ]}),
+                ),
+            ),
+            tool("c_fetch", "webfetch", done(json!({ "url": "https://example.com", "format": "markdown" }), "page", json!({}))),
+            tool("c_grep", "grep", done(json!({ "pattern": "fn main", "path": "/tmp/wt" }), "1 match", json!({}))),
+            tool("c_web", "websearch", done(json!({ "query": "rust axum" }), "results", json!({}))),
+            tool(
+                "c_todo_w",
+                "todowrite",
+                done(json!({ "todos": [{ "content": "a", "status": "pending", "priority": "low" }] }), "", json!({})),
+            ),
+            tool(
+                "c_todo_r",
+                "todoread",
+                done(json!({}), "", json!({ "todos": [{ "content": "b", "status": "completed" }] })),
+            ),
+            tool("c_task", "task", done(json!({ "description": "Explore repo", "prompt": "..." }), "", json!({}))),
+            tool(
+                "c_mcp",
+                "vibe_kanban_list_tasks",
+                done(json!({ "project_id": "p1" }), "[]", json!({})),
+            ),
+            tool("c_scalar", "weird", done(json!("not an object"), "", json!({}))),
+        ])
+        .await;
+
+        let tools: Vec<_> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(tool_parts)
+            .collect();
+        assert_eq!(tools.len(), 10, "{:?}", run.entries);
+
+        match &tools[0].1 {
+            ActionType::FileEdit { path, changes } => {
+                assert_eq!(path, "new.txt");
+                assert!(
+                    matches!(&changes[..], [FileChange::Write { content }] if content == "hello\n")
+                );
+            }
+            other => panic!("write: {other:?}"),
+        }
+        match &tools[1].1 {
+            ActionType::FileEdit { path, changes } => {
+                assert_eq!(path, "m.rs");
+                // The last result's diff is the cumulative one.
+                match &changes[..] {
+                    [FileChange::Edit { unified_diff, .. }] => {
+                        assert!(unified_diff.contains("+SECOND"), "{unified_diff}");
+                        assert!(!unified_diff.contains("+FIRST"), "{unified_diff}");
+                    }
+                    other => panic!("multiedit changes: {other:?}"),
+                }
+            }
+            other => panic!("multiedit: {other:?}"),
+        }
+        assert!(
+            matches!(&tools[2].1, ActionType::WebFetch { url } if url == "https://example.com")
+        );
+        assert_eq!(tools[2].3, "https://example.com");
+        assert!(matches!(&tools[3].1, ActionType::Search { query } if query == "fn main"));
+        assert!(matches!(&tools[4].1, ActionType::Search { query } if query == "rust axum"));
+        match &tools[5].1 {
+            ActionType::TodoManagement { todos, operation } => {
+                assert_eq!(operation, "write");
+                assert_eq!(todos.len(), 1);
+                assert_eq!(todos[0].priority.as_deref(), Some("low"));
+            }
+            other => panic!("todowrite: {other:?}"),
+        }
+        match &tools[6].1 {
+            ActionType::TodoManagement { todos, operation } => {
+                assert_eq!(operation, "read");
+                assert_eq!(todos[0].content, "b");
+            }
+            other => panic!("todoread: {other:?}"),
+        }
+        assert!(matches!(
+            &tools[7].1,
+            ActionType::TaskCreate { description, .. } if description == "Explore repo"
+        ));
+        // No content of its own: the tool name stands in.
+        assert_eq!(tools[7].3, "task");
+        match &tools[8].1 {
+            ActionType::Tool {
+                tool_name,
+                arguments,
+                result,
+            } => {
+                assert_eq!(tool_name, "vibe_kanban_list_tasks");
+                assert_eq!(arguments, &Some(json!({ "project_id": "p1" })));
+                assert_eq!(result.as_ref().map(|r| r.value.clone()), Some(json!("[]")));
+            }
+            other => panic!("mcp tool: {other:?}"),
+        }
+        // Non-object inputs are not passed through as arguments.
+        assert!(matches!(
+            &tools[9].1,
+            ActionType::Tool {
+                arguments: None,
+                ..
+            }
+        ));
+        assert!(tools.iter().all(|t| t.2 == ToolStatus::Success));
+    }
+
+    #[tokio::test]
+    async fn failed_tools_carry_their_error() {
+        let run = run(&[
+            tool(
+                "c_bash",
+                "bash",
+                json!({ "status": "running", "input": { "command": "false" } }),
+            ),
+            tool(
+                "c_bash",
+                "bash",
+                json!({ "status": "error", "input": { "command": "false" }, "error": "exit 1",
+                        "metadata": { "exit": 1 } }),
+            ),
+            tool(
+                "c_other",
+                "custom",
+                json!({ "status": "error", "input": { "x": 1 }, "error": "   " }),
+            ),
+            tool("c_odd", "custom2", json!({ "status": "exploded" })),
+        ])
+        .await;
+        let tools: Vec<_> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(tool_parts)
+            .collect();
+        match &tools[0] {
+            (_, ActionType::CommandRun { command, result }, ToolStatus::Failed, content) => {
+                assert_eq!(command, "false");
+                assert_eq!(content, "false");
+                let result = result.as_ref().unwrap();
+                assert_eq!(result.output.as_deref(), Some("exit 1"));
+                assert!(matches!(
+                    result.exit_status,
+                    Some(CommandExitStatus::ExitCode { code: 1 })
+                ));
+            }
+            other => panic!("bash: {other:?}"),
+        }
+        // A blank error string is not an error message.
+        match &tools[1] {
+            (_, ActionType::Tool { result, .. }, ToolStatus::Failed, _) => {
+                assert!(result.is_none())
+            }
+            other => panic!("custom: {other:?}"),
+        }
+        // Unknown status: the tool shows up, still waiting.
+        assert_eq!(tools[2].2, ToolStatus::Created);
+        assert_eq!(tools[2].3, "custom2");
+    }
+
+    #[tokio::test]
+    async fn titles_stand_in_for_tools_without_content() {
+        let run = run(&[
+            tool(
+                "c_1",
+                "custom",
+                json!({ "status": "running", "input": {}, "title": "Doing a thing" }),
+            ),
+            // A blank title does not erase the earlier one.
+            tool(
+                "c_1",
+                "custom",
+                json!({ "status": "completed", "input": {}, "title": " ", "output": "ok" }),
+            ),
+        ])
+        .await;
+        let (_, _, status, content) = only_tool(&run);
+        assert_eq!(status, ToolStatus::Success);
+        assert_eq!(content, "Doing a thing");
+    }
+
+    #[tokio::test]
+    async fn question_tool_renders_as_a_question_card() {
+        let run = run(&[
+            tool(
+                "c_q",
+                "question",
+                json!({ "status": "running", "input": { "questions": [{
+                    "header": "Db", "question": "Which db?", "multiple": true,
+                    "options": [{ "label": "Postgres", "description": " " }, { "label": " " }]
+                }]}}),
+            ),
+            tool(
+                "c_q2",
+                "vibe_kanban_ask_user_question",
+                json!({ "status": "completed", "input": { "questions": [] }, "output": "answered" }),
+            ),
+        ])
+        .await;
+        let tools: Vec<_> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(tool_parts)
+            .collect();
+        match &tools[0].1 {
+            ActionType::UserQuestion { questions } => {
+                assert_eq!(questions.len(), 1);
+                assert_eq!(questions[0].header, "Db");
+                assert!(questions[0].multi_select);
+                // Blank labels are dropped, blank descriptions become None.
+                assert_eq!(questions[0].options.len(), 1);
+                assert_eq!(questions[0].options[0].description, None);
+            }
+            other => panic!("question: {other:?}"),
+        }
+        // No parseable questions: a plain tool row with its output.
+        match &tools[1].1 {
+            ActionType::Tool {
+                result, arguments, ..
+            } => {
+                assert_eq!(arguments, &Some(json!({ "questions": [] })));
+                assert_eq!(
+                    result.as_ref().map(|r| r.value.clone()),
+                    Some(json!("answered"))
+                );
+            }
+            other => panic!("ask_user_question: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_without_a_tool_is_a_system_message() {
+        let run = run(&[
+            permission(None, "external_directory", &["/etc/*"], json!({})),
+            // An empty call id has nothing to attach to.
+            permission(Some("  "), "edit", &[], json!({})),
+        ])
+        .await;
+        assert_eq!(
+            summary(&run),
+            vec![(
+                "system_message".into(),
+                "OpenCode permission requested: external_directory".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_metadata_fills_in_an_edit_awaiting_approval() {
+        let short = "--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y\n";
+        let long = "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-x\n-z\n+y\n+w\n";
+        let run = run(&[
+            tool("c_e", "edit", json!({ "status": "running", "input": {} })),
+            permission(
+                Some("c_e"),
+                "edit",
+                &["src/*.rs"],
+                json!({ "filepath": "/tmp/wt/src/a.rs", "diff": short }),
+            ),
+            // A longer diff (fuller context) replaces it; a shorter one does not.
+            permission(Some("c_e"), "edit", &[], json!({ "diff": long })),
+            permission(Some("c_e"), "edit", &[], json!({ "diff": short })),
+        ])
+        .await;
+        let (name, action, status, content) = only_tool(&run);
+        assert_eq!(name, "edit");
+        assert_eq!(status, ToolStatus::Created);
+        assert_eq!(content, "src/a.rs");
+        match action {
+            ActionType::FileEdit { path, changes } => {
+                assert_eq!(path, "src/a.rs");
+                match &changes[..] {
+                    [FileChange::Edit { unified_diff, .. }] => {
+                        assert!(unified_diff.contains("+w"), "{unified_diff}")
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_before_the_tool_part_names_the_tool() {
+        let run = run(&[
+            // No file path in the metadata: a literal pattern is used, globs are not.
+            permission(
+                Some("c_p"),
+                "edit",
+                &["  ", "src/*.rs", "src/main.rs"],
+                json!(null),
+            ),
+            permission(
+                Some("c_b"),
+                "bash",
+                &[],
+                json!({ "command": "rm -rf target" }),
+            ),
+        ])
+        .await;
+        let tools: Vec<_> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(tool_parts)
+            .collect();
+        assert_eq!(tools[0].0, "edit");
+        assert!(matches!(&tools[0].1, ActionType::FileEdit { path, .. } if path == "src/main.rs"));
+        assert_eq!(tools[1].0, "bash");
+        assert!(matches!(tools[1].1, ActionType::CommandRun { .. }));
+    }
+
+    #[tokio::test]
+    async fn permission_metadata_is_kept_for_unrecognised_tools() {
+        let run = run(&[
+            permission(
+                Some("c_x"),
+                "doom_loop",
+                &[],
+                json!({ "tool": "read", "count": 3 }),
+            ),
+            permission(Some("c_x"), "doom_loop", &[], json!({ "tool": "other" })),
+        ])
+        .await;
+        let (name, action, ..) = only_tool(&run);
+        assert_eq!(name, "doom_loop");
+        assert!(matches!(action, ActionType::Tool { .. }));
+        // The repeat updates the same row.
+        assert_eq!(run.versions[&0].len(), 2);
+    }
+
+    #[tokio::test]
+    async fn denial_marks_the_tool_and_records_feedback() {
+        let run = run(&[
+            tool("c_bash", "bash", json!({ "status": "running", "input": { "command": "rm -rf /" } })),
+            approval("c_bash", json!({ "status": "denied", "reason": "  too dangerous  " })),
+            // A later part update keeps the denial.
+            tool("c_bash", "bash", json!({ "status": "error", "input": { "command": "rm -rf /" }, "error": "rejected" })),
+            approval("c_unknown", json!({ "status": "denied" })),
+        ])
+        .await;
+
+        let kinds = summary(&run);
+        assert_eq!(kinds[1], ("user_feedback".into(), "too dangerous".into()));
+        assert_eq!(
+            kinds[2],
+            (
+                "user_feedback".into(),
+                "User denied this tool use request".into()
+            )
+        );
+        assert!(matches!(
+            &run.entries[1].entry_type,
+            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "bash"
+        ));
+        assert!(matches!(
+            &run.entries[2].entry_type,
+            NormalizedEntryType::UserFeedback { denied_tool } if denied_tool == "tool"
+        ));
+        let (_, _, status, _) = tool_parts(&run.entries[0]);
+        assert_eq!(
+            status,
+            ToolStatus::Denied {
+                reason: Some("  too dangerous  ".into())
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn approval_that_arrives_first_applies_when_the_tool_appears() {
+        let run = run(&[
+            approval("c_late", json!({ "status": "timed_out" })),
+            tool(
+                "c_late",
+                "webfetch",
+                json!({ "status": "pending", "input": { "url": "https://x.test" } }),
+            ),
+            approval("c_ok", json!({ "status": "approved" })),
+            tool(
+                "c_ok",
+                "read",
+                json!({ "status": "completed", "input": { "filePath": "/elsewhere/f" } }),
+            ),
+        ])
+        .await;
+        let tools: Vec<_> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(tool_parts)
+            .collect();
+        assert_eq!(tools[0].2, ToolStatus::TimedOut);
+        assert_eq!(tools[1].2, ToolStatus::Success);
+        // Paths outside the worktree stay absolute.
+        assert!(matches!(&tools[1].1, ActionType::FileRead { path } if path == "/elsewhere/f"));
+        assert!(run.of_type("user_feedback").is_empty());
+    }
+
+    #[tokio::test]
+    async fn approval_after_the_tool_updates_it_in_place() {
+        let run = run(&[
+            tool(
+                "c_t",
+                "bash",
+                json!({ "status": "running", "input": { "command": "ls" } }),
+            ),
+            approval("c_t", json!({ "status": "timed_out" })),
+        ])
+        .await;
+        assert_eq!(run.versions[&0].len(), 2);
+        assert_eq!(only_tool(&run).2, ToolStatus::TimedOut);
+    }
+
+    /// The executor tells OpenCode "User denied this tool use request" when the
+    /// reason is blank (sdk.rs), but the transcript records the blank reason
+    /// itself, so the feedback row renders empty.
+    #[tokio::test]
+    #[ignore = "bug: a whitespace-only denial reason produces an empty feedback entry"]
+    async fn blank_denial_reason_uses_the_default_feedback() {
+        let run = run(&[approval(
+            "c",
+            json!({ "status": "denied", "reason": "   " }),
+        )])
+        .await;
+        assert_eq!(run.entries[0].content, "User denied this tool use request");
+    }
+
+    /// `handle_part_update` logs "Skipping tool part with empty call_id" but
+    /// then carries on, so every tool part without a call id is merged into a
+    /// single entry keyed by "".
+    #[tokio::test]
+    #[ignore = "bug: tool parts with an empty callID are not skipped and collapse into one entry"]
+    async fn tool_parts_without_a_call_id_are_skipped() {
+        let run = run(&[
+            tool(
+                "",
+                "read",
+                json!({ "status": "completed", "input": { "filePath": "/tmp/wt/a" } }),
+            ),
+            tool(
+                "",
+                "bash",
+                json!({ "status": "completed", "input": { "command": "ls" } }),
+            ),
+        ])
+        .await;
+        assert!(run.of_type("tool_use").is_empty(), "{:?}", run.entries);
+    }
+
+    #[test]
+    fn diff_and_path_extraction_from_metadata() {
+        assert_eq!(
+            extract_diff_from_metadata(&json!({ "diff": "d" })),
+            Some("d")
+        );
+        assert_eq!(
+            extract_diff_from_metadata(&json!({ "results": [{ "diff": "1" }, { "diff": "2" }] })),
+            Some("2")
+        );
+        assert_eq!(extract_diff_from_metadata(&json!({ "results": [] })), None);
+        assert_eq!(extract_diff_from_metadata(&json!(null)), None);
+
+        for key in ["filePath", "filepath", "path", "file"] {
+            assert_eq!(
+                extract_file_path_from_permission_metadata(&json!({ key: " /a/b " })),
+                Some("/a/b"),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            extract_file_path_from_permission_metadata(&json!({ "filePath": "  " })),
+            None
+        );
+        assert_eq!(extract_file_path_from_permission_metadata(&json!({})), None);
+    }
+
+    #[test]
+    fn todo_fingerprint_ignores_order() {
+        let todo = |id: &str, status: &str| SdkTodo {
+            id: id.into(),
+            content: format!("c{id}"),
+            status: status.into(),
+            priority: "high".into(),
+        };
+        let a = fingerprint_todos(&[todo("1", "pending"), todo("2", "done")]);
+        let b = fingerprint_todos(&[todo("2", "done"), todo("1", "pending")]);
+        assert_eq!(a, b);
+        assert_ne!(
+            a,
+            fingerprint_todos(&[todo("1", "done"), todo("2", "done")])
+        );
+    }
+
+    #[test]
+    fn question_tool_names() {
+        assert!(is_question_tool("question"));
+        assert!(is_question_tool("vibe_kanban_ask_user_question"));
+        assert!(!is_question_tool("questions"));
+        assert!(!is_question_tool("bash"));
+    }
 }

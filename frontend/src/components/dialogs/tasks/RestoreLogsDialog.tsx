@@ -14,11 +14,7 @@ import { defineModal } from '@/lib/modals';
 import { useKeySubmitTask } from '@/keyboard/hooks';
 import { Scope } from '@/keyboard/registry';
 import { executionProcessesApi } from '@/lib/api';
-import {
-  shouldShowInLogs,
-  isCodingAgent,
-  PROCESS_RUN_REASONS,
-} from '@/constants/processes';
+import { deletedProcesses, summarizeRepoReset } from './restoreLogsUtils';
 import type {
   RepoBranchStatus,
   ExecutionProcess,
@@ -86,61 +82,24 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
     }, [executionProcessId]);
 
     // Compute processes to be deleted
-    // For retry mode: only processes AFTER target (target itself will be retried)
-    // For reset mode: target process AND all processes after it
     const { deletedCount, deletedCoding, deletedSetup, deletedCleanup } =
-      useMemo(() => {
-        const procs = (processes || []).filter(
-          (p) => !p.dropped && shouldShowInLogs(p.run_reason)
-        );
-        const idx = procs.findIndex((p) => p.id === executionProcessId);
-        // For reset mode, include the target process; for retry, only later processes
-        const startIdx = mode === 'reset' ? idx : idx + 1;
-        const toDelete = idx >= 0 ? procs.slice(startIdx) : [];
-        return {
-          deletedCount: toDelete.length,
-          deletedCoding: toDelete.filter((p) => isCodingAgent(p.run_reason))
-            .length,
-          deletedSetup: toDelete.filter(
-            (p) => p.run_reason === PROCESS_RUN_REASONS.SETUP_SCRIPT
-          ).length,
-          deletedCleanup: toDelete.filter(
-            (p) => p.run_reason === PROCESS_RUN_REASONS.CLEANUP_SCRIPT
-          ).length,
-        };
-      }, [processes, executionProcessId, mode]);
+      useMemo(
+        () => deletedProcesses(processes, executionProcessId, mode),
+        [processes, executionProcessId, mode]
+      );
 
     // Join repo states with branch status to get repo names and compute aggregated values
-    const repoInfo = useMemo(() => {
-      return repoStates.map((state) => {
-        const bs = branchStatus?.find((b) => b.repo_id === state.repo_id);
-        return {
-          repoId: state.repo_id,
-          repoName: bs?.repo_name ?? state.repo_id,
-          targetSha: state.before_head_commit,
-          headOid: bs?.head_oid ?? null,
-          hasUncommitted: bs?.has_uncommitted_changes ?? false,
-          uncommittedCount: bs?.uncommitted_count ?? 0,
-          untrackedCount: bs?.untracked_count ?? 0,
-        };
-      });
-    }, [repoStates, branchStatus]);
-
-    // Aggregate values across all repos
-    const anyDirty = repoInfo.some((r) => r.hasUncommitted);
-    const totalUncommitted = repoInfo.reduce(
-      (sum, r) => sum + r.uncommittedCount,
-      0
+    const {
+      repoInfo,
+      anyDirty,
+      totalUncommitted,
+      totalUntracked,
+      needGitReset,
+      canGitReset,
+    } = useMemo(
+      () => summarizeRepoReset(repoStates, branchStatus),
+      [repoStates, branchStatus]
     );
-    const totalUntracked = repoInfo.reduce(
-      (sum, r) => sum + r.untrackedCount,
-      0
-    );
-    const anyNeedsReset = repoInfo.some(
-      (r) => r.targetSha && (r.targetSha !== r.headOid || r.hasUncommitted)
-    );
-    const needGitReset = anyNeedsReset;
-    const canGitReset = needGitReset && !anyDirty;
     const hasRisk = anyDirty;
 
     const hasProcessesToDelete = deletedCount > 0;

@@ -11,7 +11,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('posthog-js/react', () => ({ usePostHog: () => undefined }));
+const posthog = vi.hoisted(() => ({
+  value: undefined as { capture: (...args: unknown[]) => void } | undefined,
+}));
+vi.mock('posthog-js/react', () => ({ usePostHog: () => posthog.value }));
 
 vi.mock('../ui/actions-dropdown', () => ({ ActionsDropdown: () => null }));
 
@@ -49,6 +52,7 @@ const expandAll = () =>
 
 beforeEach(() => {
   scroll.value = null;
+  posthog.value = undefined;
   act(() => store().reset('attempt-1'));
 });
 
@@ -191,5 +195,55 @@ describe('AttemptHeaderActions open file', () => {
   it('is not offered without an attempt', () => {
     renderHeader();
     expect(openFile()).toBeNull();
+  });
+});
+
+describe('AttemptHeaderActions layout mode', () => {
+  const renderWithMode = (mode: 'diffs' | null, onModeChange = vi.fn()) => {
+    render(
+      <AttemptHeaderActions
+        onClose={() => {}}
+        task={task}
+        mode={mode}
+        onModeChange={onModeChange}
+      />
+    );
+    return onModeChange;
+  };
+  const item = (label: 'Diffs') => screen.getByLabelText(label);
+
+  it('has no mode toggles without a mode handler', () => {
+    renderHeader();
+    expect(screen.queryByLabelText('Layout mode')).toBeNull();
+  });
+
+  it('switches to diffs and records it', () => {
+    const capture = vi.fn();
+    posthog.value = { capture };
+    const onModeChange = renderWithMode(null);
+    act(() => item('Diffs').click());
+    expect(onModeChange).toHaveBeenCalledWith('diffs');
+    expect(capture).toHaveBeenCalledWith(
+      'diffs_navigated',
+      expect.objectContaining({ trigger: 'button' })
+    );
+  });
+
+  it('closes the view when the active toggle is clicked again', () => {
+    const capture = vi.fn();
+    posthog.value = { capture };
+    const onModeChange = renderWithMode('diffs');
+    act(() => item('Diffs').click());
+    expect(onModeChange).toHaveBeenCalledWith(null);
+    expect(capture).toHaveBeenCalledWith(
+      'view_closed',
+      expect.objectContaining({ from_view: 'diffs' })
+    );
+  });
+
+  it('still switches mode without analytics', () => {
+    const onModeChange = renderWithMode(null);
+    act(() => item('Diffs').click());
+    expect(onModeChange).toHaveBeenCalledWith('diffs');
   });
 });

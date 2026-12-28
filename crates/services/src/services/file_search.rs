@@ -667,3 +667,394 @@ impl Default for FileSearchCache {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeSet, fs};
+
+    use db::models::{
+        project::CreateProject,
+        repo::Repo,
+        task::{CreateTask, Task},
+        workspace::{CreateWorkspace, Workspace},
+    };
+    use tempfile::TempDir;
+    use uuid::Uuid;
+
+    use super::*;
+
+    struct TestRepo {
+        _dir: TempDir,
+        path: PathBuf,
+        git: GitService,
+    }
+
+    fn write(repo: &Path, rel: &str, content: &str) {
+        let path = repo.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    /// A committed repo with sources, a gitignored `.env` and `logs/`, and the
+    /// directories the index always skips (`node_modules`, `target`).
+    fn test_repo() -> TestRepo {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("repo");
+        let git = GitService::new();
+        git.initialize_repo_with_main_branch(&path).unwrap();
+        {
+            let r = git2::Repository::open(&path).unwrap();
+            let mut cfg = r.config().unwrap();
+            cfg.set_str("user.name", "Test").unwrap();
+            cfg.set_str("user.email", "test@example.com").unwrap();
+        }
+        write(&path, ".gitignore", ".env\nlogs/\n");
+        write(&path, "README.md", "hi\n");
+        write(&path, "src/main.rs", "fn main() {}\n");
+        write(&path, "src/components/Button.tsx", "export {}\n");
+        git.commit(&path, "initial").unwrap();
+        write(&path, ".env", "SECRET=1\n");
+        write(&path, "logs/app.log", "log\n");
+        write(&path, "node_modules/pkg/env.js", "x\n");
+        write(&path, "target/debug/env-out", "x\n");
+        TestRepo {
+            _dir: dir,
+            path,
+            git,
+        }
+    }
+
+    fn paths(results: &[SearchResult]) -> BTreeSet<String> {
+        results.iter().map(|r| r.path.clone()).collect()
+    }
+
+    fn find<'a>(results: &'a [SearchResult], path: &str) -> &'a SearchResult {
+        results
+            .iter()
+            .find(|r| r.path == path)
+            .unwrap_or_else(|| panic!("{path} not in {:?}", paths(results)))
+    }
+
+    /// `SearchMatchType` has no `PartialEq`.
+    fn kind(result: &SearchResult) -> String {
+        format!("{:?}", result.match_type)
+    }
+
+    /// Wait for the background worker to cache `repo`, then search it.
+    async fn cached_search(
+        cache: &FileSearchCache,
+        repo: &Path,
+        query: &str,
+        mode: SearchMode,
+    ) -> Vec<SearchResult> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Ok(results) = cache.search(repo, query, mode.clone()).await {
+                return results;
+            }
+            assert!(Instant::now() < deadline, "cache never built for {repo:?}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[test]
+    fn index_covers_ignored_files_but_skips_heavy_directories() {
+        let repo = test_repo();
+        let index = FileSearchCache::build_file_index(&repo.path).unwrap();
+        let by_path: std::collections::HashMap<&str, &IndexedFile> =
+            index.files.iter().map(|f| (f.path.as_str(), f)).collect();
+
+        for path in [
+            ".gitignore",
+            "README.md",
+            "src",
+            "src/main.rs",
+            "src/components",
+            "src/components/Button.tsx",
+        ] {
+            assert!(!by_path[path].is_ignored, "{path}");
+        }
+        assert!(by_path[".env"].is_ignored);
+        assert!(by_path["logs"].is_ignored);
+        assert!(by_path["logs/app.log"].is_ignored);
+        assert!(by_path["src/main.rs"].is_file);
+        assert!(!by_path["src"].is_file);
+        assert_eq!(
+            &*by_path["src/components/Button.tsx"].path_lowercase,
+            "src/components/button.tsx"
+        );
+        for skipped in [".git", "node_modules", "target"] {
+            assert!(
+                index
+                    .files
+                    .iter()
+                    .all(|f| f.path != skipped && !f.path.starts_with(&format!("{skipped}/"))),
+                "{skipped} should not be indexed"
+            );
+        }
+
+        // The FST maps each lowercased path to its position in `files`.
+        let idx = index.map.get("src/components/button.tsx").unwrap() as usize;
+        assert_eq!(index.files[idx].path, "src/components/Button.tsx");
+        assert_eq!(index.map.len(), index.files.len());
+    }
+
+    #[tokio::test]
+    async fn blank_queries_and_missing_paths() {
+        let cache = FileSearchCache::new();
+        assert!(
+            cache
+                .search_repo(Path::new("/nope"), "   ", SearchMode::TaskForm)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let err = cache
+            .search_repo(Path::new("/definitely/not/here"), "x", SearchMode::TaskForm)
+            .await
+            .unwrap_err();
+        assert!(err.starts_with("Path not found"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn uncached_search_walks_the_tree_by_mode() {
+        let repo = test_repo();
+        // A cache that has never seen the repo falls back to walking it.
+        let cache = FileSearchCache::new();
+
+        let task_form = cache
+            .search_repo(&repo.path, "env", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        // Gitignored files are hidden from task forms. node_modules and
+        // target are not gitignored in this repo, so this mode walks them.
+        assert_eq!(
+            paths(&task_form),
+            BTreeSet::from([
+                "node_modules/pkg/env.js".to_string(),
+                "target/debug/env-out".to_string()
+            ])
+        );
+
+        let settings = cache
+            .search_repo(&repo.path, "ENV", SearchMode::Settings)
+            .await
+            .unwrap();
+        // Settings sees ignored files (.env) but never node_modules / target.
+        assert_eq!(paths(&settings), BTreeSet::from([".env".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn uncached_search_classifies_and_ranks_matches() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+
+        let results = cache
+            .search_repo(&repo.path, "components", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        assert_eq!(kind(find(&results, "src/components")), "FileName");
+        assert_eq!(
+            kind(find(&results, "src/components/Button.tsx")),
+            "DirectoryName"
+        );
+        // File-name matches rank first and carry their score.
+        assert_eq!(results[0].path, "src/components");
+        assert!(results[0].score > results[1].score);
+
+        let results = cache
+            .search_repo(&repo.path, "src/main", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(kind(&results[0]), "FullPath");
+    }
+
+    #[tokio::test]
+    async fn results_are_capped_at_ten() {
+        let repo = test_repo();
+        for i in 0..15 {
+            write(&repo.path, &format!("many/file{i:02}.txt"), "x");
+        }
+        let cache = FileSearchCache::new();
+        let uncached = cache
+            .search_repo(&repo.path, "file", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        assert_eq!(uncached.len(), 10);
+        let cached = cached_search(&cache, &repo.path, "file", SearchMode::TaskForm).await;
+        assert_eq!(cached.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn a_miss_builds_the_cache_in_the_background() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        assert!(matches!(
+            cache.search(&repo.path, "main", SearchMode::TaskForm).await,
+            Err(CacheError::Miss)
+        ));
+
+        let results = cached_search(&cache, &repo.path, "main", SearchMode::TaskForm).await;
+        assert_eq!(paths(&results), BTreeSet::from(["src/main.rs".to_string()]));
+        // Committed files carry a git-history bonus on top of the base score.
+        assert!(results[0].score > 100 * 1000, "{}", results[0].score);
+
+        // Mode filtering applies to cached results too.
+        let hidden = cached_search(&cache, &repo.path, "env", SearchMode::TaskForm).await;
+        assert!(paths(&hidden).is_empty(), "{:?}", paths(&hidden));
+        let shown = cached_search(&cache, &repo.path, "env", SearchMode::Settings).await;
+        assert_eq!(paths(&shown), BTreeSet::from([".env".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_new_head_invalidates_the_cache() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        cache.warm_repos(vec![repo.path.clone()]).await.unwrap();
+        assert!(
+            cached_search(&cache, &repo.path, "added", SearchMode::TaskForm)
+                .await
+                .is_empty()
+        );
+
+        write(&repo.path, "src/added.rs", "x\n");
+        repo.git.commit(&repo.path, "add a file").unwrap();
+        // Stale HEAD: a miss, not stale results...
+        assert!(matches!(
+            cache
+                .search(&repo.path, "added", SearchMode::TaskForm)
+                .await,
+            Err(CacheError::Miss)
+        ));
+        // ...and the rebuild picks the new file up.
+        let results = cached_search(&cache, &repo.path, "added", SearchMode::TaskForm).await;
+        assert_eq!(
+            paths(&results),
+            BTreeSet::from(["src/added.rs".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn non_repositories_cannot_be_cached_or_watched() {
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), "plain.txt", "x");
+        let cache = FileSearchCache::new();
+
+        let err = cache.build_repo_cache(dir.path()).await.err().unwrap();
+        assert!(err.starts_with("Failed to get HEAD info"), "{err}");
+        assert_eq!(
+            cache.setup_watcher(dir.path()).await.unwrap_err(),
+            "Not a git repository"
+        );
+        // The walk fallback still works there.
+        let results = cache
+            .search_repo(dir.path(), "plain", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        assert_eq!(paths(&results), BTreeSet::from(["plain.txt".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn watching_a_repository_succeeds() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        cache.setup_watcher(&repo.path).await.unwrap();
+    }
+
+    /// `setup_watcher` builds a debouncer in a local and never stores it, so it
+    /// is dropped (and stops watching) as soon as the call returns; `watchers`
+    /// stays empty, so the "already watching" check never fires either. Stale
+    /// caches are still caught by the HEAD check in `search`, which is why this
+    /// hasn't been noticed.
+    #[tokio::test]
+    #[ignore = "bug: setup_watcher drops its watcher immediately instead of keeping it in `watchers`"]
+    async fn the_head_watcher_outlives_setup() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        cache.setup_watcher(&repo.path).await.unwrap();
+        assert!(cache.watchers.contains_key(&repo.path));
+    }
+
+    /// `build_file_index` decides the match type before any query exists, and
+    /// since every entry has a file name it is always `FileName`. Cached
+    /// searches therefore score a directory-only match like a file-name match,
+    /// while the uncached walk (same repo, same query) calls it
+    /// `DirectoryName`, so ranking changes once the cache is warm.
+    #[tokio::test]
+    #[ignore = "bug: cached search reports every match as FileName, unlike the uncached walk"]
+    async fn cached_and_uncached_searches_agree_on_match_type() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        let uncached = cache
+            .search_repo(&repo.path, "components", SearchMode::TaskForm)
+            .await
+            .unwrap();
+        let cached = cached_search(&cache, &repo.path, "components", SearchMode::TaskForm).await;
+        for path in ["src/components", "src/components/Button.tsx"] {
+            assert_eq!(
+                kind(find(&cached, path)),
+                kind(find(&uncached, path)),
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn warming_most_active_projects() {
+        let pool = db::test_support::migrated_pool().await;
+        let cache = FileSearchCache::new();
+        // Nothing active yet.
+        cache.warm_most_active(&pool, 5).await.unwrap();
+
+        let repo = test_repo();
+        let project_id = Uuid::new_v4();
+        Project::create(
+            &pool,
+            &CreateProject {
+                name: "p".into(),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .unwrap();
+        let task_id = Uuid::new_v4();
+        Task::create(
+            &pool,
+            &CreateTask::from_title_description(project_id, "t".into(), None),
+            task_id,
+        )
+        .await
+        .unwrap();
+        Workspace::create(
+            &pool,
+            &CreateWorkspace {
+                branch: "main".into(),
+                agent_working_dir: None,
+            },
+            Uuid::new_v4(),
+            task_id,
+        )
+        .await
+        .unwrap();
+        // Active, but no repositories.
+        cache.warm_most_active(&pool, 5).await.unwrap();
+
+        let db_repo = Repo::find_or_create(&pool, &repo.path, "repo")
+            .await
+            .unwrap();
+        ProjectRepo::create(&pool, project_id, db_repo.id)
+            .await
+            .unwrap();
+        cache.warm_most_active(&pool, 5).await.unwrap();
+        // Only `cache.get` here: a `search` miss would queue the build itself.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while cache.cache.get(&repo.path).await.is_none() {
+            assert!(Instant::now() < deadline, "warming never built the cache");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let results = cached_search(&cache, &repo.path, "main", SearchMode::TaskForm).await;
+        assert_eq!(paths(&results), BTreeSet::from(["src/main.rs".to_string()]));
+    }
+}
