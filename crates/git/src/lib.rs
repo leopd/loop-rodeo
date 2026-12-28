@@ -181,6 +181,12 @@ impl GitService {
         Repository::open(repo_path).map_err(GitServiceError::from)
     }
 
+    /// Parse a hex commit id in the repository's own object format.
+    /// `Oid::from_str` assumes SHA-1 and rejects the ids of SHA-256 repositories.
+    fn parse_oid(repo: &Repository, hex: &str) -> Result<git2::Oid, GitError> {
+        git2::Oid::from_str_ext(hex, repo.object_format())
+    }
+
     /// Ensure local (repo-scoped) identity exists for CLI commits.
     /// Sets user.name/email only if missing in the repo config.
     fn ensure_cli_commit_identity(&self, repo_path: &Path) -> Result<(), GitServiceError> {
@@ -401,7 +407,7 @@ impl GitService {
                 let repo = self.open_repo(repo_path)?;
 
                 // Resolve commit and its baseline (the parent before the squash landed)
-                let commit_oid = git2::Oid::from_str(commit_sha).map_err(|_| {
+                let commit_oid = Self::parse_oid(&repo, commit_sha).map_err(|_| {
                     GitServiceError::InvalidRepository(format!("Invalid commit SHA: {commit_sha}"))
                 })?;
                 let commit = repo.find_commit(commit_oid)?;
@@ -1108,7 +1114,7 @@ impl GitService {
         commit_sha: &str,
     ) -> Result<String, GitServiceError> {
         let repo = self.open_repo(repo_path)?;
-        let oid = git2::Oid::from_str(commit_sha)
+        let oid = Self::parse_oid(&repo, commit_sha)
             .map_err(|_| GitServiceError::InvalidRepository("Invalid commit SHA".into()))?;
         let commit = repo.find_commit(oid)?;
         Ok(commit
@@ -1128,9 +1134,9 @@ impl GitService {
         to_oid: &str,
     ) -> Result<(usize, usize), GitServiceError> {
         let repo = self.open_repo(repo_path)?;
-        let from = git2::Oid::from_str(from_oid)
+        let from = Self::parse_oid(&repo, from_oid)
             .map_err(|_| GitServiceError::InvalidRepository("Invalid from OID".into()))?;
-        let to = git2::Oid::from_str(to_oid)
+        let to = Self::parse_oid(&repo, to_oid)
             .map_err(|_| GitServiceError::InvalidRepository("Invalid to OID".into()))?;
         let (ahead, behind) = repo.graph_ahead_behind(from, to)?;
         Ok((ahead, behind))

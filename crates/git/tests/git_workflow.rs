@@ -16,7 +16,7 @@ fn add_path(repo_path: &Path, path: &str) {
 
 fn get_commit_author(repo_path: &Path, commit_sha: &str) -> (Option<String>, Option<String>) {
     let repo = git2::Repository::open(repo_path).unwrap();
-    let oid = git2::Oid::from_str(commit_sha).unwrap();
+    let oid = git2::Oid::from_str_ext(commit_sha, repo.object_format()).unwrap();
     let commit = repo.find_commit(oid).unwrap();
     let author = commit.author();
     (
