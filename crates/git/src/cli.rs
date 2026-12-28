@@ -657,7 +657,10 @@ impl GitCli {
                 "No rebase in progress".to_string(),
             ));
         }
-        self.git(worktree_path, ["rebase", "--continue"])
+        // Keep the commit message git already has. Without this, git opens
+        // the user's editor, or fails when there is none (e.g. TERM=dumb).
+        let envs = vec![(OsString::from("GIT_EDITOR"), OsString::from("true"))];
+        self.git_with_env(worktree_path, ["rebase", "--continue"], &envs)
             .map(|_| ())
     }
 
