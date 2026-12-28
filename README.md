@@ -47,6 +47,8 @@ worktree. From the board you can:
   models" asks the installed Claude Code, Cursor, Codex and OpenCode CLIs which
   models they offer, shows what changed, and applies it when you confirm — so
   new model releases don't need a code change.
+- **More tests, fewer bugs.** We've added a lot of tests (frontend unit
+  tests, API tests and browser tests) and fixed a bunch of bugs along the way.
 - **Some features removed.** The "Create PR" button, setup/cleanup script
   controls, and Sentry error reporting are gone.
 
