@@ -76,13 +76,9 @@ describe('insertFileListPath', () => {
     expect(pick('sr|\nb.ts', 'src/main.ts')).toBe('src/main.ts, |\nb.ts');
   });
 
-  // BUG: the backend (`crates/local-deployment/src/copy.rs`) splits
-  // copy_files on commas only, but this input also treats newlines as
-  // separators. Picking a file for an entry that starts on a new line trims
-  // the newline away and joins the two entries with a bare space, giving the
-  // single pattern "a.ts src/main.ts". The cursor also lands one character
-  // too far, because it is computed from the untrimmed prefix.
-  it.skip('keeps entries separate when the token starts a new line', () => {
+  // The backend (`crates/local-deployment/src/copy.rs`) splits copy_files on
+  // commas only, so an entry on a new line still needs a comma before it.
+  it('keeps entries separate when the token starts a new line', () => {
     // What copy.rs would read: split on ',' and trim.
     const patterns = (marked: string) =>
       marked

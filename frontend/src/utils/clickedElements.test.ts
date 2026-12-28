@@ -240,13 +240,9 @@ describe('formatClickedMarkdown', () => {
     expect(md.match(/Row \(/g)).toHaveLength(1);
   });
 
-  // BUG: ClickedElementsBanner builds its badge list without this second
-  // (name + location) dedupe, so for a repeated component (e.g. a recursive
-  // TreeNode) it shows more badges than this chain has entries. Picking the
-  // outermost badge stores a selectedDepth past the end of the chain and
-  // formatClickedMarkdown throws reading `first.pathToSource`, which breaks
-  // generateMarkdown and therefore sending the follow-up.
-  it.skip('does not throw for a depth picked from the banner', () => {
+  // An out-of-range depth (e.g. stored by a banner that listed more
+  // components than this chain has) must not break generating the follow-up.
+  it('does not throw for a depth picked from the banner', () => {
     const p = payload({
       components: [
         comp('Row', '/work/app/src/Row.tsx', 3, 1),
@@ -254,7 +250,10 @@ describe('formatClickedMarkdown', () => {
         comp('App', '/work/app/src/App.tsx', 1, 1),
       ],
     });
-    // The banner shows Button, Row, Row, App: depth 3 is App.
-    expect(() => formatClickedMarkdown(entry(p, 3), '/work/app')).not.toThrow();
+    // The chain is Button, Row, App; an older banner listed Row twice and
+    // stored depth 3 for App. Past the end clamps to the outermost.
+    expect(formatClickedMarkdown(entry(p, 3), '/work/app')).toContain(
+      '- Selected start: App (`src/App.tsx:1:1`)'
+    );
   });
 });

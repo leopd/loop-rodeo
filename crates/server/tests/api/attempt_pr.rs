@@ -599,11 +599,10 @@ async fn a_failed_pr_checkout_is_reported() {
     );
 }
 
-// Known bug: `create_workspace_from_pr` creates the task (In Progress) and its
-// workspace before running `gh pr checkout`, and returns the error without
-// removing them, so every failed attempt leaves a stray task on the board.
+// `create_workspace_from_pr` has to create the task (In Progress) and its
+// workspace before running `gh pr checkout`; a failed checkout must remove
+// them again, or every failed attempt leaves a stray task on the board.
 #[tokio::test]
-#[ignore = "a failed create-from-PR leaves its task and workspace behind"]
 async fn a_failed_pr_checkout_leaves_no_task_behind() {
     let gh = FakeGh::new();
     let server = gh.start_server().await;
@@ -626,6 +625,9 @@ async fn a_failed_pr_checkout_leaves_no_task_behind() {
     assert_eq!(tasks, Vec::<Value>::new());
     let count: i64 = server.get("/task-attempts/count").await;
     assert_eq!(count, 0);
+    // The worktree made for the checkout is gone too.
+    let worktrees = server.git(&fx.repo_path, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
 }
 
 #[tokio::test]

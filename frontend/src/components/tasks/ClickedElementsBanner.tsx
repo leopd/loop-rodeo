@@ -9,6 +9,7 @@ import type { ClickedEntry } from '@/contexts/ClickedElementsProvider';
 import { useState, useMemo } from 'react';
 import { Badge } from '../ui/badge';
 import { useClickedElements } from '@/contexts/ClickedElementsProvider';
+import { buildComponentChain } from '@/utils/clickedElements';
 
 export type Props = Readonly<{
   isEditable: boolean;
@@ -17,28 +18,6 @@ export type Props = Readonly<{
 
 const MAX_VISIBLE_ELEMENTS = 5;
 const MAX_BADGES = 6;
-
-type ComponentInfo = ClickedEntry['payload']['components'][number];
-
-// Build component chain from inner-most to outer-most for banner display
-function buildChainInnerToOuterForBanner(entry: ClickedEntry) {
-  const comps: ComponentInfo[] = entry.payload.components ?? [];
-  const s: ComponentInfo = entry.payload.selected;
-
-  // Start with selected as innermost
-  const innerToOuter = [s];
-
-  // Add components that aren't duplicates
-  const selectedKey = `${s.name}|${s.pathToSource}|${s.source?.lineNumber}|${s.source?.columnNumber}`;
-  comps.forEach((c) => {
-    const compKey = `${c.name}|${c.pathToSource}|${c.source?.lineNumber}|${c.source?.columnNumber}`;
-    if (compKey !== selectedKey) {
-      innerToOuter.push(c);
-    }
-  });
-
-  return innerToOuter;
-}
 
 function getVisibleElements(
   elements: ClickedEntry[],
@@ -88,10 +67,11 @@ const ClickedEntryCard = ({
   element: ClickedEntry;
   onDelete: () => void;
 }) => {
-  const { selectComponent } = useClickedElements();
+  const { selectComponent, workspaceRoot } = useClickedElements();
+  // Same chain as the Markdown, so a badge index is a valid selectedDepth.
   const chain = useMemo(
-    () => buildChainInnerToOuterForBanner(element),
-    [element]
+    () => buildComponentChain(element.payload, workspaceRoot),
+    [element, workspaceRoot]
   );
   const selectedDepth = element.selectedDepth ?? 0;
 

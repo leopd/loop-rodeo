@@ -23,6 +23,7 @@ import { useProject } from '@/contexts/ProjectContext';
 import { openTaskForm } from '@/lib/openTaskForm';
 import { tasksApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { paths } from '@/lib/paths';
 import { moveTargetsFor, placementAtTopOf } from '@/utils/kanbanBoard';
 import { statusLabels } from '@/utils/statusLabels';
 
@@ -108,7 +109,7 @@ export function ActionsDropdown({
       attempt,
       onNavigateToTask: (taskId: string) => {
         if (projectId) {
-          navigate(`/projects/${projectId}/tasks/${taskId}/attempts/latest`);
+          navigate(paths.attempt(projectId, taskId, 'latest'));
         }
       },
     });

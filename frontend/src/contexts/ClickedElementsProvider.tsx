@@ -25,6 +25,8 @@ interface ClickedElementsContextType {
   clearElements: () => void;
   selectComponent: (id: string, depthFromInner: number) => void;
   generateMarkdown: () => string;
+  /** Root that source paths are shown relative to (the attempt's worktree). */
+  workspaceRoot?: string;
 }
 
 const ClickedElementsContext = createContext<ClickedElementsContextType | null>(
@@ -116,6 +118,7 @@ export function ClickedElementsProvider({
         clearElements,
         selectComponent,
         generateMarkdown,
+        workspaceRoot: workspaceRoot || undefined,
       }}
     >
       {children}

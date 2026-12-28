@@ -232,16 +232,7 @@ describe('useLogStream', () => {
       expect(a.closed).toBe(true);
     });
 
-    // BUG: the stale-socket guard compares process ids, so it cannot tell an
-    // old socket for p1 from a new one for p1. Going p1 -> p2 -> p1 (or React
-    // StrictMode's mount/unmount/mount in dev) leaves the first p1 socket's
-    // close event to arrive after the second p1 socket is open. A browser
-    // reports a client-initiated `close()` as code 1005 (or 1006 if it was
-    // still connecting), not 1000, and the shared `isIntentionallyClosed` flag
-    // has been reset by the new socket, so the hook schedules a reconnect.
-    // That opens a third socket and overwrites `wsRef`, leaving the second one
-    // open, never closed (even on unmount), and streaming into the same logs.
-    it.skip('a late close from an earlier socket for the same process does not start a second stream', () => {
+    it('a late close from an earlier socket for the same process does not start a second stream', () => {
       const { rerender, unmount } = mount('p1');
       const first = FakeWebSocket.latest();
       first.open();

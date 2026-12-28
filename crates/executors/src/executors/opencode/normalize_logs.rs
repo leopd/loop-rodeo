@@ -498,6 +498,7 @@ impl LogState {
                         "Skipping tool part with empty call_id for message_id {}",
                         part.message_id
                     );
+                    return;
                 }
 
                 let tool_state = self
@@ -560,9 +561,10 @@ impl LogState {
                         denied_tool: tool_name,
                     },
                     content: reason
-                        .clone()
-                        .unwrap_or_else(|| "User denied this tool use request".to_string())
-                        .trim()
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or("User denied this tool use request")
                         .to_string(),
                     metadata: None,
                 },
@@ -2489,10 +2491,9 @@ mod tests {
     }
 
     /// The executor tells OpenCode "User denied this tool use request" when the
-    /// reason is blank (sdk.rs), but the transcript records the blank reason
-    /// itself, so the feedback row renders empty.
+    /// reason is blank (sdk.rs); the transcript must record the same text
+    /// rather than an empty feedback row.
     #[tokio::test]
-    #[ignore = "bug: a whitespace-only denial reason produces an empty feedback entry"]
     async fn blank_denial_reason_uses_the_default_feedback() {
         let run = run(&[approval(
             "c",
@@ -2502,11 +2503,9 @@ mod tests {
         assert_eq!(run.entries[0].content, "User denied this tool use request");
     }
 
-    /// `handle_part_update` logs "Skipping tool part with empty call_id" but
-    /// then carries on, so every tool part without a call id is merged into a
-    /// single entry keyed by "".
+    /// Tool parts without a call id are skipped; otherwise they would all be
+    /// merged into a single entry keyed by "".
     #[tokio::test]
-    #[ignore = "bug: tool parts with an empty callID are not skipped and collapse into one entry"]
     async fn tool_parts_without_a_call_id_are_skipped() {
         let run = run(&[
             tool(

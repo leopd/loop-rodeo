@@ -51,6 +51,17 @@ export function useDevserverPreview(
     )[0];
   }, [executionProcesses]);
 
+  // Declared before the effect below so that, on mount and on an attempt
+  // change, the computed state is applied after the reset, not wiped by it.
+  useEffect(() => {
+    setState({
+      status: 'idle',
+      scheme: 'http',
+      url: undefined,
+      port: undefined,
+    });
+  }, [attemptId]);
+
   useEffect(() => {
     if (processesError) {
       setState((prev) => ({ ...prev, status: 'error' }));
@@ -95,15 +106,6 @@ export function useDevserverPreview(
       port: undefined,
     }));
   }, [processesError, selectedProcess, lastKnownUrl, projectHasDevScript]);
-
-  useEffect(() => {
-    setState({
-      status: 'idle',
-      scheme: 'http',
-      url: undefined,
-      port: undefined,
-    });
-  }, [attemptId]);
 
   return state;
 }

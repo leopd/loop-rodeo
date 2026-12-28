@@ -739,6 +739,7 @@
   "restoreLogsDialog": {
     "title": "Confirm Retry",
     "titleReset": "Confirm Reset",
+    "repoStateUnavailable": "Couldn't check the repository state, so resetting the worktree isn't offered. The retry will leave your files as they are.",
     "historyChange": {
       "title": "History change",
       "willDelete": "Will delete this process",

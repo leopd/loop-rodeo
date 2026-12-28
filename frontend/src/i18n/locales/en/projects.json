@@ -13,7 +13,8 @@
   "errors": {
     "fetchFailed": "Failed to fetch projects",
     "deleteFailed": "Failed to delete project",
-    "reorderFailed": "Couldn't save the new project order"
+    "reorderFailed": "Couldn't save the new project order",
+    "createFailed": "Couldn't create the project"
   },
   "empty": {
     "title": "No projects yet",

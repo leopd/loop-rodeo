@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -32,9 +32,22 @@ const ReleaseNotesDialogImpl = NiceModal.create<NoProps>(() => {
     modal.resolve();
   };
 
-  const handleIframeError = () => {
-    setIframeError(true);
-  };
+  // A cross-origin iframe gives no reliable failure signal: browsers fire
+  // `load` (never `error`) even for an unreachable page, and its
+  // contentDocument is null. So probe the URL directly; a no-cors fetch only
+  // rejects on a network failure (offline, DNS, connection refused), which is
+  // exactly when the frame would be blank.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(releaseNotesUrl, {
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    }).catch(() => {
+      if (!controller.signal.aborted) setIframeError(true);
+    });
+    return () => controller.abort();
+  }, [releaseNotesUrl]);
 
   return (
     <Dialog
@@ -73,7 +86,6 @@ const ReleaseNotesDialogImpl = NiceModal.create<NoProps>(() => {
             sandbox="allow-scripts allow-same-origin allow-popups"
             referrerPolicy="no-referrer"
             title="Release Notes"
-            onError={handleIframeError}
             onLoad={(e) => {
               // Check if iframe content loaded successfully
               try {

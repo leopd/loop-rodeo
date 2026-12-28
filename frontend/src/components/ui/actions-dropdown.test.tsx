@@ -325,12 +325,7 @@ describe('ActionsDropdown actions', () => {
     );
   });
 
-  // BUG: picking a task in the related-tasks dialog navigates to
-  // `/projects/:id/tasks/:taskId/attempts/latest`, which is not a route:
-  // `/projects/...` belongs to the dormant Workspaces UI (and has no tasks
-  // route there either). The classic route is `paths.attempt(...)`, i.e.
-  // `/local-projects/:id/tasks/:taskId/attempts/latest`.
-  it.skip('navigates to a related task in the classic UI', () => {
+  it('navigates to a related task in the classic UI', () => {
     render(<ActionsDropdown attempt={attempt} />);
     click('actionsMenu.viewRelatedTasks');
     const { onNavigateToTask } = vi.mocked(ViewRelatedTasksDialog.show).mock

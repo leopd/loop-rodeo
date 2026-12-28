@@ -19,7 +19,7 @@ interface FeatureShowcaseDialogProps {
  * and navigation controls. ESC key is disabled; only Next/Finish buttons dismiss.
  *
  * Features:
- * - Multi-stage or single-stage support (hides navigation if 1 stage)
+ * - Multi-stage or single-stage support (a single stage shows only Finish)
  * - Video support with loading states and progress bars
  * - Image support with loading skeleton
  * - Responsive design (full-width on mobile, 2/3 width on desktop)
@@ -109,28 +109,28 @@ const FeatureShowcaseDialogImpl = NiceModal.create<FeatureShowcaseDialogProps>(
                   ))}
                 </div>
 
-                {totalStages > 1 && (
-                  <div className="flex justify-end gap-2 pt-2">
-                    {currentStage > 0 && (
-                      <button
-                        onClick={handlePrevious}
-                        className="h-10 px-4 py-2 inline-flex items-center justify-center gap-2 text-sm font-medium border border-input hover:bg-accent hover:text-accent-foreground transition-colors"
-                      >
-                        <ChevronLeft className="h-4 w-4" />
-                        {t('showcases.buttons.previous')}
-                      </button>
-                    )}
+                {/* Always shown: the dialog is uncloseable, so even a single
+                    stage needs its Finish button. */}
+                <div className="flex justify-end gap-2 pt-2">
+                  {currentStage > 0 && (
                     <button
-                      onClick={handleNext}
-                      className="h-10 px-4 py-2 inline-flex items-center justify-center gap-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 border border-foreground transition-colors"
+                      onClick={handlePrevious}
+                      className="h-10 px-4 py-2 inline-flex items-center justify-center gap-2 text-sm font-medium border border-input hover:bg-accent hover:text-accent-foreground transition-colors"
                     >
-                      {currentStage === totalStages - 1
-                        ? t('showcases.buttons.finish')
-                        : t('showcases.buttons.next')}
-                      <ChevronRight className="h-4 w-4" />
+                      <ChevronLeft className="h-4 w-4" />
+                      {t('showcases.buttons.previous')}
                     </button>
-                  </div>
-                )}
+                  )}
+                  <button
+                    onClick={handleNext}
+                    className="h-10 px-4 py-2 inline-flex items-center justify-center gap-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 border border-foreground transition-colors"
+                  >
+                    {currentStage === totalStages - 1
+                      ? t('showcases.buttons.finish')
+                      : t('showcases.buttons.next')}
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             </motion.div>
           </AnimatePresence>

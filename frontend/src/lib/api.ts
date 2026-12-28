@@ -1111,6 +1111,16 @@ export const mcpServersApi = {
         response
       );
     }
+    // Write failures (and "executor does not support MCP") come back as
+    // HTTP 200 with `success: false`.
+    const result: ApiResponse<unknown> = await response.json();
+    if (!result.success) {
+      throw new ApiError(
+        result.message || 'Failed to save MCP servers',
+        response.status,
+        response
+      );
+    }
   },
 };
 

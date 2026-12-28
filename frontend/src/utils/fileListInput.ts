@@ -44,9 +44,10 @@ export function findFileListToken(
 }
 
 /**
- * Replace the entry spanning `[start, end)` with `path`, adding a ", "
- * separator when the entry is last or the text after it does not already
- * start with one. Returns the new text and where the cursor should go.
+ * Replace the entry spanning `[start, end)` with `path`, making sure it is
+ * comma-separated from the entries on either side: a ", " is added after it
+ * when it is last or the text after it does not already start with a comma,
+ * and before it when the previous entry does not end with one. Returns the new text and where the cursor should go.
  */
 export function insertFileListPath(
   value: string,
@@ -69,9 +70,13 @@ export function insertFileListPath(
     insertion += ', ';
   }
 
-  const newValue =
-    before.trimEnd() + (before.trimEnd() ? ' ' : '') + insertion + after;
-  const cursor = start + (before.trimEnd() ? 1 : 0) + insertion.length;
+  // The backend splits on commas only (newlines are just whitespace to it),
+  // so an entry that follows anything but a comma needs one added.
+  const prefix = before.trimEnd();
+  const separator = !prefix ? '' : prefix.endsWith(',') ? ' ' : ', ';
+
+  const newValue = prefix + separator + insertion + after;
+  const cursor = prefix.length + separator.length + insertion.length;
 
   return { value: newValue, cursor };
 }

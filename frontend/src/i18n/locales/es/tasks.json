@@ -649,6 +649,7 @@
   "restoreLogsDialog": {
     "title": "Confirmar Reintento",
     "titleReset": "Confirmar Restablecimiento",
+    "repoStateUnavailable": "No se pudo comprobar el estado del repositorio, así que no se ofrece restablecer el árbol de trabajo. El reintento dejará tus archivos como están.",
     "historyChange": {
       "title": "Cambio de historial",
       "willDelete": "Eliminará este proceso",

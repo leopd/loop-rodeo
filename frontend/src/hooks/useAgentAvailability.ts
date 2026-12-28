@@ -21,10 +21,14 @@ export function useAgentAvailability(
       return;
     }
 
+    // A check that answers after the selection changed is discarded.
+    let cancelled = false;
+
     const checkAvailability = async () => {
       setAvailability({ status: 'checking' });
       try {
         const info = await configApi.checkAgentAvailability(agent);
+        if (cancelled) return;
 
         // Map backend enum to frontend state
         switch (info.type) {
@@ -39,12 +43,16 @@ export function useAgentAvailability(
             break;
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('Failed to check agent availability:', error);
         setAvailability(null);
       }
     };
 
     checkAvailability();
+    return () => {
+      cancelled = true;
+    };
   }, [agent]);
 
   return availability;

@@ -6,7 +6,15 @@ import {
   screen,
 } from '@testing-library/react';
 import NiceModal from '@ebay/nice-modal-react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from 'vitest';
 
 const theme = vi.hoisted(() => ({ value: 'DARK' }));
 vi.mock('@/components/ThemeProvider', () => ({
@@ -28,8 +36,15 @@ const show = async () => {
   return { onDone };
 };
 
+// The dialog probes the URL to detect an unreachable page; never let a test
+// reach the real network.
+let probe: MockInstance<typeof fetch>;
+
 beforeEach(() => {
   theme.value = 'DARK';
+  probe = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(new Response(null, { status: 200 }));
 });
 
 afterEach(async () => {
@@ -69,26 +84,37 @@ describe('ReleaseNotesDialog', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  // BUG: the "Unable to load release notes" fallback can't be reached when
-  // the site is down or refuses framing. React doesn't attach `onError` to
-  // an <iframe> (and browsers don't fire one for failed page loads), and the
-  // onLoad check reads `contentDocument`, which is null for the cross-origin
-  // vibekanban.com page, so it never sees an empty body either. The user
-  // gets a blank frame; only the footer's "Open in Browser" still works.
-  it.skip('falls back to a link when the frame fails to load', async () => {
+  // A cross-origin frame never reports a failed load (no `error` event, null
+  // contentDocument), so the dialog probes the URL with a no-cors fetch, which
+  // rejects only when the page is unreachable.
+  it('falls back to a link when the page is unreachable', async () => {
+    probe.mockRejectedValue(new TypeError('Failed to fetch'));
     await show();
-    fireEvent.error(await screen.findByTitle('Release Notes'));
-    expect(screen.getByText('Unable to load release notes')).toBeTruthy();
+    expect(
+      await screen.findByText('Unable to load release notes')
+    ).toBeTruthy();
+    expect(probe).toHaveBeenCalledWith(
+      'https://vibekanban.com/release-notes?theme=dark',
+      expect.objectContaining({ mode: 'no-cors' })
+    );
     expect(screen.queryByTitle('Release Notes')).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Open Release Notes in Browser' })
     ).toBeTruthy();
   });
 
+  it('keeps the frame when the page is reachable', async () => {
+    await show();
+    await act(async () => {});
+    expect(probe).toHaveBeenCalled();
+    expect(screen.getByTitle('Release Notes')).toBeTruthy();
+    expect(screen.queryByText('Unable to load release notes')).toBeNull();
+  });
+
   it('falls back after 5s when the frame loads an empty page', async () => {
     await show();
     const frame = await screen.findByTitle('Release Notes');
-    // Only reachable for a same-origin frame (see the skipped test above).
+    // Only reachable for a same-origin frame (see the probe test above).
     Object.defineProperty(frame, 'contentDocument', {
       value: document.implementation.createHTMLDocument(''),
     });

@@ -642,6 +642,87 @@ pub enum CreateFromPrError {
     RepoNotInProject,
 }
 
+/// Creates the workspace for a create-from-PR task and checks the PR out in
+/// it. `created` is set as soon as the workspace row exists, so the caller can
+/// clean up after a failure at any later step.
+async fn check_out_pr_workspace(
+    deployment: &DeploymentImpl,
+    payload: &CreateWorkspaceFromPrBody,
+    repo: &Repo,
+    remote: &GitRemote,
+    target_branch_ref: &str,
+    task_id: Uuid,
+    created: &mut Option<Workspace>,
+) -> Result<Result<Workspace, CreateFromPrError>, ApiError> {
+    let pool = &deployment.db().pool;
+    let agent_working_dir = Some(repo.name.clone());
+
+    // Create workspace with target branch initially
+    let workspace_id = Uuid::new_v4();
+    let mut workspace = Workspace::create(
+        pool,
+        &CreateWorkspace {
+            branch: target_branch_ref.to_string(),
+            agent_working_dir,
+        },
+        workspace_id,
+        task_id,
+    )
+    .await?;
+    *created = Some(workspace.clone());
+
+    WorkspaceRepo::create_many(
+        pool,
+        workspace.id,
+        &[CreateWorkspaceRepo {
+            repo_id: payload.repo_id,
+            target_branch: target_branch_ref.to_string(),
+        }],
+    )
+    .await?;
+
+    let container_ref = deployment
+        .container()
+        .ensure_container_exists(&workspace)
+        .await?;
+
+    // Update workspace with container_ref so start_execution can find it
+    workspace.container_ref = Some(container_ref.clone());
+    *created = Some(workspace.clone());
+
+    // Use gh pr checkout to fetch and switch to the PR branch
+    // This handles SSH/HTTPS auth correctly regardless of fork URL format
+    let worktree_path = PathBuf::from(&container_ref).join(&repo.name);
+    match GhCli::new().get_repo_info(&remote.url, &worktree_path) {
+        Ok(repo_info) => {
+            if let Err(e) = GhCli::new().pr_checkout(
+                &worktree_path,
+                &repo_info.owner,
+                &repo_info.repo_name,
+                payload.pr_number,
+            ) {
+                tracing::error!("Failed to checkout PR branch: {e}");
+                return Ok(Err(CreateFromPrError::BranchFetchFailed {
+                    message: e.to_string(),
+                }));
+            }
+            // Update workspace branch to the actual PR branch
+            Workspace::update_branch_name(pool, workspace.id, &payload.head_branch).await?;
+            workspace.branch = payload.head_branch.clone();
+        }
+        Err(e) => {
+            tracing::error!(
+                "Failed to get repo info for PR checkout (gh CLI may not be installed): {e}"
+            );
+            return Ok(Err(CreateFromPrError::BranchFetchFailed {
+                message: format!("Failed to get repository info: {e}"),
+            }));
+        }
+    }
+
+    Ok(Ok(workspace))
+}
+
 #[axum::debug_handler]
 pub async fn create_workspace_from_pr(
     State(deployment): State<DeploymentImpl>,
@@ -692,72 +773,40 @@ pub async fn create_workspace_from_pr(
     };
     let task = Task::create(pool, &create_task, task_id).await?;
 
-    let agent_working_dir = Some(repo.name.clone());
-
-    // Create workspace with target branch initially
-    let workspace_id = Uuid::new_v4();
-    let mut workspace = Workspace::create(
-        pool,
-        &CreateWorkspace {
-            branch: target_branch_ref.clone(),
-            agent_working_dir,
-        },
-        workspace_id,
+    // The PR is checked out inside the new workspace's worktree, so the task
+    // and workspace have to exist first. If anything up to and including the
+    // checkout fails, remove them again rather than leave a stray task.
+    let mut created_workspace = None;
+    let checked_out = check_out_pr_workspace(
+        &deployment,
+        &payload,
+        &repo,
+        &remote,
+        &target_branch_ref,
         task.id,
+        &mut created_workspace,
     )
-    .await?;
-
-    WorkspaceRepo::create_many(
-        pool,
-        workspace.id,
-        &[CreateWorkspaceRepo {
-            repo_id: payload.repo_id,
-            target_branch: target_branch_ref.clone(),
-        }],
-    )
-    .await?;
-
-    let container_ref = deployment
-        .container()
-        .ensure_container_exists(&workspace)
-        .await?;
-
-    // Update workspace with container_ref so start_execution can find it
-    workspace.container_ref = Some(container_ref.clone());
-
-    // Use gh pr checkout to fetch and switch to the PR branch
-    // This handles SSH/HTTPS auth correctly regardless of fork URL format
-    let worktree_path = PathBuf::from(&container_ref).join(&repo.name);
-    match GhCli::new().get_repo_info(&remote.url, &worktree_path) {
-        Ok(repo_info) => {
-            if let Err(e) = GhCli::new().pr_checkout(
-                &worktree_path,
-                &repo_info.owner,
-                &repo_info.repo_name,
-                payload.pr_number,
-            ) {
-                tracing::error!("Failed to checkout PR branch: {e}");
-                return Ok(ResponseJson(ApiResponse::error_with_data(
-                    CreateFromPrError::BranchFetchFailed {
-                        message: e.to_string(),
-                    },
-                )));
+    .await;
+    if !matches!(checked_out, Ok(Ok(_))) {
+        if let Some(workspace) = &created_workspace {
+            // Removes the worktree, if one was made. It needs the
+            // workspace_repos rows, so it goes before the task delete.
+            if let Err(e) = deployment.container().delete(workspace).await {
+                tracing::warn!("Failed to clean up workspace {}: {e}", workspace.id);
             }
-            // Update workspace branch to the actual PR branch
-            Workspace::update_branch_name(pool, workspace.id, &payload.head_branch).await?;
-            workspace.branch = payload.head_branch.clone();
         }
-        Err(e) => {
+        // Cascades to the workspace and its workspace_repos rows.
+        if let Err(e) = Task::delete(pool, task.id).await {
             tracing::error!(
-                "Failed to get repo info for PR checkout (gh CLI may not be installed): {e}"
+                "Failed to remove task {} after PR checkout failed: {e}",
+                task.id
             );
-            return Ok(ResponseJson(ApiResponse::error_with_data(
-                CreateFromPrError::BranchFetchFailed {
-                    message: format!("Failed to get repository info: {e}"),
-                },
-            )));
         }
     }
+    let workspace = match checked_out? {
+        Ok(workspace) => workspace,
+        Err(error) => return Ok(ResponseJson(ApiResponse::error_with_data(error))),
+    };
 
     Merge::create_pr(
         pool,

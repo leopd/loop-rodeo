@@ -23,18 +23,26 @@ export function useEditorAvailability(
       return;
     }
 
+    // A check that answers after the selection changed is discarded.
+    let cancelled = false;
+
     const checkAvailability = async () => {
       setAvailability('checking');
       try {
         const result = await configApi.checkEditorAvailability(editorType);
+        if (cancelled) return;
         setAvailability(result.available ? 'available' : 'unavailable');
       } catch (error) {
+        if (cancelled) return;
         console.error('Failed to check editor availability:', error);
         setAvailability(null);
       }
     };
 
     checkAvailability();
+    return () => {
+      cancelled = true;
+    };
   }, [editorType]);
 
   return availability;

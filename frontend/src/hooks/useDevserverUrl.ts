@@ -72,12 +72,16 @@ export const useDevserverUrlFromLogs = (
       return;
     }
 
+    // The URL found so far, as of this run: a log replaced by a shorter one
+    // clears it, and the new log must then be scanned from the start.
+    let currentUrl = urlInfo;
     if (logs.length < lastIndexRef.current) {
       lastIndexRef.current = 0;
+      currentUrl = undefined;
       setUrlInfo(undefined);
     }
 
-    if (urlInfo) {
+    if (currentUrl) {
       lastIndexRef.current = logs.length;
       return;
     }

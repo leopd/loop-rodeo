@@ -387,10 +387,7 @@ describe('PreviewPanel', () => {
       });
     });
 
-    // BUG: startTimer() never clears the timeout from the previous start
-    // (or from mount), so after a restart the alert can appear as soon as the
-    // *old* 5s runs out: here 2s after clicking start instead of 5s.
-    it.skip('starting the server again restarts the 5s wait', () => {
+    it('starting the server again restarts the 5s wait', () => {
       h.running = [];
       h.processes = [];
       h.preview = { status: 'idle' };

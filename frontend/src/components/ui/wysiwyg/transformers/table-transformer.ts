@@ -15,6 +15,7 @@ import {
   $isTableCellNode,
   TableCellHeaderStates,
 } from '@lexical/table';
+import { $isElementNode } from 'lexical';
 
 const TABLE_ROW_REG_EXP = /^(?:\|)(.+)(?:\|)\s?$/;
 const TABLE_ROW_DIVIDER_REG_EXP = /^(\| ?:?-+:? ?)+\|\s?$/;
@@ -54,7 +55,18 @@ export const TABLE_TRANSFORMER: ElementTransformer = {
       const cells = row.getChildren();
       const cellTexts = cells.map((cell) => {
         if (!$isTableCellNode(cell)) return '';
-        return traverseChildren(cell).replace(/\n/g, '\\n');
+        // A cell holds one block per line; `traverseChildren(cell)` would run
+        // them together, so export each block and join them with an escaped
+        // newline, which `$createTableCell` turns back into a line break.
+        return cell
+          .getChildren()
+          .map((child) =>
+            $isElementNode(child)
+              ? traverseChildren(child)
+              : child.getTextContent()
+          )
+          .join('\n')
+          .replace(/\n/g, '\\n');
       });
 
       output.push('| ' + cellTexts.join(' | ') + ' |');
@@ -76,9 +88,10 @@ export const TABLE_TRANSFORMER: ElementTransformer = {
   },
 
   replace: (parentNode, _children, match) => {
-    // Handle header divider detection
-    const lineText = parentNode.getTextContent();
-    if (TABLE_ROW_DIVIDER_REG_EXP.test(lineText)) {
+    // Handle header divider detection. Test the matched line itself: on
+    // import Lexical strips the matched text out of `parentNode` before
+    // calling `replace`, so its text content is empty here.
+    if (TABLE_ROW_DIVIDER_REG_EXP.test(match[0])) {
       // Find previous sibling and mark as header
       const prevSibling = parentNode.getPreviousSibling();
       if ($isTableNode(prevSibling)) {

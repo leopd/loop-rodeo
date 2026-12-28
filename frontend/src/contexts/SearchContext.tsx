@@ -7,7 +7,7 @@ import {
   useCallback,
   ReactNode,
 } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
+import { matchPath, useLocation } from 'react-router-dom';
 
 interface SearchState {
   query: string;
@@ -27,7 +27,12 @@ interface SearchProviderProps {
 export function SearchProvider({ children }: SearchProviderProps) {
   const [query, setQuery] = useState('');
   const location = useLocation();
-  const { projectId } = useParams<{ projectId: string }>();
+  // App.tsx mounts this provider above <Routes>, where useParams() is always
+  // empty, so read the project id from the path itself.
+  const projectId = matchPath(
+    { path: '/local-projects/:projectId', end: false },
+    location.pathname
+  )?.params.projectId;
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Check if we're on a tasks route

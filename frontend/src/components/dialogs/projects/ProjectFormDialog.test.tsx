@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import NiceModal from '@ebay/nice-modal-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,18 +100,20 @@ describe('ProjectFormDialog', () => {
     expect(spies.create).not.toHaveBeenCalled();
   });
 
-  // BUG: when creating the project fails, the user is told nothing and the
-  // dialog's promise never settles. The progress dialog is only open while
-  // the mutation is pending (`open={modal.visible && isPending}`), so the
-  // `createProject.isError` alert inside it can never be seen, and
-  // `onCreateError` is a no-op, so the modal neither resolves nor hides.
-  // ProjectList's `await ProjectFormDialog.show()` hangs and the invisible
-  // modal stays mounted.
-  it.skip('reports a failed create', async () => {
+  // The progress dialog stays open after a failure so the error can be read,
+  // and dismissing it settles ProjectList's `await ProjectFormDialog.show()`.
+  it('reports a failed create', async () => {
     spies.pickRepo.mockResolvedValue({ name: 'x', path: '/x' } as Repo);
     spies.create.mockRejectedValue(new Error('path already in a project'));
-    await show();
+    const { result } = await show();
     await waitFor(() => expect(spies.create).toHaveBeenCalled());
     expect(await screen.findByText('path already in a project')).toBeTruthy();
+
+    // The footer button (the other "Close" is the dialog's corner X).
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    expect(await result).toEqual({ status: 'canceled' });
+    await waitFor(() =>
+      expect(screen.queryByText('path already in a project')).toBeNull()
+    );
   });
 });

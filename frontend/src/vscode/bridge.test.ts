@@ -274,12 +274,9 @@ describe('keyboard bridge', () => {
     ]);
   });
 
-  // BUG: the handlers are registered in the capture phase on both `window`
-  // and `document`. A key pressed in the page targets an element, so its
-  // path runs through window *and* document and every forwarded key is
-  // posted to the extension twice. Unless the extension dedupes, a toggle
-  // shortcut (e.g. Ctrl+B) fires twice and cancels itself out.
-  it.skip('forwards a key pressed on an element only once', () => {
+  // The handlers listen on both window and document; a key aimed at an
+  // element passes through both and must still be posted once.
+  it('forwards a key pressed on an element only once', () => {
     const btn = document.createElement('button');
     document.body.appendChild(btn);
     keydown({ key: 'b', ctrlKey: true }, btn);

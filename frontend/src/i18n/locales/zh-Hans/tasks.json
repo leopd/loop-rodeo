@@ -649,6 +649,7 @@
   "restoreLogsDialog": {
     "title": "确认重试",
     "titleReset": "确认重置",
+    "repoStateUnavailable": "无法检查仓库状态，因此不提供重置工作树。重试将保留您的文件原样。",
     "historyChange": {
       "title": "历史记录变更",
       "willDelete": "将删除此进程",

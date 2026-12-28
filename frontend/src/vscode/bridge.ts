@@ -416,13 +416,28 @@ export function installVSCodeIframeKeyboardBridge() {
   const onKeyUp = (e: KeyboardEvent) => forward('vscode-iframe-keyup', e);
   const onKeyPress = (e: KeyboardEvent) => forward('vscode-iframe-keypress', e);
 
+  // Listening on both window and document (kept from the original bridge,
+  // which gave no reason) means a key aimed at an element passes through both
+  // listeners. Handle each event once, or every forwarded key reaches VS Code
+  // twice and toggle shortcuts cancel themselves out.
+  const handled = new WeakSet<Event>();
+  const once =
+    (handler: (e: KeyboardEvent) => unknown) => (e: KeyboardEvent) => {
+      if (handled.has(e)) return;
+      handled.add(e);
+      void handler(e);
+    };
+  const keyDown = once(onKeyDown);
+  const keyUp = once(onKeyUp);
+  const keyPress = once(onKeyPress);
+
   // Capture phase to run before app handlers
-  window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('keyup', onKeyUp, true);
-  window.addEventListener('keypress', onKeyPress, true);
-  document.addEventListener('keydown', onKeyDown, true);
-  document.addEventListener('keyup', onKeyUp, true);
-  document.addEventListener('keypress', onKeyPress, true);
+  window.addEventListener('keydown', keyDown, true);
+  window.addEventListener('keyup', keyUp, true);
+  window.addEventListener('keypress', keyPress, true);
+  document.addEventListener('keydown', keyDown, true);
+  document.addEventListener('keyup', keyUp, true);
+  document.addEventListener('keypress', keyPress, true);
 }
 
 /** Copy helper that prefers navigator.clipboard and falls back to the bridge. */

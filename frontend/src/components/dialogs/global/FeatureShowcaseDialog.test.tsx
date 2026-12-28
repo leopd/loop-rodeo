@@ -96,12 +96,8 @@ describe('FeatureShowcaseDialog', () => {
     expect(screen.getByText('title1')).toBeTruthy();
   });
 
-  // BUG (latent: the only showcase in src/config/showcases.ts has 5 stages):
-  // the navigation, Finish included, is hidden when there is one stage, and
-  // the dialog is `uncloseable` (no close button, backdrop and Esc ignored),
-  // so a single-stage showcase can never be dismissed. The doc comment
-  // promises single-stage support.
-  it.skip('a single-stage showcase can still be finished', async () => {
+  // The dialog is uncloseable, so a single stage must still offer Finish.
+  it('a single-stage showcase can still be finished', async () => {
     const { onDone } = await show(1);
     fireEvent.click(button('showcases.buttons.finish'));
     await act(async () => {});

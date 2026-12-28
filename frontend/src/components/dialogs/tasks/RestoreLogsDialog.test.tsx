@@ -151,6 +151,25 @@ describe('RestoreLogsDialog', () => {
     expect(state.submit?.when).toBe(false);
   });
 
+  it('stays usable, without a reset, when the repo states fail to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    getRepoStates.mockRejectedValue(new Error('boom'));
+    const { result } = await show({ initialWorktreeResetOn: true });
+    expect(
+      await screen.findByText('restoreLogsDialog.repoStateUnavailable')
+    ).toBeTruthy();
+    expect(screen.queryByText(RESET_ON)).toBeNull();
+    expect(confirmButton().disabled).toBe(false);
+
+    fireEvent.click(confirmButton());
+    // Never reset a worktree whose state the user wasn't shown.
+    expect(await result).toEqual({
+      action: 'confirmed',
+      performGitReset: false,
+      forceWhenDirty: false,
+    });
+  });
+
   it('offers a worktree reset when a clean repo has moved on', async () => {
     getRepoStates.mockResolvedValue([repoStartedAt('abcdef123456')]);
     const { result } = await show();

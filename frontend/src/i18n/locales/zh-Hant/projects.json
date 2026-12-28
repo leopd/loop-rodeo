@@ -13,7 +13,8 @@
   "errors": {
     "fetchFailed": "取得專案失敗",
     "deleteFailed": "刪除專案失敗",
-    "reorderFailed": "無法儲存新的專案順序"
+    "reorderFailed": "無法儲存新的專案順序",
+    "createFailed": "無法建立專案"
   },
   "empty": {
     "title": "還沒有專案",

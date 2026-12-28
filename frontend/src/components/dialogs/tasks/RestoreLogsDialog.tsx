@@ -58,6 +58,9 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
     const [repoStates, setRepoStates] = useState<ExecutionProcessRepoState[]>(
       []
     );
+    // Without the repo states we can't tell whether a reset is needed, so the
+    // dialog still allows the retry but never asks for a reset.
+    const [repoStatesFailed, setRepoStatesFailed] = useState(false);
 
     // Fetch execution process repo states
     useEffect(() => {
@@ -71,6 +74,12 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
             await executionProcessesApi.getRepoStates(executionProcessId);
           if (cancelled) return;
           setRepoStates(states);
+          setRepoStatesFailed(false);
+        } catch (err) {
+          if (cancelled) return;
+          console.error('Failed to load execution process repo states:', err);
+          setRepoStates([]);
+          setRepoStatesFailed(true);
         } finally {
           if (!cancelled) setIsLoading(false);
         }
@@ -113,7 +122,7 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
     const handleConfirm = () => {
       modal.resolve({
         action: 'confirmed',
-        performGitReset: worktreeResetOn,
+        performGitReset: worktreeResetOn && !repoStatesFailed,
         forceWhenDirty: forceReset,
       } as RestoreLogsDialogResult);
       modal.hide();
@@ -161,6 +170,14 @@ const RestoreLogsDialogImpl = NiceModal.create<RestoreLogsDialogProps>(
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {repoStatesFailed && (
+                    <div className="flex items-start gap-3 rounded-md border border-amber-300/60 bg-amber-50/70 dark:border-amber-400/30 dark:bg-amber-900/20 p-3">
+                      <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 mt-0.5" />
+                      <p className="text-sm min-w-0 w-full break-words">
+                        {t('restoreLogsDialog.repoStateUnavailable')}
+                      </p>
+                    </div>
+                  )}
                   {hasProcessesToDelete && (
                     <div className="flex items-start gap-3 rounded-md border border-destructive/30 bg-destructive/10 p-3">
                       <AlertTriangle className="h-4 w-4 text-destructive mt-0.5" />

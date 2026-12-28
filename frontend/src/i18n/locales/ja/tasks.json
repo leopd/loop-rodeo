@@ -649,6 +649,7 @@
   "restoreLogsDialog": {
     "title": "リトライを確認",
     "titleReset": "リセットを確認",
+    "repoStateUnavailable": "リポジトリの状態を確認できなかったため、ワークツリーのリセットは提供されません。リトライしてもファイルはそのまま残ります。",
     "historyChange": {
       "title": "履歴の変更",
       "willDelete": "このプロセスを削除します",

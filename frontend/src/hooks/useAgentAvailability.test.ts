@@ -49,10 +49,7 @@ describe('useAgentAvailability', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  // BUG: nothing discards a check that finishes after the agent has changed.
-  // Picking agent A then quickly B, with A's check answering last, leaves
-  // A's result showing for B. useEditorAvailability has the same pattern.
-  it.skip('shows the result for the agent selected now, not a slower earlier one', async () => {
+  it('shows the result for the agent selected now, not a slower earlier one', async () => {
     let answerA!: (r: Response) => void;
     fetchMock.mockImplementation((url: string) =>
       url.includes('CLAUDE_CODE')

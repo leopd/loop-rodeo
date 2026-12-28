@@ -13,7 +13,8 @@
   "errors": {
     "fetchFailed": "プロジェクトの取得に失敗しました",
     "deleteFailed": "プロジェクトの削除に失敗しました",
-    "reorderFailed": "プロジェクトの新しい並び順を保存できませんでした"
+    "reorderFailed": "プロジェクトの新しい並び順を保存できませんでした",
+    "createFailed": "プロジェクトを作成できませんでした"
   },
   "empty": {
     "title": "プロジェクトがありません",

@@ -312,12 +312,9 @@ describe('TaskFormDialog: create', () => {
     expect(primary().disabled).toBe(true);
   });
 
-  // BUG: the validator's "need branch for all repos" only checks the
-  // entries in `repoBranches`, which start as just the repos that already
-  // have a default branch. In a multi-repo project where one repo has no
-  // default branch, the form is valid and starting it sends `repos` without
-  // that repo at all. (With a single repo the list is empty, so it's caught.)
-  it.skip('needs a branch for every repo before it can start', async () => {
+  // `repoBranches` starts with only the repos that have a default branch, so
+  // a repo without one must still block starting.
+  it('needs a branch for every repo before it can start', async () => {
     state.configs = [repoConfig('r1', 'main'), repoConfig('r2', null)];
     await show();
     typeTitle('Fix it');
@@ -352,15 +349,9 @@ describe('TaskFormDialog: create', () => {
     expect(spies.createAndStart).not.toHaveBeenCalled();
   });
 
-  // BUG: "create only" (Shift+Cmd+Enter) is meant to skip the agent/branch
-  // checks, and useKeySubmitTaskAlt is enabled on the title alone. But the
-  // form's canSubmit still holds the onMount/onChange error ("need executor
-  // profile"), and TanStack Form's handleSubmit bails out on the first
-  // attempt when canSubmit is false (and on later attempts because the
-  // stored onChange error makes isValid false). So with no agent configured,
-  // or no branch, the shortcut silently does nothing; the user has to flip
-  // the "start" switch off instead.
-  it.skip('Shift+Cmd+Enter works without an agent configured', async () => {
+  // "Create only" skips the agent/branch checks, so a stale validation error
+  // from them must not block the submit.
+  it('Shift+Cmd+Enter works without an agent configured', async () => {
     state.executorProfile = null;
     await show();
     typeTitle('Just create');

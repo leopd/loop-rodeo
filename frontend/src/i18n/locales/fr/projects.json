@@ -13,7 +13,8 @@
   "errors": {
     "fetchFailed": "Échec de la récupération des projets",
     "deleteFailed": "Échec de la suppression du projet",
-    "reorderFailed": "Impossible d'enregistrer le nouvel ordre des projets"
+    "reorderFailed": "Impossible d'enregistrer le nouvel ordre des projets",
+    "createFailed": "Impossible de créer le projet"
   },
   "empty": {
     "title": "Aucun projet pour le moment",

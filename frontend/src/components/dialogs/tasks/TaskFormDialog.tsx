@@ -215,9 +215,14 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
     if (!value.title.trim().length) return 'need title';
     if (value.autoStart && !forceCreateOnlyRef.current) {
       if (!value.executorProfileId) return 'need executor profile';
+      // `repoBranches` starts with only the repos that have a default branch,
+      // so check every project repo, not just the entries already present.
+      const branchFor = (repoId: string) =>
+        value.repoBranches.find((rb) => rb.repoId === repoId)?.branch;
       if (
         value.repoBranches.length === 0 ||
-        value.repoBranches.some((rb) => !rb.branch)
+        value.repoBranches.some((rb) => !rb.branch) ||
+        repoBranchConfigs.some((c) => !branchFor(c.repoId))
       ) {
         return 'need branch for all repos';
       }
@@ -343,9 +348,14 @@ const TaskFormDialogImpl = NiceModal.create<TaskFormDialogProps>((props) => {
 
   const handleSubmitCreateOnly = useCallback(() => {
     forceCreateOnlyRef.current = true;
+    // Re-run validation with the agent/branch checks off: a stored error
+    // from them would otherwise make TanStack Form refuse to submit.
+    form.validate('change');
     const promise = form.handleSubmit();
     Promise.resolve(promise).finally(() => {
       forceCreateOnlyRef.current = false;
+      // Restore the start-mode errors so the primary button reflects them.
+      form.validate('change');
     });
   }, [form]);
 

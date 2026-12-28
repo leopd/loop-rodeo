@@ -199,8 +199,9 @@ export function stripHeavyProps(
   };
 }
 
-// Build component chain from inner-most to outer-most
-function buildChainInnerToOuter(
+// Build component chain from inner-most to outer-most. The banner's badges
+// and the Markdown both use this, so a badge index is a valid selectedDepth.
+export function buildComponentChain(
   payload: OpenInEditorPayload,
   workspaceRoot?: string
 ) {
@@ -244,8 +245,11 @@ export function formatClickedMarkdown(
   workspaceRoot?: string
 ): string {
   const { payload, selectedDepth = 0 } = entry;
-  const chain = buildChainInnerToOuter(payload, workspaceRoot);
-  const effectiveChain = chain.slice(selectedDepth); // Start from selected anchor outward
+  const chain = buildComponentChain(payload, workspaceRoot);
+  // Start from selected anchor outward. Clamp so a stale or out-of-range
+  // depth still yields the outermost component instead of an empty chain.
+  const depth = Math.min(Math.max(0, selectedDepth), chain.length - 1);
+  const effectiveChain = chain.slice(depth);
 
   // DOM
   const dom = formatDomBits(payload.clickedElement);

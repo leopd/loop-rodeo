@@ -738,6 +738,7 @@
   "restoreLogsDialog": {
     "title": "Confirmer la nouvelle tentative",
     "titleReset": "Confirmer la réinitialisation",
+    "repoStateUnavailable": "Impossible de vérifier l'état du dépôt, la réinitialisation de l'arbre de travail n'est donc pas proposée. La nouvelle tentative laissera vos fichiers tels quels.",
     "historyChange": {
       "title": "Changement d'historique",
       "willDelete": "Supprimera ce processus",

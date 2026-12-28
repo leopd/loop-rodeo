@@ -116,13 +116,7 @@ describe('useDevserverUrlFromLogs', () => {
     expect(result.current).toBeUndefined();
   });
 
-  // BUG: when the log is replaced by a shorter one in a single step (rather
-  // than emptied first), the effect resets its read position but then sees
-  // the stale `urlInfo` from the same render, marks every entry as read and
-  // returns. The next run starts past the end, so a URL already in the new
-  // log is never detected; only lines that arrive later are. useLogStream
-  // happens to empty the log first, which hides this today.
-  it.skip('finds the URL in a log replaced by a shorter one', () => {
+  it('finds the URL in a log replaced by a shorter one', () => {
     const { result, rerender } = renderHook(
       ({ logs }) => useDevserverUrlFromLogs(logs),
       {

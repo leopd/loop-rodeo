@@ -14,7 +14,7 @@ use git::GitService;
 use ignore::WalkBuilder;
 use moka::future::Cache;
 use notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, new_debouncer};
+use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use thiserror::Error;
@@ -47,7 +47,6 @@ pub struct SearchQuery {
 pub struct IndexedFile {
     pub path: String,
     pub is_file: bool,
-    pub match_type: SearchMatchType,
     pub path_lowercase: Arc<str>,
     pub is_ignored: bool, // Track if file is gitignored
 }
@@ -95,7 +94,9 @@ pub struct FileSearchCache {
     git_service: GitService,
     file_ranker: FileRanker,
     build_queue: mpsc::UnboundedSender<PathBuf>,
-    watchers: DashMap<PathBuf, RecommendedWatcher>,
+    /// One HEAD watcher per repository, kept for the life of the cache;
+    /// dropping a debouncer stops it.
+    watchers: DashMap<PathBuf, Debouncer<RecommendedWatcher, RecommendedCache>>,
 }
 
 impl FileSearchCache {
@@ -237,7 +238,7 @@ impl FileSearchCache {
 
         // Search through indexed files with mode-based filtering
         for indexed_file in &cached.indexed_files {
-            if indexed_file.path_lowercase.contains(&query_lower) {
+            if let Some(match_type) = match_type_for(&indexed_file.path_lowercase, &query_lower) {
                 // Apply mode-based filtering
                 match mode {
                     SearchMode::TaskForm => {
@@ -255,7 +256,7 @@ impl FileSearchCache {
                 results.push(SearchResult {
                     path: indexed_file.path.clone(),
                     is_file: indexed_file.is_file,
-                    match_type: indexed_file.match_type.clone(),
+                    match_type,
                     score: 0,
                 });
             }
@@ -358,31 +359,7 @@ impl FileSearchCache {
             };
             let relative_path_str = relative_path.to_string_lossy().to_lowercase();
 
-            let file_name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-
-            if file_name.contains(&query_lower) {
-                results.push(SearchResult {
-                    path: relative_path.to_string_lossy().to_string(),
-                    is_file: path.is_file(),
-                    match_type: SearchMatchType::FileName,
-                    score: 0,
-                });
-            } else if relative_path_str.contains(&query_lower) {
-                let match_type = if path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .map(|name| name.to_string_lossy().to_lowercase())
-                    .unwrap_or_default()
-                    .contains(&query_lower)
-                {
-                    SearchMatchType::DirectoryName
-                } else {
-                    SearchMatchType::FullPath
-                };
-
+            if let Some(match_type) = match_type_for(&relative_path_str, &query_lower) {
                 results.push(SearchResult {
                     path: relative_path.to_string_lossy().to_string(),
                     is_file: path.is_file(),
@@ -523,30 +500,9 @@ impl FileSearchCache {
             // Determine if this file is ignored
             let is_ignored = !non_ignored_paths.contains(relative_path);
 
-            let file_name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-
-            // Determine match type
-            let match_type = if !file_name.is_empty() {
-                SearchMatchType::FileName
-            } else if path
-                .parent()
-                .and_then(|p| p.file_name())
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-                != relative_path_lower
-            {
-                SearchMatchType::DirectoryName
-            } else {
-                SearchMatchType::FullPath
-            };
-
             let indexed_file = IndexedFile {
                 path: relative_path_str,
                 is_file: path.is_file(),
-                match_type,
                 path_lowercase: Arc::from(relative_path_lower.as_str()),
                 is_ignored,
             };
@@ -643,11 +599,17 @@ impl FileSearchCache {
         )
         .map_err(|e| format!("Failed to create file watcher: {e}"))?;
 
+        // Watch the directory, not the HEAD file: git replaces HEAD by renaming
+        // HEAD.lock over it, which ends a watch on the file itself after the
+        // first change. The callback filters for HEAD.
         debouncer
-            .watch(git_dir.join("HEAD"), RecursiveMode::NonRecursive)
+            .watch(&git_dir, RecursiveMode::NonRecursive)
             .map_err(|e| format!("Failed to watch HEAD file: {e}"))?;
 
-        // Spawn task to handle HEAD changes
+        self.watchers.insert(repo_path_buf, debouncer);
+
+        // Spawn task to handle HEAD changes. It ends when the debouncer (and
+        // with it `tx`) is dropped.
         tokio::spawn(async move {
             while rx.recv().await.is_some() {
                 info!("HEAD changed for repo: {:?}", watched_path);
@@ -660,6 +622,28 @@ impl FileSearchCache {
         info!("Setup file watcher for repo: {:?}", repo_path);
         Ok(())
     }
+}
+
+/// How `query_lower` matches a repo-relative, lowercased path, if at all: in
+/// the entry's own name, in its parent directory's name, or elsewhere in the
+/// path. The query is not known when the index is built, so both the cached
+/// and the uncached search classify matches here, at query time.
+fn match_type_for(relative_path_lower: &str, query_lower: &str) -> Option<SearchMatchType> {
+    if !relative_path_lower.contains(query_lower) {
+        return None;
+    }
+    let path = Path::new(relative_path_lower);
+    let name_contains = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .is_some_and(|name| name.to_string_lossy().contains(query_lower))
+    };
+    Some(if name_contains(Some(path)) {
+        SearchMatchType::FileName
+    } else if name_contains(path.parent()) {
+        SearchMatchType::DirectoryName
+    } else {
+        SearchMatchType::FullPath
+    })
 }
 
 impl Default for FileSearchCache {
@@ -962,13 +946,9 @@ mod tests {
         cache.setup_watcher(&repo.path).await.unwrap();
     }
 
-    /// `setup_watcher` builds a debouncer in a local and never stores it, so it
-    /// is dropped (and stops watching) as soon as the call returns; `watchers`
-    /// stays empty, so the "already watching" check never fires either. Stale
-    /// caches are still caught by the HEAD check in `search`, which is why this
-    /// hasn't been noticed.
+    /// The debouncer must be kept in `watchers`: dropping it stops watching,
+    /// and the "already watching" check relies on it being there.
     #[tokio::test]
-    #[ignore = "bug: setup_watcher drops its watcher immediately instead of keeping it in `watchers`"]
     async fn the_head_watcher_outlives_setup() {
         let repo = test_repo();
         let cache = FileSearchCache::new();
@@ -976,13 +956,34 @@ mod tests {
         assert!(cache.watchers.contains_key(&repo.path));
     }
 
-    /// `build_file_index` decides the match type before any query exists, and
-    /// since every entry has a file name it is always `FileName`. Cached
-    /// searches therefore score a directory-only match like a file-name match,
-    /// while the uncached walk (same repo, same query) calls it
-    /// `DirectoryName`, so ranking changes once the cache is warm.
+    /// A HEAD change (here a branch switch) queues a rebuild by itself, with
+    /// no search to notice it, and keeps doing so after the first one.
     #[tokio::test]
-    #[ignore = "bug: cached search reports every match as FileName, unlike the uncached walk"]
+    async fn a_head_change_rebuilds_the_cache() {
+        let repo = test_repo();
+        let cache = FileSearchCache::new();
+        cache.setup_watcher(&repo.path).await.unwrap();
+        let r = git2::Repository::open(&repo.path).unwrap();
+        let head = r.head().unwrap().peel_to_commit().unwrap();
+        for branch in ["one", "two"] {
+            cache.cache.invalidate(&repo.path).await;
+            r.branch(branch, &head, false).unwrap();
+            r.set_head(&format!("refs/heads/{branch}")).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while cache.cache.get(&repo.path).await.is_none() {
+                assert!(
+                    Instant::now() < deadline,
+                    "no rebuild after switching to {branch}"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+
+    /// The match type depends on the query, so the cached search must work it
+    /// out at query time exactly as the uncached walk does; otherwise ranking
+    /// changes once the cache is warm.
+    #[tokio::test]
     async fn cached_and_uncached_searches_agree_on_match_type() {
         let repo = test_repo();
         let cache = FileSearchCache::new();

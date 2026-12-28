@@ -124,14 +124,7 @@ describe('useDevserverPreview', () => {
     expect(result.current.status).toBe('idle');
   });
 
-  // BUG: the effect that resets state on a new `attemptId` is declared after
-  // the effect that computes it, so on mount (and on every attempt change)
-  // it runs second and overwrites the computed state with 'idle'. Nothing
-  // recomputes it until one of the other inputs changes. PreviewPanel mostly
-  // gets away with it because `lastKnownUrl` arrives later from the logs, but
-  // a panel mounted with everything already known shows 'idle' (no preview)
-  // even with a dev server running and its URL known.
-  it.skip('is ready on first render when the URL is already known', () => {
+  it('is ready on first render when the URL is already known', () => {
     ctx.value.executionProcessesVisible = [devServer('d', '2026-01-01')];
     const { result } = renderHook(() =>
       useDevserverPreview('a1', { projectId: 'p', lastKnownUrl: known })

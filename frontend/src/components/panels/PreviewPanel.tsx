@@ -102,15 +102,24 @@ export function PreviewPanel() {
     };
   }, [previewState.status, previewState.url, addElement]);
 
+  const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   function startTimer() {
     setLoadingTimeFinished(false);
-    setTimeout(() => {
+    // A restart begins a fresh 5s wait; the previous one must not fire.
+    if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+    loadingTimerRef.current = setTimeout(() => {
+      loadingTimerRef.current = null;
       setLoadingTimeFinished(true);
     }, 5000);
   }
 
   useEffect(() => {
     startTimer();
+    return () => {
+      if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+      loadingTimerRef.current = null;
+    };
   }, []);
 
   const hasRunningDevServer = runningDevServers.length > 0;

@@ -14,36 +14,31 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
   const wsRef = useRef<WebSocket | null>(null);
   const retryCountRef = useRef<number>(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isIntentionallyClosed = useRef<boolean>(false);
-  // Track current processId to prevent stale WebSocket messages from contaminating logs
-  const currentProcessIdRef = useRef<string>(processId);
 
   useEffect(() => {
     if (!processId) {
       return;
     }
 
-    // Update the ref to track the current processId
-    currentProcessIdRef.current = processId;
-
     // Clear logs when process changes
     setLogs([]);
     setError(null);
 
     const open = () => {
-      // Capture processId at the time of opening the WebSocket
-      const capturedProcessId = processId;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = window.location.host;
       const ws = new WebSocket(
         `${protocol}//${host}/api/execution-processes/${processId}/raw-logs/ws`
       );
       wsRef.current = ws;
-      isIntentionallyClosed.current = false;
+      let intentionallyClosed = false;
+      // Identity, not process id: after p1 -> p2 -> p1 (or a StrictMode
+      // remount) an older p1 socket must not be mistaken for the current one.
+      const isStale = () => wsRef.current !== ws;
 
       ws.onopen = () => {
-        // Ignore if processId has changed since WebSocket was opened
-        if (currentProcessIdRef.current !== capturedProcessId) {
+        // Ignore if this socket has been superseded since it was opened
+        if (isStale()) {
           ws.close();
           return;
         }
@@ -54,8 +49,8 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
       };
 
       const addLogEntry = (entry: LogEntry) => {
-        // Only add log entry if this WebSocket is still for the current process
-        if (currentProcessIdRef.current !== capturedProcessId) {
+        // Only add log entry if this is still the current WebSocket
+        if (isStale()) {
           return;
         }
         setLogs((prev) => [...prev, entry]);
@@ -84,7 +79,7 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
               }
             });
           } else if (data.finished === true) {
-            isIntentionallyClosed.current = true;
+            intentionallyClosed = true;
             ws.close();
           }
         } catch (e) {
@@ -94,7 +89,7 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
 
       ws.onerror = () => {
         // Ignore errors from stale WebSocket connections
-        if (currentProcessIdRef.current !== capturedProcessId) {
+        if (isStale()) {
           return;
         }
         setError('Connection failed');
@@ -102,11 +97,11 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
 
       ws.onclose = (event) => {
         // Don't retry for stale WebSocket connections
-        if (currentProcessIdRef.current !== capturedProcessId) {
+        if (isStale()) {
           return;
         }
         // Only retry if the close was not intentional and not a normal closure
-        if (!isIntentionallyClosed.current && event.code !== 1000) {
+        if (!intentionallyClosed && event.code !== 1000) {
           const next = retryCountRef.current + 1;
           retryCountRef.current = next;
           if (next <= 6) {
@@ -120,11 +115,11 @@ export const useLogStream = (processId: string): UseLogStreamResult => {
     open();
 
     return () => {
-      if (wsRef.current) {
-        isIntentionallyClosed.current = true;
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+      // Clearing the ref marks the socket stale, so its close event (and
+      // anything still buffered) is ignored.
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws?.close();
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;

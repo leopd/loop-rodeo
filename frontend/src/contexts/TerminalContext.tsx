@@ -340,6 +340,16 @@ export function TerminalProvider({ children }: TerminalProviderProps) {
       onData: (data: string) => void,
       onExit?: () => void
     ) => {
+      // Retire the previous connection's reconnect state before closing its
+      // socket, so the old socket's close event can't schedule a reconnect.
+      const existingReconnectState = reconnectStateRef.current.get(tabId);
+      if (existingReconnectState) {
+        existingReconnectState.intentionallyClosed = true;
+        if (existingReconnectState.retryTimer) {
+          clearTimeout(existingReconnectState.retryTimer);
+        }
+      }
+
       // Close existing connection if any
       const existing = terminalConnectionsRef.current.get(tabId);
       if (existing) {
@@ -349,21 +359,23 @@ export function TerminalProvider({ children }: TerminalProviderProps) {
       // Store callbacks in ref so they can be updated without recreating connection
       connectionCallbacksRef.current.set(tabId, { onData, onExit });
 
-      // Initialize or reset reconnection state
-      const existingReconnectState = reconnectStateRef.current.get(tabId);
-      if (existingReconnectState?.retryTimer) {
-        clearTimeout(existingReconnectState.retryTimer);
-      }
-      reconnectStateRef.current.set(tabId, {
+      // Fresh reconnection state, owned by this call. Sockets created by an
+      // earlier call see a different object in the map and stand down.
+      const ownState = {
         endpoint,
         retryCount: 0,
-        retryTimer: null,
+        retryTimer: null as ReturnType<typeof setTimeout> | null,
         intentionallyClosed: false,
-      });
+      };
+      reconnectStateRef.current.set(tabId, ownState);
+
+      const isCurrent = () => {
+        const state = reconnectStateRef.current.get(tabId);
+        return state === ownState && !state.intentionallyClosed;
+      };
 
       const connectWebSocket = () => {
-        const reconnectState = reconnectStateRef.current.get(tabId);
-        if (!reconnectState || reconnectState.intentionallyClosed) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -373,10 +385,7 @@ export function TerminalProvider({ children }: TerminalProviderProps) {
 
         ws.onopen = () => {
           // Reset retry count on successful connection
-          const state = reconnectStateRef.current.get(tabId);
-          if (state) {
-            state.retryCount = 0;
-          }
+          ownState.retryCount = 0;
         };
 
         ws.onmessage = (event) => {
@@ -398,10 +407,10 @@ export function TerminalProvider({ children }: TerminalProviderProps) {
         };
 
         ws.onclose = (event) => {
-          const state = reconnectStateRef.current.get(tabId);
-          if (!state || state.intentionallyClosed) {
+          if (!isCurrent()) {
             return;
           }
+          const state = ownState;
 
           // Don't reconnect on clean close (code 1000) or if shell exited
           if (event.code === 1000 && event.wasClean) {

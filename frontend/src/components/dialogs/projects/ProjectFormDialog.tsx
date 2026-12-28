@@ -3,9 +3,12 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertCircle } from 'lucide-react';
 import { CreateProject, Project } from 'shared/types';
@@ -21,13 +24,13 @@ export type ProjectFormDialogResult =
 
 const ProjectFormDialogImpl = NiceModal.create<ProjectFormDialogProps>(() => {
   const modal = useModal();
+  const { t } = useTranslation('projects');
 
   const { createProject } = useProjectMutations({
     onCreateSuccess: (project) => {
       modal.resolve({ status: 'saved', project } as ProjectFormDialogResult);
       modal.hide();
     },
-    onCreateError: () => {},
   });
   const createProjectMutate = createProject.mutate;
 
@@ -72,30 +75,45 @@ const ProjectFormDialogImpl = NiceModal.create<ProjectFormDialogProps>(() => {
     }
   };
 
+  // Kept open after a failure so the error can be read; closing it resolves
+  // the caller's promise as canceled (no project was created).
+  const failed = createProject.isError;
+
   return (
     <Dialog
-      open={modal.visible && createProject.isPending}
+      open={modal.visible && (createProject.isPending || failed)}
       onOpenChange={handleOpenChange}
     >
       <DialogContent className="sm:max-w-[400px]">
         <DialogHeader>
-          <DialogTitle>Creating Project</DialogTitle>
-          <DialogDescription>Setting up your project...</DialogDescription>
+          <DialogTitle>
+            {failed ? t('errors.createFailed') : 'Creating Project'}
+          </DialogTitle>
+          {!failed && (
+            <DialogDescription>Setting up your project...</DialogDescription>
+          )}
         </DialogHeader>
 
-        <div className="flex items-center justify-center py-8">
-          <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
-        </div>
-
-        {createProject.isError && (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>
-              {createProject.error instanceof Error
-                ? createProject.error.message
-                : 'Failed to create project'}
-            </AlertDescription>
-          </Alert>
+        {failed ? (
+          <>
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>
+                {createProject.error instanceof Error
+                  ? createProject.error.message
+                  : t('errors.createFailed')}
+              </AlertDescription>
+            </Alert>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                {t('common:buttons.close')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <div className="flex items-center justify-center py-8">
+            <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
+          </div>
         )}
       </DialogContent>
     </Dialog>

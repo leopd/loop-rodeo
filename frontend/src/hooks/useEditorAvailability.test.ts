@@ -60,4 +60,38 @@ describe('useEditorAvailability', () => {
     rerender({ editor: EditorType.CUSTOM });
     expect(result.current).toBeNull();
   });
+
+  it('shows the result for the editor selected now, not a slower earlier one', async () => {
+    let answerZed!: (r: Response) => void;
+    fetchMock.mockImplementation((url: string) =>
+      url.includes('ZED')
+        ? new Promise<Response>((r) => (answerZed = r))
+        : Promise.resolve(ok({ available: false }))
+    );
+    const { result, rerender } = renderHook(
+      ({ editor }) => useEditorAvailability(editor),
+      { initialProps: { editor: EditorType.ZED } }
+    );
+    rerender({ editor: EditorType.CURSOR });
+    await waitFor(() => expect(result.current).toBe('unavailable'));
+
+    answerZed(ok({ available: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(result.current).toBe('unavailable');
+  });
+
+  it('stays cleared when a check finishes after switching to a custom editor', async () => {
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((r) => (answer = r))
+    );
+    const { result, rerender } = renderHook(
+      ({ editor }) => useEditorAvailability(editor),
+      { initialProps: { editor: EditorType.CURSOR } }
+    );
+    rerender({ editor: EditorType.CUSTOM });
+    answer(ok({ available: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(result.current).toBeNull();
+  });
 });

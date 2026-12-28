@@ -148,12 +148,7 @@ describe('TABLE_TRANSFORMER import', () => {
     expect(importTables('|  |  |')).toEqual(['paragraph']);
   });
 
-  // BUG (also the skipped 'table' round trip in editor-config.test.ts): on
-  // import, `replace` reads the divider line from `parentNode.getTextContent()`,
-  // but Lexical's `$importBlocks` strips the matched text out of the paragraph
-  // before calling `replace`, so it is always empty and the check never
-  // matches. The divider becomes a row of "---" cells and no header is marked.
-  it.skip('turns the divider line into a header row', () => {
+  it('turns the divider line into a header row', () => {
     expect(importTables('| a | b |\n| --- | --- |\n| 1 | 2 |')).toEqual([
       [
         ['#a', '#b'],
@@ -186,12 +181,7 @@ describe('TABLE_TRANSFORMER export', () => {
     expect(exportTable([['#a']])).toBe('| a |\n| --- |');
   });
 
-  // BUG: a cell holding more than one paragraph (which is what importing
-  // `one\ntwo` produces) is exported with the paragraphs run together, so a
-  // multi-line cell loses its line break on the first save. `export` only
-  // escapes newlines inside a single text, and `traverseChildren` joins the
-  // cell's paragraphs with nothing.
-  it.skip('keeps a line break inside a cell', () => {
+  it('keeps a line break inside a cell', () => {
     expect(exportTable([['one\ntwo']])).toBe('| one\\ntwo |');
     expect(roundTrip('| one\\ntwo |')).toBe('| one\\ntwo |');
   });

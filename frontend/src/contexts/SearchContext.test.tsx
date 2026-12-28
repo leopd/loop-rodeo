@@ -68,11 +68,9 @@ describe('SearchProvider', () => {
     expect(() => search.focusInput()).not.toThrow();
   });
 
-  // BUG: the provider clears the query when `useParams().projectId` changes,
-  // but App.tsx mounts it above <Routes>, where useParams() is always empty.
-  // Switching straight from one project's board to another's keeps the
-  // search, so the second board opens filtered by the first one's query.
-  it.skip('clears the query when switching projects', () => {
+  // App.tsx mounts the provider above <Routes>, so the project id can't come
+  // from useParams() there.
+  it('clears the query when switching projects', () => {
     renderAt('/local-projects/p1/tasks');
     act(() => search.setQuery('bug'));
     act(() => navigate('/local-projects/p2/tasks'));

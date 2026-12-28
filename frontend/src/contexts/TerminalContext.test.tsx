@@ -344,14 +344,9 @@ describe('terminal connections', () => {
     expect(old.readyState).toBe(FakeWebSocket.CLOSED);
   });
 
-  // BUG: createTerminalConnection closes the tab's old socket but resets the
-  // reconnect state to "not intentionally closed" first. When the old
-  // socket's `close` event arrives (code 1005, since close() sends no code)
-  // its onclose treats it as a dropped connection and reconnects 500ms
-  // later, replacing the new socket in the map while leaving it open. The
-  // tab ends up with two live shells, and the orphaned one keeps writing to
-  // the terminal.
-  it.skip('replacing a connection does not resurrect the old one', () => {
+  // The old socket's `close` event (code 1005) must not be taken for a
+  // dropped connection and reconnected over the new one.
+  it('replacing a connection does not resurrect the old one', () => {
     const t = setup();
     t.current.createTerminalConnection('tab', 'http://h/t', vi.fn());
     lastSocket().open();

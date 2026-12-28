@@ -478,14 +478,7 @@ describe('mcpServersApi.save', () => {
     await expect(save()).rejects.toThrow('Failed to save MCP servers');
   });
 
-  // BUG: `save` only looks at the HTTP status. The server's
-  // `update_mcp_servers` (crates/server/src/routes/config.rs) reports
-  // "This executor does not support MCP servers", "Could not determine config
-  // file path" and "Failed to update MCP servers: ..." as HTTP 200 with
-  // `success: false`, so a failed write resolves here and the MCP settings
-  // page shows "saved". It should go through `handleApiResponse` like every
-  // other endpoint.
-  it.skip('rejects when the server answers `success: false`', async () => {
+  it('rejects when the server answers `success: false`', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({
         success: false,

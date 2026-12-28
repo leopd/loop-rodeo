@@ -108,9 +108,7 @@ describe('editor markdown round trip', () => {
     ]);
   });
 
-  // Known gap, present before the lexical 0.54 upgrade too.
-  it.skip('table', () => {
-    // The separator row is written twice.
+  it('table', () => {
     const table = '| a | b |\n| --- | --- |\n| 1 | 2 |';
     expect(roundTrip(table)).toBe(table);
   });
