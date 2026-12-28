@@ -19,7 +19,7 @@ use ts_rs::TS;
 /// tools, so it changes along with them; a user who has edited the prompt
 /// keeps their text and stops receiving changes to this default.
 pub const DEFAULT_VK_SYSTEM_PROMPT: &str = "\
-You are working on a task in Vibe Kanban (VK), a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.
+You are working on a task in Loop Rodeo, a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.
 
 If you have the vibe_kanban MCP tools:
 - Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.
@@ -162,7 +162,7 @@ pub struct PromptLayers<'a> {
 pub fn compose_system_prompt(layers: PromptLayers<'_>, ctx: &PromptContext) -> Option<String> {
     let vk = layers.vk_system_prompt.unwrap_or(DEFAULT_VK_SYSTEM_PROMPT);
     let sections: Vec<String> = [
-        ("Vibe Kanban instructions", Some(vk)),
+        ("Loop Rodeo instructions", Some(vk)),
         ("Project instructions", layers.project_prompt),
         ("Agent instructions", layers.agent_prompt),
     ]
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(
             composed.as_deref(),
             Some(
-                "# Vibe Kanban instructions\n\nGlobal for VK\n\n\
+                "# Loop Rodeo instructions\n\nGlobal for VK\n\n\
                  # Project instructions\n\nUse pnpm\n\n\
                  # Agent instructions\n\nBe brief"
             )

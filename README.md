@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source srcset="frontend/public/vibe-kanban-logo-dark.svg" media="(prefers-color-scheme: dark)">
-    <source srcset="frontend/public/vibe-kanban-logo.svg" media="(prefers-color-scheme: light)">
-    <img src="frontend/public/vibe-kanban-logo.svg" alt="Vibe Kanban Logo">
+    <source srcset="frontend/public/loop-rodeo-logo-dark.svg" media="(prefers-color-scheme: dark)">
+    <source srcset="frontend/public/loop-rodeo-logo.svg" media="(prefers-color-scheme: light)">
+    <img src="frontend/public/loop-rodeo-logo.svg" alt="Loop Rodeo Logo">
   </picture>
 </p>
 
@@ -10,9 +10,9 @@
 
 ![](frontend/public/vibe-kanban-screenshot-overview.png)
 
-> **This is a maintained fork.** Vibe Kanban was created by
-> [BloopAI](https://github.com/BloopAI/vibe-kanban), which is no longer
-> developing it. This fork carries the code forward under the original
+> **This is a maintained fork.** Loop Rodeo is a fork of Vibe Kanban,
+> created by [BloopAI](https://github.com/BloopAI/vibe-kanban), which is no
+> longer developing it. This fork carries the code forward under the original
 > Apache 2.0 license. The last upstream changes merged here are from
 > February 2026.
 
@@ -168,7 +168,7 @@ build with the PostHog variables set.
 
 ### Self-hosting behind a reverse proxy or custom domain
 
-When running Vibe Kanban behind a reverse proxy (e.g., nginx, Caddy, Traefik),
+When running Loop Rodeo behind a reverse proxy (e.g., nginx, Caddy, Traefik),
 on a custom domain, or over Tailscale, set `VK_ALLOWED_ORIGINS`. Without it,
 the browser's Origin header won't match the backend's expected host, and API
 requests will be rejected with a 403 Forbidden error.
@@ -177,7 +177,7 @@ The backend also checks the `Host` header of every API request, to block
 DNS-rebinding attacks from web pages you visit. Without configuration it
 accepts IP addresses, `localhost`, this machine's hostname (and
 `<hostname>.local`), and `*.ts.net` / `*.trycloudflare.com` tunnel names. If
-you reach Vibe Kanban by any other name, for example through a reverse proxy
+you reach Loop Rodeo by any other name, for example through a reverse proxy
 that forwards the original `Host`, list that name in `VK_ALLOWED_ORIGINS`.
 Otherwise API requests fail with a 403 whose body names the rejected host.
 
@@ -191,7 +191,7 @@ VK_ALLOWED_ORIGINS=https://vk.example.com,https://vk-staging.example.com
 
 ### Remote deployment
 
-When running Vibe Kanban on a remote server, you can configure your editor to
+When running Loop Rodeo on a remote server, you can configure your editor to
 open projects via SSH:
 
 1. **Expose the web UI** with Tailscale, Cloudflare Tunnel, ngrok, or similar.

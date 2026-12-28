@@ -462,7 +462,7 @@ async fn inside_a_worktree_the_mcp_server_knows_its_task() {
         init["instructions"]
             .as_str()
             .unwrap()
-            .contains("inside a Vibe Kanban workspace"),
+            .contains("inside a Loop Rodeo workspace"),
         "{init}"
     );
     let tools = mcp.tool_names();

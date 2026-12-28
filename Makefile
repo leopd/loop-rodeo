@@ -1,4 +1,4 @@
-# Vibe Kanban Development Makefile
+# Loop Rodeo Development Makefile
 
 # Configuration
 PORT ?= 3333
@@ -73,7 +73,7 @@ install: check-system-deps
 	@echo "✅ Installation complete."
 
 dev-server:
-	@echo "🚀 Starting Vibe Kanban on port $(PORT)..."
+	@echo "🚀 Starting Loop Rodeo on port $(PORT)..."
 	@echo "Frontend: http://localhost:$(PORT)"
 	@echo "Backend:  http://localhost:$(shell echo $$(($(PORT) + 1)))"
 	@$(MAKE) --no-print-directory mcp-binary PROFILE=debug
@@ -117,7 +117,7 @@ build-docker:
 	docker build -t $(DOCKER_IMAGE) .
 
 run-docker:
-	@echo "🚀 Running Vibe Kanban in Docker on port $(PORT)..."
+	@echo "🚀 Running Loop Rodeo in Docker on port $(PORT)..."
 	@echo "Available at: http://localhost:$(PORT)"
 	docker run -p 127.0.0.1:$(PORT):3000 $(DOCKER_IMAGE)
 

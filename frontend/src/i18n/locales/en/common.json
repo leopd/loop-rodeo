@@ -259,7 +259,7 @@
   },
   "betaWorkspaces": {
     "title": "Try the new UI",
-    "intro": "We've rebuilt Vibe Kanban's UI from the ground up, and you've been invited to try it.",
+    "intro": "We've rebuilt Loop Rodeo's UI from the ground up, and you've been invited to try it.",
     "newUiDescription": "The new UI is optimised for day-to-day work: juggling agents, previewing changes, and reviewing code. It also unlocks features that aren't available in the old UI:",
     "newFeatures": {
       "multiRepo": "Edit multiple repositories at the same time",
@@ -280,7 +280,7 @@
   "workspacesGuide": {
     "welcome": {
       "title": "Welcome",
-      "content": "Welcome to Workspaces, a redesigned UI for Vibe Kanban. We're rolling this out to select users for early feedback. Share your thoughts anytime using the feedback icon in the navbar."
+      "content": "Welcome to Workspaces, a redesigned UI for Loop Rodeo. We're rolling this out to select users for early feedback. Share your thoughts anytime using the feedback icon in the navbar."
     },
     "commandBar": {
       "title": "Command Bar",

@@ -84,7 +84,7 @@
           "host": {
             "label": "Remote SSH Host (Optional)",
             "placeholder": "e.g., hostname or IP address",
-            "helper": "Set this if Vibe Kanban is running on a remote server. When set, clicking \"Open in Editor\" will generate a URL to open your editor via SSH instead of spawning a local command."
+            "helper": "Set this if Loop Rodeo is running on a remote server. When set, clicking \"Open in Editor\" will generate a URL to open your editor via SSH instead of spawning a local command."
           },
           "user": {
             "label": "Remote SSH User (Optional)",
@@ -210,7 +210,7 @@
       },
       "privacy": {
         "title": "Privacy",
-        "description": "Help improve Vibe-Kanban by sharing anonymous usage data.",
+        "description": "Help improve Loop Rodeo by sharing anonymous usage data.",
         "telemetry": {
           "label": "Enable Telemetry",
           "helper": "Enables anonymous usage events tracking to help improve the application. No prompts or project information are collected."
@@ -405,7 +405,7 @@
         },
         "agentPrompt": {
           "label": "Project prompt",
-          "helper": "Given to agents working on this project's tasks, after the Vibe Kanban system prompt and before the agent prompt (both in Settings → Agents).",
+          "helper": "Given to agents working on this project's tasks, after the Loop Rodeo system prompt and before the agent prompt (both in Settings → Agents).",
           "placeholder": "e.g. Use pnpm, not npm. Run the tests before committing."
         }
       },
@@ -507,7 +507,7 @@
       },
       "instructions": {
         "title": "Agent Instructions",
-        "description": "Standing instructions given to coding agents along with each task's prompt. They are combined in this order: the Vibe Kanban system prompt, the project's prompt (in project settings), then the agent prompt. Claude Code receives them in its system prompt on every message; other agents receive them at the start of each new conversation.",
+        "description": "Standing instructions given to coding agents along with each task's prompt. They are combined in this order: the Loop Rodeo system prompt, the project's prompt (in project settings), then the agent prompt. Claude Code receives them in its system prompt on every message; other agents receive them at the start of each new conversation.",
         "saved": "Agent instructions saved.",
         "error": "Failed to save agent instructions.",
         "unsavedChanges": "• You have unsaved changes",
@@ -515,8 +515,8 @@
         "save": "Save Instructions"
       },
       "vkSystemPrompt": {
-        "label": "Vibe Kanban system prompt",
-        "helper": "Given to every agent on every project. The default describes Vibe Kanban's own tools; once you edit it you keep your text and no longer receive changes to the default. Leave it empty to give agents no Vibe Kanban instructions."
+        "label": "Loop Rodeo system prompt",
+        "helper": "Given to every agent on every project. The default describes Loop Rodeo's own tools; once you edit it you keep your text and no longer receive changes to the default. Leave it empty to give agents no Loop Rodeo instructions."
       },
       "agentPrompt": {
         "agentLabel": "Agent",

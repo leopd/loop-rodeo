@@ -14,7 +14,7 @@ async fn outside_a_workspace_it_offers_the_project_tools_only() {
     assert_eq!(init["serverInfo"]["name"], "vibe-kanban");
     assert!(init["capabilities"]["tools"].is_object(), "{init}");
     let instructions = init["instructions"].as_str().unwrap();
-    assert!(!instructions.contains("inside a Vibe Kanban workspace"));
+    assert!(!instructions.contains("inside a Loop Rodeo workspace"));
 
     let tools = mcp.tool_names();
     for tool in ["list_projects", "list_tasks", "create_task", "get_task"] {

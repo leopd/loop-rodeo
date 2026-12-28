@@ -268,7 +268,7 @@ impl AppServerClient {
                     id: request.id,
                     error: JSONRPCErrorBody {
                         code: METHOD_NOT_FOUND,
-                        message: format!("vibe-kanban does not handle `{other}`"),
+                        message: format!("Loop Rodeo does not handle `{other}`"),
                         data: None,
                     },
                 })

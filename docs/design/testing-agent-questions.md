@@ -175,8 +175,8 @@ Note only **stdout** is persisted there, not the normalized conversation patches
 so the absence of something in that table says nothing about rendering.
 
 **Server log** carries the registration outcome. Look for
-`Registered the Vibe Kanban MCP server` or the warning
-`Could not register the Vibe Kanban MCP server`.
+`Registered (or refreshed) the Loop Rodeo MCP server` or the warning
+`Could not register the Loop Rodeo MCP server`.
 
 ### Known unverified assumptions
 

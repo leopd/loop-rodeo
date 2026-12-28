@@ -1141,7 +1141,7 @@ impl ClaudeLogProcessor {
         }
         tracing::warn!(
             status = %server.status,
-            "Vibe Kanban MCP server did not start for this agent"
+            "Loop Rodeo MCP server did not start for this agent"
         );
         Some(NormalizedEntry {
             timestamp: None,
@@ -1149,7 +1149,7 @@ impl ClaudeLogProcessor {
                 error_type: NormalizedEntryError::Other,
             },
             content: format!(
-                "The Vibe Kanban MCP server did not start (status: {}). This agent cannot update its card summary or ask you questions through Vibe Kanban. Check the server log for the MCP command it launched.",
+                "The Loop Rodeo MCP server did not start (status: {}). This agent cannot update its card summary or ask you questions through Loop Rodeo. Check the server log for the MCP command it launched.",
                 server.status
             ),
             metadata: None,

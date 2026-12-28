@@ -3,7 +3,7 @@
 # link-dev-to-prod.sh
 # ====================
 #
-# Vibe Kanban uses cfg!(debug_assertions) at compile time to choose between
+# Loop Rodeo uses cfg!(debug_assertions) at compile time to choose between
 # separate dev and prod data directories. This means a debug build (cargo build)
 # and a release build (cargo build --release) operate on completely different
 # databases, configs, worktrees, and session logs -- by default they share

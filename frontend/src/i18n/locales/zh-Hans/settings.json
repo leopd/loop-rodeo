@@ -84,7 +84,7 @@
           "host": {
             "label": "远程 SSH 主机（可选）",
             "placeholder": "例如：主机名或 IP 地址",
-            "helper": "如果 Vibe Kanban 在远程服务器上运行，请设置此项。设置后，点击在编辑器中打开将生成 URL 以通过 SSH 打开编辑器，而不是执行本地命令。"
+            "helper": "如果 Loop Rodeo 在远程服务器上运行，请设置此项。设置后，点击在编辑器中打开将生成 URL 以通过 SSH 打开编辑器，而不是执行本地命令。"
           },
           "user": {
             "label": "远程 SSH 用户（可选）",
@@ -210,7 +210,7 @@
       },
       "privacy": {
         "title": "隐私",
-        "description": "通过共享匿名使用数据帮助改进 Vibe-Kanban。",
+        "description": "通过共享匿名使用数据帮助改进 Loop Rodeo。",
         "telemetry": {
           "label": "启用遥测",
           "helper": "启用匿名使用事件跟踪以帮助改进应用程序。不会收集提示或项目信息。"
@@ -405,7 +405,7 @@
         },
         "agentPrompt": {
           "label": "项目提示",
-          "helper": "提供给处理本项目任务的代理,位于 Vibe Kanban 系统提示之后、代理提示之前(两者都在 设置 → 代理 中)。",
+          "helper": "提供给处理本项目任务的代理,位于 Loop Rodeo 系统提示之后、代理提示之前(两者都在 设置 → 代理 中)。",
           "placeholder": "例如:使用 pnpm 而不是 npm。提交前运行测试。"
         }
       },
@@ -507,7 +507,7 @@
       },
       "instructions": {
         "title": "代理指令",
-        "description": "随每个任务的提示一起提供给编码代理的常驻指令。按以下顺序组合:Vibe Kanban 系统提示、项目提示(在项目设置中)、代理提示。Claude Code 在每条消息的系统提示中接收它们;其他代理在每次新对话开始时接收。",
+        "description": "随每个任务的提示一起提供给编码代理的常驻指令。按以下顺序组合:Loop Rodeo 系统提示、项目提示(在项目设置中)、代理提示。Claude Code 在每条消息的系统提示中接收它们;其他代理在每次新对话开始时接收。",
         "saved": "代理指令已保存。",
         "error": "保存代理指令失败。",
         "unsavedChanges": "• 您有未保存的更改",
@@ -515,8 +515,8 @@
         "save": "保存指令"
       },
       "vkSystemPrompt": {
-        "label": "Vibe Kanban 系统提示",
-        "helper": "提供给所有项目中的每个代理。默认内容介绍 Vibe Kanban 自己的工具;编辑后将保留您的文本,不再接收默认内容的更新。留空则不向代理提供 Vibe Kanban 指令。"
+        "label": "Loop Rodeo 系统提示",
+        "helper": "提供给所有项目中的每个代理。默认内容介绍 Loop Rodeo 自己的工具;编辑后将保留您的文本,不再接收默认内容的更新。留空则不向代理提供 Loop Rodeo 指令。"
       },
       "agentPrompt": {
         "agentLabel": "代理",

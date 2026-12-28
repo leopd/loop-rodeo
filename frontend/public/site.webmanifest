@@ -1,15 +1,15 @@
 {
-  "name": "Vibe Kanban",
-  "short_name": "VK",
+  "name": "Loop Rodeo",
+  "short_name": "LR",
   "icons": [
     {
-      "src": "/favicon-vk-light.svg",
+      "src": "/favicon-lr-light.svg",
       "sizes": "any",
       "purpose": "any",
       "type": "image/svg+xml"
     },
     {
-      "src": "/favicon-vk-light-maskable.svg",
+      "src": "/favicon-lr-light-maskable.svg",
       "sizes": "any",
       "purpose": "maskable",
       "type": "image/svg+xml"

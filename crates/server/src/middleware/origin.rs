@@ -149,8 +149,8 @@ fn machine_hostname() -> Option<&'static str> {
 
 fn forbidden_host(host: &str) -> Response {
     let message = format!(
-        "Vibe Kanban does not accept requests addressed to host '{host}' (DNS-rebinding \
-         protection). If you reach Vibe Kanban by this name, add its origin to \
+        "Loop Rodeo does not accept requests addressed to host '{host}' (DNS-rebinding \
+         protection). If you reach Loop Rodeo by this name, add its origin to \
          VK_ALLOWED_ORIGINS, e.g. VK_ALLOWED_ORIGINS=http://{host}\n"
     );
     Response::builder()

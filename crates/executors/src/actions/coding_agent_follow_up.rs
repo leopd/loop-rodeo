@@ -92,7 +92,7 @@ impl Executable for CodingAgentFollowUpRequest {
             if let Err(err) = crate::mcp_config::ensure_vk_server_registered(&agent).await {
                 tracing::warn!(
                     error = %err,
-                    "Could not register the Vibe Kanban MCP server; the agent will not be able to ask questions."
+                    "Could not register the Loop Rodeo MCP server; the agent will not be able to ask questions."
                 );
             }
 

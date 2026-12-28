@@ -49,9 +49,9 @@ export function ProjectProvider({ children }: ProjectProviderProps) {
   // Centralized page title management
   useEffect(() => {
     if (project) {
-      document.title = `${project.name} | vibe-kanban`;
+      document.title = `${project.name} | Loop Rodeo`;
     } else {
-      document.title = 'vibe-kanban';
+      document.title = 'Loop Rodeo';
     }
   }, [project]);
 

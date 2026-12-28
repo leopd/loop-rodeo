@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150" width="150" height="150">
+  <g fill="#000000" transform="translate(6 35.5714) scale(0.492857) translate(-96 -120)">
+    <path d="M 96 120 H 160 V 146 H 146 V 250 H 190 V 228 H 220 V 280 H 96 V 254 H 110 V 146 H 96 Z"/>
+    <path fill-rule="evenodd" transform="translate(-540 0)" d="M 784 120 H 886 L 910 144 V 196 L 886 220 L 908 254 H 916 V 280 H 874 L 846 222 H 834 V 254 H 848 V 280 H 784 V 254 H 798 V 146 H 784 Z M 834 150 H 864 L 874 160 V 182 L 864 192 H 834 Z"/>
+  </g>
+</svg>

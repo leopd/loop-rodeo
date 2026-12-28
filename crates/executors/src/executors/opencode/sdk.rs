@@ -611,7 +611,7 @@ async fn describe_model_availability(
         Some(_) if !connected => Some(format!(
             "Provider '{}' is not authenticated in this OpenCode server (connected providers: \
              {connected_list}). Run `opencode auth login` for it, or check that the credentials \
-             OpenCode stores are readable by vibe-kanban.",
+             OpenCode stores are readable by Loop Rodeo.",
             model.provider_id
         )),
         Some(provider) if !provider.models.contains_key(&model.model_id) => Some(format!(

@@ -84,7 +84,7 @@
           "host": {
             "label": "Host SSH Remoto (Opcional)",
             "placeholder": "ej., nombre de host o dirección IP",
-            "helper": "Configura esto si Vibe Kanban se ejecuta en un servidor remoto. Cuando se establece, al hacer clic en \"Abrir en Editor\" se generará una URL para abrir tu editor a través de SSH en lugar de ejecutar un comando local."
+            "helper": "Configura esto si Loop Rodeo se ejecuta en un servidor remoto. Cuando se establece, al hacer clic en \"Abrir en Editor\" se generará una URL para abrir tu editor a través de SSH en lugar de ejecutar un comando local."
           },
           "user": {
             "label": "Usuario SSH Remoto (Opcional)",
@@ -210,7 +210,7 @@
       },
       "privacy": {
         "title": "Privacidad",
-        "description": "Ayuda a mejorar Vibe-Kanban compartiendo datos de uso anónimos.",
+        "description": "Ayuda a mejorar Loop Rodeo compartiendo datos de uso anónimos.",
         "telemetry": {
           "label": "Habilitar Telemetría",
           "helper": "Habilita el seguimiento anónimo para ayudar a mejorar la aplicación. No se recopilan prompts ni información del proyecto."
@@ -405,7 +405,7 @@
         },
         "agentPrompt": {
           "label": "Prompt del proyecto",
-          "helper": "Se da a los agentes que trabajan en las tareas de este proyecto, después del prompt del sistema de Vibe Kanban y antes del prompt del agente (ambos en Configuración → Agentes).",
+          "helper": "Se da a los agentes que trabajan en las tareas de este proyecto, después del prompt del sistema de Loop Rodeo y antes del prompt del agente (ambos en Configuración → Agentes).",
           "placeholder": "p. ej. Usa pnpm, no npm. Ejecuta las pruebas antes de hacer commit."
         }
       },
@@ -507,7 +507,7 @@
       },
       "instructions": {
         "title": "Instrucciones de los agentes",
-        "description": "Instrucciones permanentes que reciben los agentes de código junto con el prompt de cada tarea. Se combinan en este orden: el prompt del sistema de Vibe Kanban, el prompt del proyecto (en la configuración del proyecto) y el prompt del agente. Claude Code las recibe en su prompt del sistema en cada mensaje; los demás agentes, al comienzo de cada conversación nueva.",
+        "description": "Instrucciones permanentes que reciben los agentes de código junto con el prompt de cada tarea. Se combinan en este orden: el prompt del sistema de Loop Rodeo, el prompt del proyecto (en la configuración del proyecto) y el prompt del agente. Claude Code las recibe en su prompt del sistema en cada mensaje; los demás agentes, al comienzo de cada conversación nueva.",
         "saved": "Instrucciones de los agentes guardadas.",
         "error": "No se pudieron guardar las instrucciones de los agentes.",
         "unsavedChanges": "• Tienes cambios sin guardar",
@@ -515,8 +515,8 @@
         "save": "Guardar instrucciones"
       },
       "vkSystemPrompt": {
-        "label": "Prompt del sistema de Vibe Kanban",
-        "helper": "Se da a todos los agentes en todos los proyectos. El texto predeterminado describe las herramientas de Vibe Kanban; si lo editas, se conserva tu texto y dejas de recibir los cambios del predeterminado. Déjalo vacío para no dar instrucciones de Vibe Kanban a los agentes."
+        "label": "Prompt del sistema de Loop Rodeo",
+        "helper": "Se da a todos los agentes en todos los proyectos. El texto predeterminado describe las herramientas de Loop Rodeo; si lo editas, se conserva tu texto y dejas de recibir los cambios del predeterminado. Déjalo vacío para no dar instrucciones de Loop Rodeo a los agentes."
       },
       "agentPrompt": {
         "agentLabel": "Agente",

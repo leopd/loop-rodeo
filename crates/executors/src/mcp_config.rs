@@ -425,7 +425,13 @@ pub const VK_SERVER_NAME: &str = "vibe_kanban";
 /// definition: Cursor hashes the definition to compute its approval id, so a
 /// comment inside it would silently un-approve the server whenever the wording
 /// changed.
-pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.";
+pub const VK_CONFIG_NOTE: &str = "The vibe_kanban entry is managed by Loop Rodeo so agents can ask you questions. Remove it to opt out.";
+
+/// Earlier wordings of [`VK_CONFIG_NOTE`], still found in configs written before
+/// the rename. Ours to replace or remove, like the current one.
+const LEGACY_VK_CONFIG_NOTES: &[&str] = &[
+    "The vibe_kanban entry is managed by Vibe Kanban so agents can ask you questions. Remove it to opt out.",
+];
 
 /// The key the note lives under: the `"//": "..."` convention for a comment in a
 /// plain JSON file.
@@ -458,17 +464,19 @@ fn sync_note(config: &mut Value, wanted: bool) -> bool {
     let Some(root) = config.as_object_mut() else {
         return false;
     };
-    let ours = root.get(NOTE_KEY).and_then(Value::as_str) == Some(VK_CONFIG_NOTE);
+    let note = root.get(NOTE_KEY).and_then(Value::as_str);
+    let current = note == Some(VK_CONFIG_NOTE);
+    let ours = current || note.is_some_and(|n| LEGACY_VK_CONFIG_NOTES.contains(&n));
 
-    match (wanted, ours) {
-        (true, false) => {
+    match (wanted, current, ours) {
+        (true, false, _) => {
             root.insert(
                 NOTE_KEY.to_string(),
                 Value::String(VK_CONFIG_NOTE.to_string()),
             );
             true
         }
-        (false, true) => {
+        (false, _, true) => {
             root.remove(NOTE_KEY);
             true
         }
@@ -490,7 +498,7 @@ fn vibe_kanban_canonical_server() -> Value {
     if server["command"] == "npx" {
         tracing::warn!(
             dir = ?sibling_dir,
-            "No Vibe Kanban MCP binary beside the server; agents get the published npm package, whose tools may not match this build"
+            "No Loop Rodeo MCP binary beside the server; agents get the published npm package, whose tools may not match this build"
         );
     }
     server
@@ -740,12 +748,12 @@ pub async fn ensure_vk_server_registered(agent: &CodingAgent) -> Result<bool, Ex
     if registered {
         tracing::info!(
             path = %config_path.display(),
-            "Registered (or refreshed) the Vibe Kanban MCP server so the agent can ask questions"
+            "Registered (or refreshed) the Loop Rodeo MCP server so the agent can ask questions"
         );
     } else {
         tracing::info!(
             path = %config_path.display(),
-            "Removed the Vibe Kanban note; this agent rejects unknown config keys"
+            "Removed the Loop Rodeo note; this agent rejects unknown config keys"
         );
     }
     Ok(true)
@@ -973,6 +981,20 @@ mod vk_server_tests {
         assert!(!written.contains("\"//\""), "got {written}");
         assert!(written.contains("the user's own comment"), "got {written}");
         assert!(written.contains("vibe_kanban"), "got {written}");
+    }
+
+    /// Configs written before the rename carry the old wording. It is still
+    /// ours: reworded where a note is wanted, removed where it is not.
+    #[test]
+    fn the_old_wording_of_the_note_is_still_ours() {
+        let legacy = LEGACY_VK_CONFIG_NOTES[0];
+        let mut config = serde_json::json!({ "//": legacy });
+        assert!(sync_note(&mut config, true));
+        assert_eq!(config[NOTE_KEY], VK_CONFIG_NOTE);
+
+        let mut config = serde_json::json!({ "//": legacy });
+        assert!(sync_note(&mut config, false));
+        assert!(config.get(NOTE_KEY).is_none());
     }
 
     /// A `//` entry we did not write is the user's; dropping it would be VK
