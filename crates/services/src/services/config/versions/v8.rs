@@ -23,6 +23,10 @@ fn default_commit_reminder_enabled() -> bool {
     true
 }
 
+fn default_use_editor() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, PartialEq, Eq)]
 pub enum SendMessageShortcut {
     #[default]
@@ -39,6 +43,11 @@ pub struct Config {
     pub onboarding_acknowledged: bool,
     pub notifications: NotificationConfig,
     pub editor: EditorConfig,
+    /// Whether the UI offers to open projects, attempts and files in an
+    /// external editor (`editor`). When false, every "Open in editor/IDE"
+    /// button and menu item is hidden.
+    #[serde(default = "default_use_editor")]
+    pub use_editor: bool,
     pub github: GitHubConfig,
     pub analytics_enabled: bool,
     pub workspace_dir: Option<String>,
@@ -98,6 +107,7 @@ impl Config {
             onboarding_acknowledged: old_config.onboarding_acknowledged,
             notifications: old_config.notifications,
             editor: old_config.editor,
+            use_editor: true,
             github: old_config.github,
             analytics_enabled,
             workspace_dir: old_config.workspace_dir,
@@ -155,6 +165,7 @@ impl Default for Config {
             onboarding_acknowledged: false,
             notifications: NotificationConfig::default(),
             editor: EditorConfig::default(),
+            use_editor: default_use_editor(),
             github: GitHubConfig::default(),
             analytics_enabled: true,
             workspace_dir: None,
@@ -173,5 +184,33 @@ impl Default for Config {
             vk_system_prompt: None,
             agent_prompts: HashMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_editor_defaults_to_true_when_missing_from_saved_config() {
+        let mut saved = serde_json::to_value(Config::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("use_editor");
+
+        let config = Config::from(saved.to_string());
+
+        assert_eq!(config.config_version, "v8");
+        assert!(config.use_editor);
+    }
+
+    #[test]
+    fn use_editor_false_survives_a_round_trip() {
+        let config = Config {
+            use_editor: false,
+            ..Config::default()
+        };
+
+        let reloaded = Config::from(serde_json::to_string(&config).unwrap());
+
+        assert!(!reloaded.use_editor);
     }
 }

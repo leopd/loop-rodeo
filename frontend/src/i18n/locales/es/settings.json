@@ -66,6 +66,10 @@
       "editor": {
         "title": "Editor",
         "description": "Configura cómo quieres editar tu código.",
+        "useEditor": {
+          "label": "Usar un editor",
+          "helper": "Muestra botones y opciones de menú para abrir proyectos, intentos y archivos en un editor externo como VS Code o Cursor. Desactívalo si no usas ninguno."
+        },
         "type": {
           "label": "Tipo de Editor",
           "placeholder": "Seleccionar editor",

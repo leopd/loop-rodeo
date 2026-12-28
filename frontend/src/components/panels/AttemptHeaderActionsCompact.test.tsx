@@ -25,6 +25,7 @@ vi.mock('@/contexts/ProjectContext', () => ({
   useProject: () => ({ projectId: 'project-1' }),
 }));
 vi.mock('@/hooks/useOpenInEditor', () => ({ useOpenInEditor: () => vi.fn() }));
+vi.mock('@/hooks/useEditorEnabled', () => ({ useEditorEnabled: () => true }));
 vi.mock('@/lib/openTaskForm', () => ({ openTaskForm: vi.fn() }));
 
 const reorder = vi.hoisted(() => vi.fn());

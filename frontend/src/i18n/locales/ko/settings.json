@@ -66,6 +66,10 @@
       "editor": {
         "title": "에디터",
         "description": "코드 편집 환경을 구성하세요.",
+        "useEditor": {
+          "label": "편집기 사용",
+          "helper": "프로젝트, 시도 및 파일을 VS Code나 Cursor 같은 외부 편집기에서 여는 버튼과 메뉴 항목을 표시합니다. 편집기를 사용하지 않는다면 끄세요."
+        },
         "type": {
           "label": "에디터 유형",
           "placeholder": "에디터 선택",

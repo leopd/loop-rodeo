@@ -3,6 +3,7 @@ import { DiffModeEnum, DiffView, SplitSide } from '@git-diff-view/react';
 import { generateDiffFile, type DiffFile } from '@git-diff-view/file';
 import { useMemo } from 'react';
 import { useUserSystem } from '@/components/ConfigProvider';
+import { isEditorEnabled } from '@/hooks/useEditorEnabled';
 import { getHighLightLanguageFromPath } from '@/utils/extToLanguage';
 import { getActualTheme } from '@/utils/theme';
 import { stripLineEnding } from '@/utils/string';
@@ -297,19 +298,21 @@ export default function DiffCard({
           </Button>
         )}
         {title}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation();
-            handleOpenInIDE();
-          }}
-          className="h-6 w-6 p-0 ml-2"
-          title="Open in IDE"
-          disabled={diff.change === 'deleted'}
-        >
-          <ExternalLink className="h-3 w-3" aria-hidden />
-        </Button>
+        {isEditorEnabled(config) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenInIDE();
+            }}
+            className="h-6 w-6 p-0 ml-2"
+            title="Open in IDE"
+            disabled={diff.change === 'deleted'}
+          >
+            <ExternalLink className="h-3 w-3" aria-hidden />
+          </Button>
+        )}
         {/* The whole file as it is now, rendered, in a new tab. Diff paths
             start with the repo name, as the file route expects. */}
         {selectedAttempt?.id &&

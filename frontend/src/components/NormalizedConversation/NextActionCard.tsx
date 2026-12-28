@@ -21,6 +21,7 @@ import { useHasDevServerScript } from '@/hooks/useHasDevServerScript';
 import { Button } from '@/components/ui/button';
 import { IdeIcon } from '@/components/ide/IdeIcon';
 import { useUserSystem } from '@/components/ConfigProvider';
+import { isEditorEnabled } from '@/hooks/useEditorEnabled';
 import { getIdeName } from '@/components/ide/IdeIcon';
 import { useProject } from '@/contexts/ProjectContext';
 import { useQuery } from '@tanstack/react-query';
@@ -157,6 +158,7 @@ export function NextActionCard({
     : null;
 
   const editorName = getIdeName(config?.editor?.editor_type);
+  const editorEnabled = isEditorEnabled(config);
 
   // Necessary to prevent this component being displayed beyond fold within Virtualised List
   if (
@@ -276,28 +278,30 @@ export function NextActionCard({
                 </Tooltip>
               )}
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 w-7 p-0"
-                    onClick={handleOpenInEditor}
-                    disabled={!attemptId}
-                    aria-label={t('attempt.openInEditor', {
-                      editor: editorName,
-                    })}
-                  >
-                    <IdeIcon
-                      editorType={config?.editor?.editor_type}
-                      className="h-3.5 w-3.5"
-                    />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {t('attempt.openInEditor', { editor: editorName })}
-                </TooltipContent>
-              </Tooltip>
+              {editorEnabled && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 w-7 p-0"
+                      onClick={handleOpenInEditor}
+                      disabled={!attemptId}
+                      aria-label={t('attempt.openInEditor', {
+                        editor: editorName,
+                      })}
+                    >
+                      <IdeIcon
+                        editorType={config?.editor?.editor_type}
+                        className="h-3.5 w-3.5"
+                      />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {t('attempt.openInEditor', { editor: editorName })}
+                  </TooltipContent>
+                </Tooltip>
+              )}
 
               <Tooltip>
                 <TooltipTrigger asChild>

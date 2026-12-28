@@ -97,6 +97,7 @@ function AppContent() {
           await updateAndSaveConfig({
             onboarding_acknowledged: true,
             executor_profile: result.profile,
+            use_editor: result.useEditor,
             editor: result.editor,
           });
         }

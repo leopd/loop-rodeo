@@ -39,6 +39,7 @@ import { AgentAvailabilityIndicator } from '@/components/AgentAvailabilityIndica
 
 export type OnboardingResult = {
   profile: ExecutorProfileId;
+  useEditor: boolean;
   editor: EditorConfig;
 };
 
@@ -54,13 +55,18 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
   );
   const [editorType, setEditorType] = useState<EditorType>(EditorType.VS_CODE);
   const [customCommand, setCustomCommand] = useState<string>('');
+  // Unanswered until the user picks Yes or No.
+  const [useEditor, setUseEditor] = useState<boolean | null>(null);
 
-  const editorAvailability = useEditorAvailability(editorType);
+  const editorAvailability = useEditorAvailability(
+    useEditor ? editorType : null
+  );
   const agentAvailability = useAgentAvailability(profile.executor);
 
   const handleComplete = () => {
     modal.resolve({
       profile,
+      useEditor: useEditor === true,
       editor: {
         editor_type: editorType,
         custom_command:
@@ -72,8 +78,9 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
   };
 
   const isValid =
-    editorType !== EditorType.CUSTOM ||
-    (editorType === EditorType.CUSTOM && customCommand.trim() !== '');
+    useEditor === false ||
+    (useEditor === true &&
+      (editorType !== EditorType.CUSTOM || customCommand.trim() !== ''));
 
   return (
     <Dialog open={modal.visible} uncloseable={true}>
@@ -183,52 +190,81 @@ const OnboardingDialogImpl = NiceModal.create<NoProps>(() => {
         <div className="space-y-2">
           <h2 className="text-xl flex items-center gap-2">
             <Code className="h-4 w-4" />
-            Choose Your Code Editor
+            Still using an IDE?
           </h2>
-
-          <div className="space-y-2">
-            <Label htmlFor="editor">Preferred Editor</Label>
-            <Select
-              value={editorType}
-              onValueChange={(value: EditorType) => setEditorType(value)}
+          <p className="text-sm text-muted-foreground">
+            Vibe Kanban can open task attempts and project files in an editor
+            such as VS Code or Cursor. Note that IDE support may be accumulating
+            bugs. If you answer No, those buttons are hidden; you can turn them
+            back on in Settings.
+          </p>
+          <div className="flex gap-2" role="group" aria-label="Use an IDE">
+            <Button
+              type="button"
+              variant={useEditor === true ? 'default' : 'outline'}
+              aria-pressed={useEditor === true}
+              onClick={() => setUseEditor(true)}
             >
-              <SelectTrigger id="editor">
-                <SelectValue placeholder="Select your preferred editor" />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.values(EditorType).map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {toPrettyCase(type)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Editor availability status indicator */}
-            {editorType !== EditorType.CUSTOM && (
-              <EditorAvailabilityIndicator availability={editorAvailability} />
-            )}
-
-            <p className="text-sm text-muted-foreground">
-              This editor will be used to open task attempts and project files.
-            </p>
-
-            {editorType === EditorType.CUSTOM && (
-              <div className="space-y-2">
-                <Label htmlFor="custom-command">Custom Command</Label>
-                <Input
-                  id="custom-command"
-                  placeholder="e.g., code, subl, vim"
-                  value={customCommand}
-                  onChange={(e) => setCustomCommand(e.target.value)}
-                />
-                <p className="text-sm text-muted-foreground">
-                  Enter the command to run your custom editor. Use spaces for
-                  arguments (e.g., "code --wait").
-                </p>
-              </div>
-            )}
+              Yes
+            </Button>
+            <Button
+              type="button"
+              variant={useEditor === false ? 'default' : 'outline'}
+              aria-pressed={useEditor === false}
+              onClick={() => setUseEditor(false)}
+            >
+              No
+            </Button>
           </div>
+
+          {useEditor && (
+            <div className="space-y-2">
+              <Label htmlFor="editor">Preferred Editor</Label>
+              <Select
+                value={editorType}
+                onValueChange={(value: EditorType) => setEditorType(value)}
+              >
+                <SelectTrigger id="editor">
+                  <SelectValue placeholder="Select your preferred editor" />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(EditorType).map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {toPrettyCase(type)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {/* Editor availability status indicator */}
+              {editorType !== EditorType.CUSTOM && (
+                <EditorAvailabilityIndicator
+                  availability={editorAvailability}
+                />
+              )}
+
+              <p className="text-sm text-muted-foreground">
+                This editor will be used to open task attempts and project
+                files.
+              </p>
+
+              {editorType === EditorType.CUSTOM && (
+                <div className="space-y-2">
+                  <Label htmlFor="custom-command">Custom Command</Label>
+                  <Input
+                    id="custom-command"
+                    placeholder="e.g., code, subl, vim"
+                    value={customCommand}
+                    onChange={(e) => setCustomCommand(e.target.value)}
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    Enter the command to run your custom editor. Use spaces for
+                    arguments (e.g., "code --wait").
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <DialogFooter>

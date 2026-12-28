@@ -66,6 +66,10 @@
       "editor": {
         "title": "Éditeur",
         "description": "Configurez votre expérience d'édition de code.",
+        "useEditor": {
+          "label": "Utiliser un éditeur",
+          "helper": "Affiche les boutons et les éléments de menu qui ouvrent les projets, les tentatives et les fichiers dans un éditeur externe comme VS Code ou Cursor. Désactivez cette option si vous n'en utilisez pas."
+        },
         "type": {
           "label": "Type d'éditeur",
           "placeholder": "Sélectionner un éditeur",

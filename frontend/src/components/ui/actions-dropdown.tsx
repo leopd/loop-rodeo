@@ -12,6 +12,7 @@ import {
 import { MoreHorizontal } from 'lucide-react';
 import type { TaskStatus, TaskWithAttemptStatus } from 'shared/types';
 import { useOpenInEditor } from '@/hooks/useOpenInEditor';
+import { useEditorEnabled } from '@/hooks/useEditorEnabled';
 import { DeleteTaskConfirmationDialog } from '@/components/dialogs/tasks/DeleteTaskConfirmationDialog';
 import { ViewProcessesDialog } from '@/components/dialogs/tasks/ViewProcessesDialog';
 import { ViewRelatedTasksDialog } from '@/components/dialogs/tasks/ViewRelatedTasksDialog';
@@ -45,6 +46,7 @@ export function ActionsDropdown({
   const { t } = useTranslation('tasks');
   const { projectId } = useProject();
   const openInEditor = useOpenInEditor(attempt?.id);
+  const editorEnabled = useEditorEnabled();
   const navigate = useNavigate();
 
   const hasAttemptActions = Boolean(attempt);
@@ -171,12 +173,14 @@ export function ActionsDropdown({
           {hasAttemptActions && (
             <>
               <DropdownMenuLabel>{t('actionsMenu.attempt')}</DropdownMenuLabel>
-              <DropdownMenuItem
-                disabled={!attempt?.id}
-                onClick={handleOpenInEditor}
-              >
-                {t('actionsMenu.openInIde')}
-              </DropdownMenuItem>
+              {editorEnabled && (
+                <DropdownMenuItem
+                  disabled={!attempt?.id}
+                  onClick={handleOpenInEditor}
+                >
+                  {t('actionsMenu.openInIde')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 disabled={!attempt?.id}
                 onClick={handleViewProcesses}

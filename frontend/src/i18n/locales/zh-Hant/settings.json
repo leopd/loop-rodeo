@@ -66,6 +66,10 @@
       "editor": {
         "title": "編輯器",
         "description": "設定您的程式碼編輯體驗。",
+        "useEditor": {
+          "label": "使用編輯器",
+          "helper": "顯示在 VS Code 或 Cursor 等外部編輯器中開啟專案、嘗試和檔案的按鈕及選單項目。如果不使用編輯器，請關閉此選項。"
+        },
         "type": {
           "label": "編輯器類型",
           "placeholder": "選擇編輯器",

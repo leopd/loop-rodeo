@@ -22,6 +22,7 @@ import {
 import { Project } from 'shared/types';
 import { useEffect, useRef } from 'react';
 import { useOpenProjectInEditor } from '@/hooks/useOpenProjectInEditor';
+import { useEditorEnabled } from '@/hooks/useEditorEnabled';
 import { useNavigateWithSearch, useProjectRepos } from '@/hooks';
 import { projectsApi } from '@/lib/api';
 import { useTranslation } from 'react-i18next';
@@ -37,6 +38,7 @@ function ProjectCard({ project, isFocused, setError, onEdit }: Props) {
   const navigate = useNavigateWithSearch();
   const ref = useRef<HTMLDivElement>(null);
   const handleOpenInEditor = useOpenProjectInEditor(project);
+  const editorEnabled = useEditorEnabled();
   const { t } = useTranslation('projects');
 
   const { data: repos } = useProjectRepos(project.id);
@@ -100,7 +102,7 @@ function ProjectCard({ project, isFocused, setError, onEdit }: Props) {
                   <ExternalLink className="mr-2 h-4 w-4" />
                   {t('viewProject')}
                 </DropdownMenuItem>
-                {isSingleRepoProject && (
+                {isSingleRepoProject && editorEnabled && (
                   <DropdownMenuItem
                     onClick={(e) => {
                       e.stopPropagation();

@@ -230,6 +230,38 @@ describe('GeneralSettings', () => {
     expect(screen.queryByLabelText(sshHost)).toBeNull();
   });
 
+  it('turns the editor off, hiding its fields, and saves that', async () => {
+    renderWithProviders(<GeneralSettings />);
+    const editorType = 'settings.general.editor.type.label';
+    const useEditor = screen.getByLabelText(
+      'settings.general.editor.useEditor.label'
+    );
+
+    expect(screen.queryByLabelText(editorType)).not.toBeNull();
+    fireEvent.click(useEditor);
+    expect(screen.queryByLabelText(editorType)).toBeNull();
+    await save();
+
+    expect(system.updateAndSaveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ use_editor: false })
+    );
+  });
+
+  it('hides the editor fields when the saved config has the editor off', () => {
+    system.config = makeConfig({ use_editor: false });
+    renderWithProviders(<GeneralSettings />);
+
+    expect(
+      screen.queryByLabelText('settings.general.editor.type.label')
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByLabelText('settings.general.editor.useEditor.label')
+    );
+    expect(
+      screen.queryByLabelText('settings.general.editor.type.label')
+    ).not.toBeNull();
+  });
+
   it('saves a cleared custom field as null', async () => {
     system.config = makeConfig({
       editor: {

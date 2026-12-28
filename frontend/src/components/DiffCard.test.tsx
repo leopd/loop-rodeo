@@ -14,8 +14,11 @@ vi.mock('@git-diff-view/react', () => ({
   DiffView: () => <div data-testid="diff-view" />,
 }));
 vi.mock('@/styles/diff-style-overrides.css', () => ({}));
+const userConfig = vi.hoisted(() => ({
+  current: { theme: 'LIGHT' } as Record<string, unknown>,
+}));
 vi.mock('@/components/ConfigProvider', () => ({
-  useUserSystem: () => ({ config: { theme: 'LIGHT' } }),
+  useUserSystem: () => ({ config: userConfig.current }),
 }));
 vi.mock('@/contexts/ReviewProvider', () => ({
   useReview: () => ({ comments: [], drafts: {}, setDraft: vi.fn() }),
@@ -200,6 +203,23 @@ describe('DiffCard header', () => {
       file_path: 'src/app.ts',
     });
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('has no "Open in IDE" button when the user does not use an editor', () => {
+    userConfig.current = { theme: 'LIGHT', use_editor: false };
+    try {
+      render(
+        <DiffCard
+          diff={makeDiff()}
+          expanded={false}
+          onToggle={vi.fn()}
+          selectedAttempt={{ id: 'attempt-1' } as never}
+        />
+      );
+      expect(screen.queryByTitle('Open in IDE')).toBeNull();
+    } finally {
+      userConfig.current = { theme: 'LIGHT' };
+    }
   });
 });
 

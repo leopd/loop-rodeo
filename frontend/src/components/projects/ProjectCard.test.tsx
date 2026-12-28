@@ -44,6 +44,7 @@ const mocks = vi.hoisted(() => ({
   openInEditor: vi.fn(),
   deleteProject: vi.fn(),
   repos: undefined as unknown[] | undefined,
+  editorEnabled: true,
 }));
 
 vi.mock('@/hooks', () => ({
@@ -53,6 +54,10 @@ vi.mock('@/hooks', () => ({
 
 vi.mock('@/hooks/useOpenProjectInEditor', () => ({
   useOpenProjectInEditor: () => mocks.openInEditor,
+}));
+
+vi.mock('@/hooks/useEditorEnabled', () => ({
+  useEditorEnabled: () => mocks.editorEnabled,
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -98,6 +103,7 @@ beforeEach(() => {
   mocks.openInEditor.mockReset();
   mocks.deleteProject.mockReset().mockResolvedValue(undefined);
   mocks.repos = undefined;
+  mocks.editorEnabled = true;
   // jsdom doesn't implement scrolling.
   Element.prototype.scrollIntoView = vi.fn();
 });
@@ -175,6 +181,14 @@ describe('ProjectCard menu', () => {
 
     expect(mocks.openInEditor).toHaveBeenCalledTimes(1);
     expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('hides "open in IDE" when the user does not use an editor', () => {
+    mocks.repos = [{ id: 'r1' }];
+    mocks.editorEnabled = false;
+    renderCard();
+
+    expect(screen.queryByRole('menuitem', { name: 'openInIDE' })).toBeNull();
   });
 
   it('hides "open in IDE" while repos are still loading', () => {

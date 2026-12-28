@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ConflictBanner } from '@/components/tasks/ConflictBanner';
 import { useOpenInEditor } from '@/hooks/useOpenInEditor';
+import { useEditorEnabled } from '@/hooks/useEditorEnabled';
 import { useAttemptConflicts } from '@/hooks/useAttemptConflicts';
 import type { RepoBranchStatus } from 'shared/types';
 
@@ -29,6 +30,7 @@ export function FollowUpConflictSection({
   );
   const op = repoWithConflicts?.conflict_op ?? null;
   const openInEditor = useOpenInEditor(workspaceId);
+  const editorEnabled = useEditorEnabled();
   const repoId = repoWithConflicts?.repo_id;
   const { abortConflicts } = useAttemptConflicts(workspaceId, repoId);
 
@@ -50,11 +52,15 @@ export function FollowUpConflictSection({
         op={op}
         onResolve={onResolve}
         enableResolve={enableResolve && !aborting}
-        onOpenEditor={() => {
-          if (!workspaceId) return;
-          const first = repoWithConflicts.conflicted_files?.[0];
-          openInEditor(first ? { filePath: first } : undefined);
-        }}
+        onOpenEditor={
+          editorEnabled
+            ? () => {
+                if (!workspaceId) return;
+                const first = repoWithConflicts.conflicted_files?.[0];
+                openInEditor(first ? { filePath: first } : undefined);
+              }
+            : undefined
+        }
         onAbort={async () => {
           if (!workspaceId) return;
           if (!enableAbort || abortingRef.current) return;

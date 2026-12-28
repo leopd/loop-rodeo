@@ -21,6 +21,10 @@ vi.mock('@/contexts/ProjectContext', () => ({
   useProject: () => ({ projectId: 'project-1' }),
 }));
 vi.mock('@/hooks/useOpenInEditor', () => ({ useOpenInEditor: () => vi.fn() }));
+const editor = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@/hooks/useEditorEnabled', () => ({
+  useEditorEnabled: () => editor.enabled,
+}));
 
 const openTaskForm = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/openTaskForm', () => ({ openTaskForm }));
@@ -71,6 +75,7 @@ beforeEach(() => {
   reorder.mockReset();
   reorder.mockResolvedValue({});
   openTaskForm.mockReset();
+  editor.enabled = true;
 });
 
 afterEach(cleanup);
@@ -185,6 +190,15 @@ describe('ActionsDropdown layout', () => {
       within(menu).getByRole('menuitem', { name: 'Collapse all' })
     );
     expect(onLeading).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves out "open in IDE" when the user does not use an editor', () => {
+    editor.enabled = false;
+    render(<ActionsDropdown task={makeTask()} attempt={attempt} />);
+    const menu = open();
+
+    expect(itemNames(menu)).not.toContain('actionsMenu.openInIde');
+    expect(itemNames(menu)).toContain('actionsMenu.viewProcesses');
   });
 
   it('applies the trigger class it is given', () => {
