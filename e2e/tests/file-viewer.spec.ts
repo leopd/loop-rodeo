@@ -74,8 +74,12 @@ test('a worktree report opens rendered in a new tab, sandboxed', async ({
   await expect(report.locator('#api')).not.toHaveText('pending');
   await expect(report.locator('#api')).not.toContainText('200');
 
-  // Quick-open finds the same file by name.
-  await page.getByRole('button', { name: 'Open file' }).click();
+  // Quick-open, from the attempt's actions menu, finds the same file by name.
+  await page
+    .getByRole('button', { name: 'Actions', exact: true })
+    .last()
+    .click();
+  await page.getByRole('menuitem', { name: 'Open file' }).click();
   await page
     .getByRole('textbox', { name: 'Search files in this attempt' })
     .fill('report');
