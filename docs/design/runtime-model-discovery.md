@@ -22,9 +22,9 @@ profile variant per (model × effort) pair:
 }
 ```
 
-That list goes stale every few weeks and is maintained by running agent skills
-(`.cursor/skills/update-{claude-code,cursor-agent,opencode}-models`) against the repo
-and shipping a new LR release. Users on an older LR cannot select a model that their
+That list goes stale every few weeks and was maintained by running agent skills
+(`.cursor/skills/update-{claude-code,cursor-agent,opencode}-models`, since removed; see
+"What this replaces") against the repo and shipping a new LR release. Users on an older LR cannot select a model that their
 locally-installed agent already supports.
 
 Goal: **discover the model list from the installed agents at runtime**, once per LR
@@ -308,17 +308,16 @@ launched an hour ago and I don't want to restart LR".
 
 - Hand-maintained `CODEX` model presets in `default_profiles.json` — obsolete once
   `model/list` lands; the static entries survive only as the offline fallback.
-- `.cursor/skills/update-cursor-agent-models` — obsolete for the profile list; the
-  `#[schemars(description = ...)]` model enumeration in `cursor.rs` should be replaced
-  by a generic description, since the authoritative list is now runtime.
-- `.cursor/skills/update-opencode-models` — obsolete.
-- `.cursor/skills/update-claude-code-models` — **still needed, but no longer for the
-  model list.** Its remaining job is (i) the static fallback list, which now only
-  serves installs where the CLI can't be probed at all, and (ii) the deliberate CLI
-  version pin, which stays a manual stability decision. The pin is the thing worth
-  watching: since discovery reflects what the *pinned* CLI can select, a stale pin now
-  shows up as `cc-update-required-*` entries in the probe log rather than as a stale
-  hand-written list.
+- `.cursor/skills/update-cursor-agent-models` — removed. The
+  `#[schemars(description = ...)]` model enumeration in `cursor.rs` it maintained was
+  replaced by a generic description, since the authoritative list is now runtime.
+- `.cursor/skills/update-opencode-models` — removed.
+- `.cursor/skills/update-claude-code-models` — cut down and renamed
+  `.cursor/skills/bump-claude-code-cli`. Discovery took over the model list; what is
+  left is the deliberate CLI version pin, which stays a manual stability decision, plus
+  an optional refresh of the static fallback list. The pin is the thing worth watching:
+  discovery reflects what the *pinned* CLI can select, and the CLI resolves aliases, so
+  a stale pin runs superseded models under the same "Opus" label.
 
 ## Rollout
 

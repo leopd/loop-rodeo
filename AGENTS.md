@@ -115,7 +115,7 @@ the executors' review actions), which is maintained.
   Read `docs/design/file-viewer.md` before changing how worktree files are
   served to the browser (`/task-attempts/{id}/files/...`): it explains the
   sandbox that keeps agent-written pages away from the API.
-- `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like updating model lists.
+- `.cursor/skills/`: Skill definitions (SKILL.md files) used by both Cursor and Claude Code agents. Check here for documented procedures on recurring tasks like bumping the pinned Claude Code CLI.
 
 ## Managing Shared Types Between Rust and TypeScript
 
