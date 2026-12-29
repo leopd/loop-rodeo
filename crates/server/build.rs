@@ -3,14 +3,8 @@ use std::{fs, path::Path};
 fn main() {
     dotenvy::dotenv().ok();
 
-    if let Ok(api_key) = std::env::var("POSTHOG_API_KEY") {
-        println!("cargo:rustc-env=POSTHOG_API_KEY={}", api_key);
-    }
-    if let Ok(api_endpoint) = std::env::var("POSTHOG_API_ENDPOINT") {
-        println!("cargo:rustc-env=POSTHOG_API_ENDPOINT={}", api_endpoint);
-    }
-    if let Ok(vk_shared_api_base) = std::env::var("VK_SHARED_API_BASE") {
-        println!("cargo:rustc-env=VK_SHARED_API_BASE={}", vk_shared_api_base);
+    if let Ok(lr_shared_api_base) = std::env::var("VK_SHARED_API_BASE") {
+        println!("cargo:rustc-env=VK_SHARED_API_BASE={}", lr_shared_api_base);
     }
 
     // Create frontend/dist directory if it doesn't exist

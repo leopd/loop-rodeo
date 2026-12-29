@@ -81,7 +81,7 @@ pub struct ExecutionEnv {
     pub repo_context: RepoContext,
     pub commit_reminder: bool,
     pub commit_reminder_prompt: String,
-    /// VK's standing instructions for this run, already combined and with
+    /// LR's standing instructions for this run, already combined and with
     /// variables filled in. Agents that can take a system prompt add it on
     /// every launch (see `StandardCodingAgentExecutor::delivers_system_prompt`);
     /// for the rest it is put in front of a session's first message.

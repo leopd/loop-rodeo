@@ -8,30 +8,11 @@ import {
   QueryClientProvider,
   QueryCache,
 } from '@tanstack/react-query';
-import posthog from 'posthog-js';
-import { PostHogProvider } from 'posthog-js/react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 // Import modal type definitions
 import './types/modals';
+import './styles/fonts';
 import { startServerClockSync } from '@/lib/serverClock';
-
-if (
-  import.meta.env.VITE_POSTHOG_API_KEY &&
-  import.meta.env.VITE_POSTHOG_API_ENDPOINT
-) {
-  posthog.init(import.meta.env.VITE_POSTHOG_API_KEY, {
-    api_host: import.meta.env.VITE_POSTHOG_API_ENDPOINT,
-    capture_pageview: false,
-    capture_pageleave: true,
-    capture_performance: true,
-    autocapture: false,
-    opt_out_capturing_by_default: true,
-  });
-} else {
-  console.warn(
-    'PostHog API key or endpoint not set. Analytics will be disabled.'
-  );
-}
 
 // Measure how far the browser's clock is from the server's before anything
 // compares the two.
@@ -59,14 +40,12 @@ export const queryClient = new QueryClient({
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <PostHogProvider client={posthog}>
-        <ErrorBoundary>
-          <ClickToComponent />
-          <App />
-          {/*<TanStackDevtools plugins={[FormDevtoolsPlugin()]} />*/}
-          {/* <ReactQueryDevtools initialIsOpen={false} /> */}
-        </ErrorBoundary>
-      </PostHogProvider>
+      <ErrorBoundary>
+        <ClickToComponent />
+        <App />
+        {/*<TanStackDevtools plugins={[FormDevtoolsPlugin()]} />*/}
+        {/* <ReactQueryDevtools initialIsOpen={false} /> */}
+      </ErrorBoundary>
     </QueryClientProvider>
   </React.StrictMode>
 );

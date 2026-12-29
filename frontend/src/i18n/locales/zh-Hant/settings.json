@@ -208,14 +208,6 @@
           "enterLabel": "Enter（Shift+Enter 換行）"
         }
       },
-      "privacy": {
-        "title": "隱私",
-        "description": "透過分享匿名使用資料來協助改善 Loop Rodeo。",
-        "telemetry": {
-          "label": "啟用遙測",
-          "helper": "啟用匿名使用事件追蹤以協助改善應用程式。不會收集提示或專案資訊。"
-        }
-      },
       "taskTemplates": {
         "title": "標籤",
         "description": "建立可用 @tag_name 插入任務描述的可重用文字片段。"
@@ -514,7 +506,7 @@
         "discard": "捨棄",
         "save": "儲存指示"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Loop Rodeo 系統提示",
         "helper": "提供給所有專案中的每個代理。預設內容介紹 Loop Rodeo 自己的工具;編輯後將保留您的文字,不再接收預設內容的更新。留空則不向代理提供 Loop Rodeo 指示。"
       },

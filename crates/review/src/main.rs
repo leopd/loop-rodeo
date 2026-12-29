@@ -1,3 +1,12 @@
+//! # DEPRECATED — do not maintain
+//!
+//! The `review` CLI (`npx vibe-kanban review <PR URL>`) uploads a GitHub PR to
+//! BloopAI's hosted service at `api.vibekanban.com` and prints the summary it
+//! returns. This fork does not run or support that service, so the crate is
+//! deprecated and unmaintained: no features, no bug fixes, no tests. It is
+//! kept compiling and is not deleted. See `crates/review/README.md` and the
+//! repo's AGENTS.md.
+
 mod api;
 mod archive;
 mod claude_session;

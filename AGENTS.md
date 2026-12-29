@@ -59,8 +59,23 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   Some of it is still visible in the classic UI but does nothing without
   `VK_SHARED_API_BASE`. Don't build new features on it.
 
+## ⚠️ `crates/review` is deprecated and unmaintained
+
+`crates/review` is the standalone `review` CLI (`npx vibe-kanban review <PR
+URL>`). It clones a GitHub PR, uploads it to BloopAI's hosted service at
+`api.vibekanban.com` and prints the AI-written summary that service returns.
+**It is deprecated and unmaintained in this fork**: all of its real work
+happens on a service we don't run, and nothing in the app depends on it. It is
+unrelated to the in-app code review (`crates/server/src/routes/sessions/review.rs`,
+the executors' review actions), which is maintained.
+
+- Do **not** add features to it, fix its bugs, or write tests for it.
+- Do **not** delete it either; same reasoning as `ui-new`. It stays in the
+  workspace and compiling, and the pre-release workflow still ships the binary.
+- It is left out of the Rust coverage report (`scripts/coverage.sh`).
+
 ## Project Structure & Module Organization
-- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote` (deprecated and unmaintained, see above).
+- `crates/`: Rust workspace crates — `server` (API + bins), `db` (SQLx models/migrations), `executors`, `services`, `utils`, `deployment`, `local-deployment`, `remote` and `review` (both deprecated and unmaintained, see above).
 - `frontend/`: React + TypeScript app (Vite, Tailwind). Source in `frontend/src`.
 - `frontend/src/components/dialogs`: Dialog components for the frontend.
 - `frontend/src/components/ui-new/`, `frontend/src/pages/ui-new/`: DOA Workspaces beta UI — dormant, do not extend (see above).
@@ -75,15 +90,18 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   is over, the hung-agent stop, or background-process tracking: it records how Claude Code
   and Cursor actually behave, measured, and how to re-measure them.
   Read `docs/design/agent-prompts.md` before changing the agent instruction
-  layers (VK system / project / agent prompts) or how an executor receives them.
+  layers (LR system / project / agent prompts) or how an executor receives them.
   Read `docs/design/mcp-registration.md` before changing how agents are given
   the `vibe_kanban` MCP server (per-launch `--mcp-config` vs config-file entries).
   Read `docs/design/testing.md` before adding a test layer or touching the
   API/browser test harnesses: it describes the sandbox (`VK_ASSET_DIR`,
   `VK_TEMP_DIR`, `VK_CACHE_DIR`), why agents there are always the QA mock, and
   why none of it may connect to the live server.
+  It also says how to re-record the real agent sessions the executor
+  normalizer tests replay; do that whenever you bump an agent's pinned
+  version.
   Read `docs/design/codex-app-server.md` before changing the Codex executor
-  or bumping its pinned CLI: VK speaks the app-server protocol through its own
+  or bumping its pinned CLI: LR speaks the app-server protocol through its own
   types, and the note says what was measured and how to test against real Codex.
   Read `docs/design/dependencies.md` before upgrading dependencies or the
   Rust toolchain: several are held back on purpose (the `remote` crate's

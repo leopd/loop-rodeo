@@ -240,10 +240,10 @@ mod tests {
     fn same_origin_allows_request() {
         // HTTP, HTTPS, with port, case-insensitive
         let cases = [
-            ("http://vk.ts.net", "vk.ts.net"),
-            ("https://vk.ts.net", "vk.ts.net"),
+            ("http://lr.ts.net", "lr.ts.net"),
+            ("https://lr.ts.net", "lr.ts.net"),
             ("http://192.168.1.5:8080", "192.168.1.5:8080"),
-            ("http://VK.TS.NET", "vk.ts.net"),
+            ("http://LR.TS.NET", "lr.ts.net"),
         ];
         for (origin, host) in cases {
             let mut req = make_request(Some(origin), Some(host));
@@ -254,11 +254,11 @@ mod tests {
     #[test]
     fn cross_origin_forbidden() {
         let cases = [
-            ("http://unknown.com", "vk.ts.net"),       // different host
-            ("http://vk.ts.net:8080", "vk.ts.net:80"), // different port
-            ("ftp://vk.ts.net", "vk.ts.net"),          // non-http scheme
-            ("not-a-valid-url", "vk.ts.net"),          // invalid URL
-            ("http://vk.ts.net", ""),                  // missing host (invalid)
+            ("http://unknown.com", "lr.ts.net"),       // different host
+            ("http://lr.ts.net:8080", "lr.ts.net:80"), // different port
+            ("ftp://lr.ts.net", "lr.ts.net"),          // non-http scheme
+            ("not-a-valid-url", "lr.ts.net"),          // invalid URL
+            ("http://lr.ts.net", ""),                  // missing host (invalid)
         ];
         for (origin, host) in cases {
             let host_opt = if host.is_empty() { None } else { Some(host) };
@@ -304,7 +304,7 @@ mod tests {
         );
 
         // Explicit default port matches implicit
-        let mut req = make_request(Some("http://vk.ts.net:80"), Some("vk.ts.net"));
+        let mut req = make_request(Some("http://lr.ts.net:80"), Some("lr.ts.net"));
         assert!(validate_origin(&mut req).is_ok());
     }
 
@@ -323,7 +323,7 @@ mod tests {
             "localhost:3333",
             "LOCALHOST",
             "localhost.:3333",
-            "vk.localhost:3333",
+            "lr.localhost:3333",
             "127.0.0.1:3333",
             "0.0.0.0:3333",
             "10.66.12.214:3333",
@@ -366,9 +366,9 @@ mod tests {
 
     #[test]
     fn hosts_from_allowed_origins_are_allowed_on_any_port() {
-        let allowed = [OriginKey::from_origin("https://vk.example.com").unwrap()];
-        assert!(host_allowed("vk.example.com", &allowed, None));
-        assert!(host_allowed("vk.example.com:3333", &allowed, None));
+        let allowed = [OriginKey::from_origin("https://lr.example.com").unwrap()];
+        assert!(host_allowed("lr.example.com", &allowed, None));
+        assert!(host_allowed("lr.example.com:3333", &allowed, None));
         assert!(!host_allowed("other.example.com", &allowed, None));
     }
 

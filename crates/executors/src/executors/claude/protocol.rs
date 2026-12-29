@@ -307,7 +307,7 @@ mod tests {
 
     /// Regression: the reader used to stop at the first `result`, while
     /// Claude stayed alive running further turns for its background tasks —
-    /// the task sat "In Progress" and that output never reached VK.
+    /// the task sat "In Progress" and that output never reached LR.
     #[test]
     fn a_finished_turn_with_background_work_keeps_listening() {
         let result = json!({"type": "result", "subtype": "success", "num_turns": 3});

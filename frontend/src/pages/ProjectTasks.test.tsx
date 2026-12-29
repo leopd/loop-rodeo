@@ -31,7 +31,6 @@ const state = vi.hoisted(() => ({
   searchQuery: '',
   config: {
     beta_workspaces: false,
-    showcases: { seen_features: [] as string[] },
   },
   keyHandlers: {} as Record<string, () => void>,
   streamListeners: new Set<() => void>(),
@@ -40,7 +39,6 @@ const state = vi.hoisted(() => ({
 const spies = vi.hoisted(() => ({
   openTaskForm: vi.fn(),
   updateAndSaveConfig: vi.fn(),
-  showShowcase: vi.fn(),
   layoutProps: vi.fn(),
   boardProps: vi.fn(),
   listProps: vi.fn(),
@@ -51,7 +49,6 @@ const spies = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('posthog-js/react', () => ({ usePostHog: () => undefined }));
 vi.mock('react-hotkeys-hook', () => ({
   useHotkeysContext: () => ({
     enableScope: vi.fn(),
@@ -156,15 +153,6 @@ vi.mock('@/lib/api', async () => {
     tasksApi: { reorder: vi.fn(), getById: spies.getTask },
   };
 });
-vi.mock('@/components/dialogs/global/FeatureShowcaseDialog', () => ({
-  FeatureShowcaseDialog: {
-    show: (...args: unknown[]) => {
-      spies.showShowcase(...args);
-      return Promise.resolve();
-    },
-    hide: vi.fn(),
-  },
-}));
 
 // Providers the attempt area needs: pass children straight through.
 const { passthrough } = vi.hoisted(() => ({
@@ -336,10 +324,7 @@ beforeEach(() => {
   state.isWide = true;
   state.gitError = null;
   state.searchQuery = '';
-  state.config = {
-    beta_workspaces: false,
-    showcases: { seen_features: ['task-panel-onboarding'] },
-  };
+  state.config = { beta_workspaces: false };
   state.keyHandlers = {};
   location = '';
   Object.values(spies).forEach((s) => s.mockReset());
@@ -633,24 +618,5 @@ describe('ProjectTasks: side views', () => {
     expect(location).toBe(
       '/local-projects/p1/tasks/t1/attempts/att-1?view=diffs'
     );
-  });
-});
-
-describe('ProjectTasks: task panel showcase', () => {
-  it('shows the showcase once, the first time a panel opens, and records it', async () => {
-    state.config = { beta_workspaces: false, showcases: { seen_features: [] } };
-    renderAt('/local-projects/p1/tasks/t1');
-
-    expect(spies.showShowcase).toHaveBeenCalledTimes(1);
-    await act(async () => {});
-    expect(spies.updateAndSaveConfig).toHaveBeenCalledWith({
-      showcases: { seen_features: ['task-panel-onboarding'] },
-    });
-  });
-
-  it('does not show it on the board', () => {
-    state.config = { beta_workspaces: false, showcases: { seen_features: [] } };
-    renderAt('/local-projects/p1/tasks');
-    expect(spies.showShowcase).not.toHaveBeenCalled();
   });
 });

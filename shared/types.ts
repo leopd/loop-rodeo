@@ -364,7 +364,7 @@ export type TagSearchParams = { search: string | null, };
 
 export type TokenResponse = { access_token: string, expires_at: string | null, };
 
-export type UserSystemInfo = { config: Config, analytics_user_id: string, login_status: LoginStatus, environment: Environment, 
+export type UserSystemInfo = { config: Config, login_status: LoginStatus, environment: Environment, 
 /**
  * Capabilities supported per executor (e.g., { "CLAUDE_CODE": ["SESSION_FORK"] })
  */
@@ -554,7 +554,7 @@ export type Config = { config_version: string, theme: ThemeMode, executor_profil
  * external editor (`editor`). When false, every "Open in editor/IDE"
  * button and menu item is hidden.
  */
-use_editor: boolean, github: GitHubConfig, analytics_enabled: boolean, workspace_dir: string | null, last_app_version: string | null, show_release_notes: boolean, language: UiLanguage, git_branch_prefix: string, showcases: ShowcaseState, pr_auto_description_enabled: boolean, pr_auto_description_prompt: string | null, 
+use_editor: boolean, github: GitHubConfig, workspace_dir: string | null, last_app_version: string | null, language: UiLanguage, git_branch_prefix: string, showcases: ShowcaseState, pr_auto_description_enabled: boolean, pr_auto_description_prompt: string | null, 
 /**
  * DOA: opts into the Workspaces beta UI (the `ui-new` directories under `frontend/src`), which is
  * deprecated-on-arrival. We ship the classic projects + Kanban UI; this stays
@@ -569,8 +569,8 @@ beta_workspaces: boolean,
  */
 beta_workspaces_invitation_sent: boolean, commit_reminder_enabled: boolean, commit_reminder_prompt: string | null, send_message_shortcut: SendMessageShortcut, 
 /**
- * Instructions given to every agent. `None` means VK's built-in default,
- * `DEFAULT_VK_SYSTEM_PROMPT`; an empty string turns them off.
+ * Instructions given to every agent. `None` means LR's built-in default,
+ * `DEFAULT_LR_SYSTEM_PROMPT`; an empty string turns them off.
  */
 vk_system_prompt: string | null, 
 /**
@@ -841,16 +841,16 @@ export const DEFAULT_PR_DESCRIPTION_PROMPT = "Update the PR that was just create
 
 export const DEFAULT_COMMIT_REMINDER_PROMPT = "There are uncommitted changes. Please stage and commit them now with a descriptive commit message.";
 
-export const DEFAULT_VK_SYSTEM_PROMPT = "You are working on a task in Loop Rodeo, a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.\n\nIf you have the vibe_kanban MCP tools:\n- Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.\n- When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.\n\nTo point the user at a file worth reading in a browser (a Markdown write-up, an HTML report, an image), link it by its path, e.g. `[the report](docs/report.md)`: VK opens it from your working copy in a new tab, with Markdown rendered.";
+export const DEFAULT_LR_SYSTEM_PROMPT = "You are working on a task in Loop Rodeo, a kanban board where each card is a task worked on by a coding agent. The user follows many tasks at once from the board.\n\nIf you have the vibe_kanban MCP tools:\n- Keep this task's card current with `set_status_summary`; otherwise the card only shows the original prompt. Set it once you understand the task, whenever the state of the work changes materially (blocked, PR opened, waiting on review), and before you finish. Write a line or two for someone scanning the board: where the work stands and anything it needs from them. Link any pull request you open, e.g. `PR open: [#123](https://github.com/org/repo/pull/123), CI green, awaiting review`.\n- When you need a decision only the user can make, ask with `ask_user_question` rather than guessing.\n\nTo point the user at a file worth reading in a browser (a Markdown write-up, an HTML report, an image), link it by its path, e.g. `[the report](docs/report.md)`: Loop Rodeo opens it from your working copy in a new tab, with Markdown rendered.";
 
 export const PROMPT_VARIABLES: PromptVariable[] = [
   {
     "name": "project_name",
-    "description": "Name of the VK project"
+    "description": "Name of the Loop Rodeo project"
   },
   {
     "name": "project_id",
-    "description": "ID of the VK project"
+    "description": "ID of the Loop Rodeo project"
   },
   {
     "name": "task_title",

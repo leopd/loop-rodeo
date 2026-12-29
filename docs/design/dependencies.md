@@ -23,7 +23,7 @@ one of them.
   inferred non-null and NULL then failed to decode. Columns that can be NULL
   are marked `"name?: Type"` rather than left to inference.
 - `git2` 0.22 (libgit2 2.0) makes status and workdir diffs refresh the
-  index, taking `index.lock`. VK reads worktrees agents are committing in,
+  index, taking `index.lock`. LR reads worktrees agents are committing in,
   so anything new that reads status or a workdir diff through `git2` should
   set `update_index(false)`, as `check_worktree_clean` does.
 - `pnpm audit` and `cargo audit` for what is still flagged.
@@ -58,10 +58,10 @@ Install it with `rustup toolchain install nightly-2026-12-23 --profile minimal
 Until December 2026 the whole build was pinned to `nightly-2026-08-15`,
 because nightlies from `nightly-2026-09-01` on make `Infallible` be `!`, which
 broke `allocative` 0.3.4, a dependency of `starlark` 0.13 that came in through
-the codex crates. VK no longer uses those crates (below), so that constraint is
+the codex crates. LR no longer uses those crates (below), so that constraint is
 gone and `allocative` is no longer pinned.
 
-**Codex: no crates.** VK used OpenAI's `codex-core`, `codex-protocol`,
+**Codex: no crates.** LR used OpenAI's `codex-core`, `codex-protocol`,
 `codex-app-server-protocol` and `mcp-types` git crates, pinned at
 `rust-v0.86.0`. Since December 2026 it speaks the app-server protocol through
 its own types in `crates/executors/src/executors/codex/protocol.rs`, which

@@ -96,8 +96,6 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('posthog-js/react', () => ({ usePostHog: () => undefined }));
-
 vi.mock('@/components/ui/actions-dropdown', () => ({
   ActionsDropdown: () => null,
 }));

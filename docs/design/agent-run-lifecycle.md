@@ -10,7 +10,7 @@ Scope: `crates/executors/src/executors/claude/protocol.rs`,
 `crates/utils/src/background_processes.rs` (tracker),
 `frontend/src/components/tasks/follow-up/BackgroundProcessesNotice.tsx`.
 
-This note records how the agent CLIs VK drives actually behave around the end
+This note records how the agent CLIs LR drives actually behave around the end
 of a turn — measured where possible, with sources where not — because that
 behaviour changes from release to release and is expensive to rediscover.
 
@@ -20,19 +20,19 @@ A Kanban card moves to In Review when its execution process finishes. Agent
 CLIs increasingly let the model end its turn while work it started is still
 running — a background shell, a test suite that outlived the foreground
 timeout, a scheduled wake-up — and then start *another* turn when that work
-finishes. VK used to assume one turn per process. With Claude Code that meant:
+finishes. LR used to assume one turn per process. With Claude Code that meant:
 
 - the card sat in "In Progress", with a Stop button, for as long as the
   background work ran — forever, if it never ended;
-- the later turns, including the agent's final reports, never reached VK
+- the later turns, including the agent's final reports, never reached LR
   (they were only in Claude's own transcript under `~/.claude/projects/`);
 - questions the agent asked in those turns were auto-rejected, because nobody
   was reading the control channel.
 
 ## Decision
 
-A run lasts **until the agent process exits**, for every agent. VK reads
-everything the agent produces until then. VK does **not** let the user talk to
+A run lasts **until the agent process exits**, for every agent. LR reads
+everything the agent produces until then. LR does **not** let the user talk to
 the agent while it waits on background work: a follow-up typed during that time
 is queued, as it is for any running agent. Two alternatives were rejected:
 
@@ -40,11 +40,11 @@ is queued, as it is for any running agent. Two alternatives were rejected:
   consistent, but kills "train this / watch CI and report back" work.
 - *Keep the agent alive and accepting input while its jobs run* — the direction
   some CLIs are heading, but support differs between CLIs and between releases
-  of each (see the survey below), and VK's value is a consistent interface over
+  of each (see the survey below), and LR's value is a consistent interface over
   all of them. Deferred, not ruled out.
 
 Work an agent leaves running is made **visible** rather than capped: training
-or evaluating a network can legitimately take hours or days, so VK never stops a
+or evaluating a network can legitimately take hours or days, so LR never stops a
 job for running long. Instead the conversation shows "N background processes
 running · Stop" above the follow-up box, and the user decides.
 
@@ -67,24 +67,24 @@ running · Stop" above the follow-up box, and the user decides.
   `"origin":{"kind":"task-notification"}`) before the real turn.
 - Each Bash tool call runs as
   `bash -c source <snapshot> … && eval '<command>' < /dev/null …` in **its own
-  session**, outside the agent's process group. Those processes survive VK's
+  session**, outside the agent's process group. Those processes survive LR's
   Stop, which only kills the agent's group.
 
-VK's executor therefore keeps reading past every `result`, keeps stdin open
+LR's executor therefore keeps reading past every `result`, keeps stdin open
 while `background_tasks_changed` reports pending tasks, closes it otherwise,
 and ignores the empty task-notification `result`
 (`claude/protocol.rs::on_result`).
 
 ### Cursor (`cursor-agent`, measured 2026-12-10)
 
-Measured by driving the CLI exactly as VK does — its own process group, prompt
+Measured by driving the CLI exactly as LR does — its own process group, prompt
 on stdin, `cursor-agent -p --output-format=stream-json --force --model auto` —
 with process-table snapshots during the run (script in the appendix).
 
 - **It is now Grok's CLI.** `cursor-agent` is a symlink to `agent-host`, which
   reports `grok 2.0.15 (public 1.0.106) [unified]`; Cursor's CLI docs redirect
-  to docs.grok.com, which documents Grok's own flags. VK's invocation still
-  works and the stream-json shape still matches VK's parser. There is no
+  to docs.grok.com, which documents Grok's own flags. LR's invocation still
+  works and the stream-json shape still matches LR's parser. There is no
   `--background-shell-timeout` flag in this version.
 - **Background jobs:** the model backgrounds a command with
   `block_until_ms: 0`; the tool call completes at once. The CLI then **stays
@@ -97,23 +97,23 @@ with process-table snapshots during the run (script in the appendix).
   turn is held back when the CLI then waits on a background job**: it arrives
   only when the next turn starts. In one run, "the job has started" was written
   at ~7 s and delivered at 69 s, when the 60 s job finished. So during a
-  background wait VK shows nothing at all, not even the agent's reply.
-- **Partial output fixes the delay** (measured 2026-12-10), and VK now asks for
+  background wait LR shows nothing at all, not even the agent's reply.
+- **Partial output fixes the delay** (measured 2026-12-10), and LR now asks for
   it. The flag is spelled `--include-partial-messages` in Grok's help;
   `--stream-partial-output`, the original Cursor CLI's name, is also accepted
-  and behaves the same, so VK passes that one to work with both. With
+  and behaves the same, so LR passes that one to work with both. With
   it, text streams as `assistant` events carrying fragments ("The background
   job `sleep ", "60; echo done-marker", …), delivered as written, including the
   held-back message. Each message is then **repeated in full** as one more
   `assistant` event — sometimes immediately after its fragments, sometimes only
   after the next turn's thinking. Nothing in the event distinguishes a fragment
   from the complete repeat (both carry `timestamp_ms`; the very last message of
-  a run has none). VK's parser already concatenates consecutive `assistant`
+  a run has none). LR's parser already concatenates consecutive `assistant`
   events, so adopting the flag means dropping the repeat — otherwise it is
   appended to the fragments, or becomes a duplicate entry. The flag also turns
   coalesced thinking into many `thinking` deltas (1 event became 31), so more
   log rows per run.
-- **Process tree:** `cursor-agent` (VK's process group) →
+- **Process tree:** `cursor-agent` (LR's process group) →
   `/bin/sh -c socket=$1 remove_after_exit=$2 stop_bound=$3 …` — a **shell host
   in its own session that lives for the whole run** → Grok's `node` runtime →
   per command `/bin/bash -O extglob -c … read -r -d '' __cursor_command <&5`
@@ -123,49 +123,49 @@ with process-table snapshots during the run (script in the appendix).
   `~/.grok/agent-host/projects/<cwd-slug>/terminals/<id>.txt` with `pid`,
   `cwd`, the exact `command`, `status`, `started_at`, `running_for_ms` and,
   when done, `exit_code`. Foreground commands get no record.
-- **Stop kills its jobs:** VK's SIGINT to the agent's group made `cursor-agent`
+- **Stop kills its jobs:** LR's SIGINT to the agent's group made `cursor-agent`
   exit (code 130), and the shell host then killed the background job within
   ~9 s. Unlike Claude's, Cursor's jobs do **not** survive Stop. Nothing is left
   behind after a normal exit either.
 
 ### OpenCode (`opencode-ai@1.18.15`, measured 2026-12-10)
 
-Measured by driving **VK's own OpenCode executor** — its real `spawn`, the log
-it writes, its "run finished" signal, then the group kill VK's exit monitor
+Measured by driving **LR's own OpenCode executor** — its real `spawn`, the log
+it writes, its "run finished" signal, then the group kill LR's exit monitor
 does — with process snapshots throughout. The probe is an ignored test:
 `VK_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe --
 --ignored --nocapture`.
 
-- **Process tree:** `npm exec opencode-ai@1.18.15 serve` (VK's process group)
+- **Process tree:** `npm exec opencode-ai@1.18.15 serve` (LR's process group)
   → `opencode serve` → the MCP server (same group) and, per shell call,
   `/bin/bash -c <command>` in **its own session**. So the tracker sees
   commands the agent waits on, and the hung-agent stop holds off while they
   run. There is no long-lived machinery outside the group.
-- **Silence:** nothing reaches VK while a command runs (a 60 s command: no
+- **Silence:** nothing reaches LR while a command runs (a 60 s command: no
   events between "tool running" at 3.6 s and "completed" at 63 s).
 - **Foreground timeout:** the shell tool **kills a command after 120 s**
   unless the agent asks for a longer timeout ("shell tool terminated command
   after exceeding timeout 120000 ms").
-- **The run ends at the end of the turn.** VK's executor finishes at
-  `session.idle` and VK kills the server's group. Version 1.18 has no
+- **The run ends at the end of the turn.** LR's executor finishes at
+  `session.idle` and LR kills the server's group. Version 1.18 has no
   background option on its shell tool and nothing wakes the agent later, so
   "the run lasts until the agent exits" changes nothing here.
 - **Backgrounded jobs escape everything.** Asked to background a job, the
   agent ran `nohup sh -c '…' > out 2>&1 &`. The tool call's shell exited at
   once, and the job was **already reparented to init** (`ppid 1`, own session)
-  1.4 s later — before the run even ended. It survived VK's group kill. It was
+  1.4 s later — before the run even ended. It survived LR's group kill. It was
   a descendant of the agent for well under a second, so a tracker that relies
   on ancestry and polls every 5 s never sees it. The same applies to any agent
-  that backgrounds with `&`/`nohup` inside an ordinary shell call. VK now finds
+  that backgrounds with `&`/`nohup` inside an ordinary shell call. LR now finds
   such jobs by the execution id in their environment (see the tracker below);
   the probe confirms OpenCode's daemonized job is listed after the run ends.
 
 ### Other CLIs (from documentation and issue trackers, not measured)
 
-VK ends these runs at the agent's own end-of-turn signal, so background work
+LR ends these runs at the agent's own end-of-turn signal, so background work
 cannot keep a card open today.
 
-| CLI | Background shells | Wakes the agent when one finishes? | Where VK ends the run |
+| CLI | Background shells | Wakes the agent when one finishes? | Where LR ends the run |
 |---|---|---|---|
 | Codex | yes ("background terminals", `unified_exec`) | no — the model polls | kills the process at `task_complete` |
 | OpenCode 2.x | yes (`background: true`) | yes | `session.idle`, then kills the server |
@@ -181,7 +181,7 @@ relying on a row.
 `crates/utils/src/background_processes.rs` reads the OS process table (`ps`,
 plus `getsid()` for session ids) every 5 s and remembers every process that
 **left a coding agent's process group** — the agents above start their tool
-calls in sessions of their own, which is exactly what VK's Stop can't reach —
+calls in sessions of their own, which is exactly what LR's Stop can't reach —
 plus all of their children. It keeps following them after the agent exits and
 is reparented away. Processes are identified by pid *and* start time, so a
 recycled pid is never mistaken for a tracked one.
@@ -215,7 +215,7 @@ recycled pid is never mistaken for a tracked one.
   hours ago stands out; expanded, every job shows its own, next to the full
   command, wrapped rather than truncated.
 - Its Stop sends SIGTERM, then SIGKILL to whatever is left after 30 s.
-  Tracking is in memory: a VK restart forgets processes from earlier runs.
+  Tracking is in memory: a LR restart forgets processes from earlier runs.
   Unix only.
 
 An ignored test runs the real Cursor CLI against the tracker:
@@ -262,9 +262,9 @@ others through `stdout_lines_with_inline_stderr`.
   process statuses arrive on separate websockets; UI derived from both must
   redraw when either changes.
 
-## Appendix: measuring an agent CLI the way VK runs it
+## Appendix: measuring an agent CLI the way LR runs it
 
-A nested agent CLI usually can't authenticate from inside a VK agent session;
+A nested agent CLI usually can't authenticate from inside a LR agent session;
 run this from a normal terminal, in a scratch git repo, on a real disk. It
 starts the CLI in its own process group (as `command_group::group_spawn` does),
 writes the prompt to stdin, timestamps every stdout line, and snapshots the
@@ -299,7 +299,7 @@ for at in map(float, snaps.split(",")):
 while p.poll() is None and time.time() - t0 < limit:
     time.sleep(0.2)
 if p.poll() is None:
-    os.killpg(p.pid, 9)  # hard limit; to mimic VK's Stop, send SIGINT, SIGTERM, SIGKILL 2 s apart
+    os.killpg(p.pid, 9)  # hard limit; to mimic LR's Stop, send SIGINT, SIGTERM, SIGKILL 2 s apart
 log.write(f"{time.time() - t0:7.1f}\tEXIT\t{p.poll()}\n")
 ```
 

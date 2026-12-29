@@ -6,7 +6,7 @@ import {
   render,
   screen,
 } from '@testing-library/react';
-import { BaseCodingAgent, DEFAULT_VK_SYSTEM_PROMPT } from 'shared/types';
+import { BaseCodingAgent, DEFAULT_LR_SYSTEM_PROMPT } from 'shared/types';
 import type { Config } from 'shared/types';
 import { AgentInstructionsCard } from './AgentInstructionsCard';
 
@@ -26,9 +26,9 @@ vi.mock('@/components/ConfigProvider', () => ({
   useUserSystem: () => system,
 }));
 
-const vkPrompt = () =>
+const lrPrompt = () =>
   screen.getByLabelText(
-    'settings.prompts.vkSystemPrompt.label'
+    'settings.prompts.lrSystemPrompt.label'
   ) as HTMLTextAreaElement;
 const agentPrompt = (agent: string) =>
   screen.getByLabelText(
@@ -51,18 +51,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('AgentInstructionsCard', () => {
-  it('shows the built-in default when no VK prompt is saved', () => {
+  it('shows the built-in default when no LR prompt is saved', () => {
     render(<AgentInstructionsCard />);
 
-    expect(vkPrompt().value).toBe(DEFAULT_VK_SYSTEM_PROMPT);
+    expect(lrPrompt().value).toBe(DEFAULT_LR_SYSTEM_PROMPT);
     expect(screen.queryByText('settings.prompts.modified')).toBeNull();
     expect(saveButton().disabled).toBe(true);
   });
 
-  it('saves an edited VK prompt', async () => {
+  it('saves an edited LR prompt', async () => {
     render(<AgentInstructionsCard />);
 
-    fireEvent.change(vkPrompt(), { target: { value: 'Mine' } });
+    fireEvent.change(lrPrompt(), { target: { value: 'Mine' } });
     expect(screen.queryByText('settings.prompts.modified')).not.toBeNull();
     await save();
 
@@ -72,7 +72,7 @@ describe('AgentInstructionsCard', () => {
     });
   });
 
-  it('saves a reset VK prompt as unset, so it follows the default', async () => {
+  it('saves a reset LR prompt as unset, so it follows the default', async () => {
     system.config = { ...system.config, vk_system_prompt: 'Old edit' };
     render(<AgentInstructionsCard />);
 

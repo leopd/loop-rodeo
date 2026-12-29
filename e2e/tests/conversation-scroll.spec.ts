@@ -5,15 +5,15 @@
  */
 import { test, expect } from '../support/fixtures';
 import type { Locator, Page } from '@playwright/test';
-import type { Project, VkServer } from '../support/server';
+import type { Project, LrServer } from '../support/server';
 
-async function longConversation(vk: VkServer, project: Project, TURNS: number) {
-  const task = await vk.createTask(project.id, 'Turn 1');
-  const attempt = await vk.startAttempt(project, task.id);
-  await vk.waitForIdle(project.id, task.id);
+async function longConversation(lr: LrServer, project: Project, TURNS: number) {
+  const task = await lr.createTask(project.id, 'Turn 1');
+  const attempt = await lr.startAttempt(project, task.id);
+  await lr.waitForIdle(project.id, task.id);
   for (let i = 2; i <= TURNS; i++) {
-    await vk.followUp(attempt.id, `Turn ${i}`);
-    await vk.waitForIdle(project.id, task.id);
+    await lr.followUp(attempt.id, `Turn ${i}`);
+    await lr.waitForIdle(project.id, task.id);
   }
   return { task, attempt };
 }
@@ -48,11 +48,11 @@ async function scrollToEnd(page: Page, list: Locator) {
   }
 }
 
-async function openExpanded(page: Page, vk: VkServer, TURNS = 8) {
-  const project = await vk.createProject('scroll');
-  const { task, attempt } = await longConversation(vk, project, TURNS);
+async function openExpanded(page: Page, lr: LrServer, TURNS = 8) {
+  const project = await lr.createProject('scroll');
+  const { task, attempt } = await longConversation(lr, project, TURNS);
   await page.goto(
-    `${vk.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
+    `${lr.url}/local-projects/${project.id}/tasks/${task.id}/attempts/${attempt.id}`
   );
   await expect(page.getByText(`Original prompt: Turn ${TURNS}`)).toBeVisible();
   await page.getByRole('button', { name: 'Expand all responses' }).click();
@@ -68,18 +68,18 @@ async function openExpanded(page: Page, vk: VkServer, TURNS = 8) {
 test.describe('with a slowly streaming agent', () => {
   // Each reply line arrives 0.3s apart, so the reply grows while we watch
   // instead of landing in one burst.
-  test.use({ vkEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '0.3' } });
+  test.use({ lrEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '0.3' } });
   test.setTimeout(120_000);
 
   test('stays pinned to the bottom as new output streams in', async ({
     page,
-    vk,
+    lr,
   }) => {
-    const { attempt, list } = await openExpanded(page, vk, 4);
+    const { attempt, list } = await openExpanded(page, lr, 4);
     await scrollToEnd(page, list);
     expect(await distanceFromBottom(list)).toBeLessThan(5);
 
-    await vk.followUp(attempt.id, 'One more turn');
+    await lr.followUp(attempt.id, 'One more turn');
     // Sample while the reply streams in. Following is animated ('smooth')
     // and a row that grows in place doesn't re-trigger it, so the view may
     // briefly trail the end; it must never fall far behind, and must end up
@@ -106,9 +106,9 @@ test.describe('with a slowly streaming agent', () => {
 
 test('does not move what you are reading when output arrives below', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const { project, task, attempt, list } = await openExpanded(page, vk);
+  const { project, task, attempt, list } = await openExpanded(page, lr);
   // Read somewhere in the middle.
   await list.evaluate((e) => (e.scrollTop = e.scrollHeight / 3));
   await settle(page);
@@ -117,8 +117,8 @@ test('does not move what you are reading when output arrives below', async ({
   const before = (await anchor.boundingBox())!.y;
   const topBefore = (await metrics(list)).top;
 
-  await vk.followUp(attempt.id, 'Arrives below');
-  await vk.waitForIdle(project.id, task.id);
+  await lr.followUp(attempt.id, 'Arrives below');
+  await lr.waitForIdle(project.id, task.id);
   await settle(page);
 
   expect(Math.abs((await anchor.boundingBox())!.y - before)).toBeLessThan(3);
@@ -130,9 +130,9 @@ test('does not move what you are reading when output arrives below', async ({
 // hold-item check, and disabling any one of them alone still passes.
 test('collapsing a turn keeps its header where it was', async ({
   page,
-  vk,
+  lr,
 }) => {
-  const { list } = await openExpanded(page, vk);
+  const { list } = await openExpanded(page, lr);
   await list.evaluate((e) => (e.scrollTop = e.scrollHeight / 3));
   await settle(page);
 

@@ -53,7 +53,7 @@ struct FakeGh {
 impl FakeGh {
     fn new() -> Self {
         let dir = tempfile::Builder::new()
-            .prefix("vk-fake-gh-")
+            .prefix("lr-fake-gh-")
             .tempdir_in(if Path::new("/var/tmp").is_dir() {
                 PathBuf::from("/var/tmp")
             } else {

@@ -546,7 +546,7 @@ mod tests {
     /// another connection — against a write whose commit is held up, as a
     /// slow journal sync holds it up in the live server.
     async fn read_back_from_hook(wait: bool) -> String {
-        let path = std::env::temp_dir().join(format!("vk-hook-{}.sqlite", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("lr-hook-{}.sqlite", Uuid::new_v4()));
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(true)

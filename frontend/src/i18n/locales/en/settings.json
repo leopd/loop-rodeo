@@ -208,14 +208,6 @@
           "enterLabel": "Enter (Shift+Enter for new line)"
         }
       },
-      "privacy": {
-        "title": "Privacy",
-        "description": "Help improve Loop Rodeo by sharing anonymous usage data.",
-        "telemetry": {
-          "label": "Enable Telemetry",
-          "helper": "Enables anonymous usage events tracking to help improve the application. No prompts or project information are collected."
-        }
-      },
       "taskTemplates": {
         "title": "Tags",
         "description": "Create reusable text snippets that can be inserted into task descriptions using @tag_name."
@@ -514,7 +506,7 @@
         "discard": "Discard",
         "save": "Save Instructions"
       },
-      "vkSystemPrompt": {
+      "lrSystemPrompt": {
         "label": "Loop Rodeo system prompt",
         "helper": "Given to every agent on every project. The default describes Loop Rodeo's own tools; once you edit it you keep your text and no longer receive changes to the default. Leave it empty to give agents no Loop Rodeo instructions."
       },

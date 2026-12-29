@@ -19,7 +19,6 @@ import type { LayoutMode } from '../layout/TasksLayout';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('posthog-js/react', () => ({ usePostHog: () => undefined }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/contexts/ProjectContext', () => ({
   useProject: () => ({ projectId: 'project-1' }),

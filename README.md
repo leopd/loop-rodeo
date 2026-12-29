@@ -25,7 +25,7 @@ worktree. From the board you can:
 - Follow each agent's conversation and answer it when it needs you
 - Review the diff, rebase, and start a dev server for each task
 - Manage agent MCP configuration in one place
-- Open projects in your editor over SSH when VK runs on a remote machine
+- Open projects in your editor over SSH when LR runs on a remote machine
 
 ## What's different in this fork
 
@@ -87,14 +87,14 @@ make release-server  # build and run on http://localhost:3333
 ```
 
 `make release-server` rebuilds only what changed, and also builds the
-`mcp_task_server` binary that agents use to talk to VK. Without that binary
+`mcp_task_server` binary that agents use to talk to LR. Without that binary
 next to the server, agents fall back to the published upstream package, which
 lacks this fork's MCP tools. Set the port with `make release-server PORT=4000`.
 
 Note that `release-server` disables automatic worktree cleanup
 (`DISABLE_WORKTREE_CLEANUP=1`), and listens on `127.0.0.1` only. The API has
 no authentication, and it includes a terminal, so anyone who can reach the port
-can run commands as you. To use VK from another machine, prefer an SSH tunnel
+can run commands as you. To use LR from another machine, prefer an SSH tunnel
 (`ssh -L 3333:localhost:3333 <host>`) or `tailscale serve` pointed at
 `http://127.0.0.1:3333` over listening on the network. If you do want that,
 `make release-server HOST=0.0.0.0`.
@@ -149,12 +149,10 @@ pnpm build
 
 ### Environment variables
 
-The following environment variables can be configured at build time or runtime:
+The following environment variables are read when the application starts:
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `POSTHOG_API_KEY` | Build-time | Empty | PostHog analytics API key (analytics are disabled if empty) |
-| `POSTHOG_API_ENDPOINT` | Build-time | Empty | PostHog analytics endpoint (analytics are disabled if empty) |
 | `PORT` | Runtime | Auto-assign | **Production**: Server port. **Dev**: Frontend port (backend uses PORT+1) |
 | `BACKEND_PORT` | Runtime | `0` (auto-assign) | Backend server port (dev mode only, overrides PORT+1) |
 | `FRONTEND_PORT` | Runtime | `3000` | Frontend dev server port (dev mode only, overrides PORT) |
@@ -162,11 +160,10 @@ The following environment variables can be configured at build time or runtime:
 | `MCP_HOST` | Runtime | Value of `HOST` | MCP server connection host (use `127.0.0.1` when `HOST=0.0.0.0` on Windows) |
 | `MCP_PORT` | Runtime | Value of `BACKEND_PORT` | MCP server connection port |
 | `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup |
-| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://vk.example.com`). Their host names are also accepted in the `Host` header; see below |
+| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://lr.example.com`). Their host names are also accepted in the `Host` header; see below |
 
-**Build-time variables** must be set when running `pnpm run build`. **Runtime
-variables** are read when the application starts. Analytics are off unless you
-build with the PostHog variables set.
+Loop Rodeo has no analytics or telemetry, and the UI's fonts are bundled, so
+the app itself contacts no third-party services.
 
 ### Self-hosting behind a reverse proxy or custom domain
 
@@ -185,10 +182,10 @@ Otherwise API requests fail with a 403 whose body names the rejected host.
 
 ```bash
 # Single origin
-VK_ALLOWED_ORIGINS=https://vk.example.com
+VK_ALLOWED_ORIGINS=https://lr.example.com
 
 # Multiple origins (comma-separated)
-VK_ALLOWED_ORIGINS=https://vk.example.com,https://vk-staging.example.com
+VK_ALLOWED_ORIGINS=https://lr.example.com,https://lr-staging.example.com
 ```
 
 ### Remote deployment

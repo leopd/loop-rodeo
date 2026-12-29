@@ -8,7 +8,7 @@ async fn config_round_trips_and_is_saved_to_disk() {
     let info: Value = server.get("/info").await;
     let mut config = info["config"].clone();
     assert_eq!(
-        config["analytics_enabled"], false,
+        config["notifications"]["sound_enabled"], false,
         "test template not applied"
     );
 
@@ -94,7 +94,7 @@ async fn sounds_are_served_as_wav() {
     assert!(resp.status().is_client_error(), "{}", resp.status());
 }
 
-/// `~/.claude.json` is also Claude Code's own settings file: VK must edit
+/// `~/.claude.json` is also Claude Code's own settings file: LR must edit
 /// only the `mcpServers` key in it.
 #[tokio::test]
 async fn mcp_servers_are_written_into_the_agents_own_config_file() {

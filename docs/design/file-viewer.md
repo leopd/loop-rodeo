@@ -1,6 +1,6 @@
 # Viewing worktree files in the browser
 
-Agents write Markdown write-ups, HTML reports, charts. VK can open any file
+Agents write Markdown write-ups, HTML reports, charts. LR can open any file
 in an attempt's worktree in a new browser tab, from the same server and port
 as the UI, with Markdown rendered. There is deliberately no source browser:
 you get to a file in one of three ways.
@@ -45,7 +45,7 @@ All under `/api/task-attempts/{id}/`, in
 
 ## Security: same origin, sandboxed
 
-Pages are served from the VK origin, and the VK API has no auth
+Pages are served from the LR origin, and the LR API has no auth
 (`docs/design/mcp-auth.md`). An agent-written page with scripts must not be
 able to call it. Every response except PDFs carries
 
@@ -72,7 +72,7 @@ Consequences for pages:
 
 Allowing `Origin: null` on the file routes would fix the CORS cases, but any
 sandboxed iframe on any website also sends `Origin: null`. It could then read
-worktree files from a VK on localhost. A separate port or origin for the file
+worktree files from a LR on localhost. A separate port or origin for the file
 server would fix that properly; it wasn't worth it for v1.
 
 The API test `crates/server/tests/api/files.rs` checks the sandbox header and
@@ -80,9 +80,9 @@ that the API refuses `Origin: null`. If either changes, revisit this section.
 
 ## Agent instructions
 
-The default VK system prompt (`DEFAULT_VK_SYSTEM_PROMPT` in
+The default LR system prompt (`DEFAULT_LR_SYSTEM_PROMPT` in
 `crates/services/src/services/agent_prompt.rs`) tells agents to link files
-by path. Users who have edited their VK system prompt keep their own text and
+by path. Users who have edited their LR system prompt keep their own text and
 don't get this line (see `docs/design/agent-prompts.md`).
 
 ## Frontend

@@ -64,16 +64,6 @@ pub async fn schedule_follow_up(
     .await?;
     ScheduledFollowUp::notify_task(pool, session.id).await?;
 
-    deployment
-        .track_if_analytics_allowed(
-            "follow_up_scheduled",
-            serde_json::json!({
-                "session_id": session.id.to_string(),
-                "workspace_id": session.workspace_id.to_string(),
-            }),
-        )
-        .await;
-
     Ok(ResponseJson(ApiResponse::success(Some(scheduled))))
 }
 
@@ -85,15 +75,6 @@ pub async fn cancel_scheduled_follow_up(
     let pool = &deployment.db().pool;
     if ScheduledFollowUp::delete(pool, session.id).await? {
         ScheduledFollowUp::notify_task(pool, session.id).await?;
-        deployment
-            .track_if_analytics_allowed(
-                "follow_up_schedule_cancelled",
-                serde_json::json!({
-                    "session_id": session.id.to_string(),
-                    "workspace_id": session.workspace_id.to_string(),
-                }),
-            )
-            .await;
     }
     Ok(ResponseJson(ApiResponse::success(None)))
 }

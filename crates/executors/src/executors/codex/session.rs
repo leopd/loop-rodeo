@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn finds_a_rollout_file_by_session_id_in_nested_dirs() {
-        let root = std::env::temp_dir().join(format!("vk-codex-sessions-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("lr-codex-sessions-{}", std::process::id()));
         let day = root.join("2026/12/25");
         std::fs::create_dir_all(&day).unwrap();
         let id = "01a2aeed-fcae-7d70-9701-384da4ff6b84";

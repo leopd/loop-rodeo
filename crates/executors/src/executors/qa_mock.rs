@@ -282,6 +282,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             },
             session_id: Some(session_id.clone()),
             uuid: Some("uuid-qa-1".to_string()),
+            error: None,
         },
         // 3. Read tool use
         ClaudeJson::Assistant {
@@ -300,6 +301,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             },
             session_id: Some(session_id.clone()),
             uuid: Some("uuid-qa-2".to_string()),
+            error: None,
         },
         // 4. Read tool result
         ClaudeJson::User {
@@ -340,6 +342,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             },
             session_id: Some(session_id.clone()),
             uuid: Some("uuid-qa-4".to_string()),
+            error: None,
         },
         // 6. Write tool result
         ClaudeJson::User {
@@ -378,6 +381,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             },
             session_id: Some(session_id.clone()),
             uuid: Some("uuid-qa-6".to_string()),
+            error: None,
         },
         // 8. Bash tool result
         ClaudeJson::User {
@@ -415,6 +419,7 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             },
             session_id: Some(session_id.clone()),
             uuid: Some("uuid-qa-8".to_string()),
+            error: None,
         },
         // 10. Result success
         ClaudeJson::Result {
@@ -422,11 +427,11 @@ fn generate_mock_logs(prompt: &str) -> Vec<String> {
             is_error: Some(false),
             duration_ms: Some(10000),
             result: None,
-            error: None,
             num_turns: Some(3),
             session_id: Some(session_id.clone()),
             model_usage: None,
             usage: None,
+            error: None,
         },
     ];
 

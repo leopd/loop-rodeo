@@ -5,9 +5,9 @@ import { test, expect } from '../support/fixtures';
 // visible regression while migrating from Tailwind 3.
 test('classic UI styles keep their Tailwind 3 behaviour', async ({
   page,
-  vk,
+  lr,
 }) => {
-  await page.goto(`${vk.url}/settings/general`);
+  await page.goto(`${lr.url}/settings/general`);
   await expect(page.getByText('Theme').first()).toBeVisible();
 
   const facts = await page.evaluate(() => {

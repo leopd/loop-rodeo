@@ -96,7 +96,7 @@ release-server: check-system-deps
 
 # Build the MCP server binary alongside the main one.
 #
-# This is not optional for agents to be able to ask questions. VK points each
+# This is not optional for agents to be able to ask questions. LR points each
 # agent's MCP config at an MCP binary sitting *next to* the running executable,
 # and only falls back to `npx -y vibe-kanban@latest --mcp` when there is no
 # sibling. Without this, a local build silently hands agents the *published*

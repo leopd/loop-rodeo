@@ -1,9 +1,9 @@
-//! Processes a coding agent started that VK can't otherwise see or stop.
+//! Processes a coding agent started that LR can't otherwise see or stop.
 //!
 //! Agents run their tool commands in a session of their own, which takes them
 //! out of the agent's process group. Killing that group — what Stop and the end
 //! of a run do — leaves them running, and once the agent is gone they are
-//! reparented away and nothing in VK knows they exist. A test run or a
+//! reparented away and nothing in LR knows they exist. A test run or a
 //! `until …; do sleep 5; done` loop can then outlive its task indefinitely.
 //!
 //! The tracker polls the OS process table, remembers every process that left
@@ -309,7 +309,7 @@ impl TrackerState {
 
     /// Claim a process the ancestry walk didn't, by the execution id it was
     /// started with: a job that has been adopted by init, or that was started
-    /// while VK wasn't looking. While the agent runs, anything in its process
+    /// while LR wasn't looking. While the agent runs, anything in its process
     /// group is the agent itself (it, its wrappers, its MCP servers), not a
     /// job; once it has exited, whatever is left in that group was left behind.
     fn classify_by_tag(
@@ -748,7 +748,7 @@ mod tests {
     fn claude_tree() -> Vec<ProcInfo> {
         vec![
             p(1, 0, 1, 1, "init"),
-            p(100, 1, 100, 100, "vk-server"),
+            p(100, 1, 100, 100, "lr-server"),
             p(200, 100, 200, 100, "npm exec claude-code"),
             p(201, 200, 200, 100, "sh -c claude"),
             p(202, 201, 200, 100, "claude -p"),
@@ -777,7 +777,7 @@ mod tests {
     fn cursor_tree() -> Vec<ProcInfo> {
         vec![
             p(1, 0, 1, 1, "init"),
-            p(100, 1, 100, 100, "vk-server"),
+            p(100, 1, 100, 100, "lr-server"),
             p(
                 200,
                 100,
@@ -882,14 +882,14 @@ mod tests {
 
     /// What OpenCode did when asked to background a job (measured): the tool
     /// call's shell ran `nohup … &` and exited, and the job was adopted by init
-    /// before VK's next poll — no longer a descendant of the agent at all.
+    /// before LR's next poll — no longer a descendant of the agent at all.
     #[test]
     fn a_job_adopted_by_init_is_found_by_its_execution_id() {
         let mut s = TrackerState::default();
         s.register_agent(EXEC, WS, 200);
         let tree = vec![
             p(1, 0, 1, 1, "init"),
-            p(100, 1, 100, 100, "vk-server"),
+            p(100, 1, 100, 100, "lr-server"),
             p(200, 100, 200, 100, "npm exec opencode-ai serve"),
             p(201, 200, 200, 100, "opencode serve"),
             p(202, 201, 200, 100, "mcp_task_server"),
@@ -1147,7 +1147,7 @@ mod tests {
         assert_eq!(found.len(), 1, "escaped sleep should be tracked");
         assert!(tracker.has_jobs(EXEC));
 
-        // Kill the agent the way VK does; the job survives it.
+        // Kill the agent the way LR does; the job survives it.
         agent.kill().await.unwrap();
         let _ = agent.wait().await;
         tracker.unregister_agent(&EXEC);
@@ -1176,7 +1176,7 @@ mod tests {
             .expect("spawn agent");
         let tracker = BackgroundProcessTracker::new();
         tracker.register_agent(exec, WS, agent.inner().id().unwrap() as i32);
-        // The agent is gone before VK ever looks.
+        // The agent is gone before LR ever looks.
         agent.wait().await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         tracker.scan().await;
@@ -1199,7 +1199,7 @@ mod tests {
         assert!(tracker.state.lock().unwrap().pids(WS).is_empty());
     }
 
-    /// Against the real Cursor CLI, run the way VK runs it. Needs
+    /// Against the real Cursor CLI, run the way LR runs it. Needs
     /// `cursor-agent` installed and signed in, and spends a small request:
     /// `cargo test -p utils --lib live_cursor -- --ignored --nocapture`
     #[cfg(unix)]
@@ -1209,7 +1209,7 @@ mod tests {
         use command_group::AsyncCommandGroup;
         use tokio::io::AsyncWriteExt;
 
-        let repo = std::env::temp_dir().join(format!("vk-live-cursor-{}", Uuid::new_v4()));
+        let repo = std::env::temp_dir().join(format!("lr-live-cursor-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&repo).unwrap();
         std::process::Command::new("git")
             .arg("init")

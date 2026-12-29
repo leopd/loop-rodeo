@@ -37,7 +37,7 @@ impl TestServer {
     /// Start with extra environment variables, e.g. a slower mock agent.
     pub async fn start_with(env: &[(&str, &str)]) -> Self {
         let dir = tempfile::Builder::new()
-            .prefix("vk-api-test-")
+            .prefix("lr-api-test-")
             .tempdir_in(sandbox_parent())
             .expect("tempdir");
         for sub in ["assets", "tmp", "cache", "home", "repos"] {
@@ -45,7 +45,7 @@ impl TestServer {
         }
         std::fs::write(
             dir.path().join("home/.gitconfig"),
-            "[user]\n\tname = VK Test\n\temail = vk-test@example.com\n[init]\n\tdefaultBranch = main\n",
+            "[user]\n\tname = LR Test\n\temail = lr-test@example.com\n[init]\n\tdefaultBranch = main\n",
         )
         .unwrap();
         std::fs::write(dir.path().join("assets/config.json"), config_template()).unwrap();
@@ -242,10 +242,10 @@ fn spawn_server(root: &Path, extra_env: &[(&str, &str)]) -> (Child, u16) {
         .stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
-    // When this test itself runs under a VK agent, these identify *that*
+    // When this test itself runs under a LR agent, these identify *that*
     // agent's task; the server under test must not inherit them.
     for (key, _) in std::env::vars() {
-        if key.starts_with("VK_")
+        if key.starts_with("LR_")
             && !matches!(
                 key.as_str(),
                 "VK_ASSET_DIR" | "VK_TEMP_DIR" | "VK_CACHE_DIR" | "VK_QA_MOCK_LINE_DELAY_SECS"
@@ -290,8 +290,8 @@ fn parse_port(log: &str) -> Option<u16> {
 
 /// The config every test server starts with: the server's own defaults (so
 /// this never goes stale when fields are added), with onboarding done and
-/// anything that reaches outside the sandbox — analytics, desktop
-/// notifications, sounds — switched off. Produced once per test binary by
+/// anything that reaches outside the sandbox — desktop notifications,
+/// sounds — switched off. Produced once per test binary by
 /// letting a throwaway server write its default config.
 fn config_template() -> &'static str {
     static TEMPLATE: OnceLock<String> = OnceLock::new();
@@ -308,7 +308,6 @@ fn config_template() -> &'static str {
         let mut config: Value = serde_json::from_str(&raw).unwrap();
         config["disclaimer_acknowledged"] = json!(true);
         config["onboarding_acknowledged"] = json!(true);
-        config["analytics_enabled"] = json!(false);
         config["notifications"]["sound_enabled"] = json!(false);
         config["notifications"]["push_enabled"] = json!(false);
         serde_json::to_string_pretty(&config).unwrap()
@@ -520,7 +519,7 @@ impl McpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         for (key, _) in std::env::vars() {
-            if key.starts_with("VK_") {
+            if key.starts_with("LR_") {
                 cmd.env_remove(key);
             }
         }
@@ -548,7 +547,7 @@ impl McpClient {
             json!({
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
-                "clientInfo": { "name": "vk-api-test", "version": "0" },
+                "clientInfo": { "name": "lr-api-test", "version": "0" },
             }),
         );
         let init = init.expect("initialize failed");

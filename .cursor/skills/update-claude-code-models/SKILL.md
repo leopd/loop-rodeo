@@ -9,11 +9,11 @@ This skill documents how to update vibe-kanban's Claude Code executor to support
 
 ## Read this first: models are discovered at runtime
 
-**You usually do not need to add a model preset by hand.** At startup VK asks the
+**You usually do not need to add a model preset by hand.** At startup LR asks the
 pinned CLI for its selectable catalogue via a `list_models` control request
 (`ClaudeCode::discover_models` in `crates/executors/src/executors/claude.rs`) and
 synthesizes profile variants from the answer. This works for OAuth subscribers and API
-key users alike, so a newly released model appears on the next VK launch with no code
+key users alike, so a newly released model appears on the next LR launch with no code
 change. See `docs/design/runtime-model-discovery.md`.
 
 What that leaves for this skill:
@@ -44,7 +44,7 @@ both catalogues just say "Opus". The fixture pair `CLAUDE_LIST_MODELS_2_1_219` /
 preserved.
 
 The `disabled` / `cc-update-required-*` flag is a **weaker** signal than it looks.
-VK drops those entries and logs:
+LR drops those entries and logs:
 
 ```
 Claude Code reports 1 model(s) requiring a newer CLI than the pinned one: Fable 5.1 (disabled)
@@ -64,7 +64,7 @@ cargo test -p executors --lib claude::tests::live -- --ignored --nocapture
 Run it before and after a pin bump — it is also the regression check that the
 control-channel response shape hasn't moved.
 
-## How Claude Code Models Work in VK
+## How Claude Code Models Work in LR
 
 The Claude Code CLI version is **pinned** in `crates/executors/src/executors/claude.rs` in the `base_command()` function:
 
@@ -78,7 +78,7 @@ fn base_command(claude_code_router: bool) -> &'static str {
 }
 ```
 
-VK invokes this CLI in headless mode (`-p`) and passes the model via `--model`.
+LR invokes this CLI in headless mode (`-p`) and passes the model via `--model`.
 
 ### Pin a known-good CLI version; pass full model IDs
 
@@ -176,7 +176,7 @@ Pin the **`stable`** tag's version, not `latest`. Edit `base_command()` in
    with a doc comment listing what moved. The raw probe command is in
    `docs/design/runtime-model-discovery.md`. This is the only way to see an alias
    quietly changing targets.
-2. **Smoke-test VK's actual flag set**, not just `-p --model`. 92 versions is a lot
+2. **Smoke-test LR's actual flag set**, not just `-p --model`. 92 versions is a lot
    of flag drift, and a removed flag is a startup failure for every task:
    ```bash
    printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with exactly: OK"}]}}' \

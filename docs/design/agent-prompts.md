@@ -1,6 +1,6 @@
 # Agent instructions: prompt layers and how they reach the agent
 
-VK gives coding agents standing instructions on top of each task's prompt.
+LR gives coding agents standing instructions on top of each task's prompt.
 This note records how they are put together and delivered, and why.
 
 ## The layers
@@ -10,14 +10,14 @@ them apart. Later layers are more specific and win on conflicts.
 
 | Layer | Stored in | Edited in |
 |---|---|---|
-| VK system prompt | `Config::vk_system_prompt`. `None` means the built-in `DEFAULT_VK_SYSTEM_PROMPT`; `""` turns it off | Settings → Agents → Agent Instructions |
+| LR system prompt | `Config::vk_system_prompt`. `None` means the built-in `DEFAULT_LR_SYSTEM_PROMPT`; `""` turns it off | Settings → Agents → Agent Instructions |
 | Project prompt | `projects.agent_prompt` | Project settings |
 | Agent prompt | `Config::agent_prompts`, one per agent, shared by all of its variants | Settings → Agents → Agent Instructions |
 
 The task's own prompt (title + description) is not a layer: it stays the
 user message.
 
-The default VK system prompt describes VK's own tools, for example
+The default LR system prompt describes LR's own tools, for example
 `set_status_summary`. A user who edits it keeps their text and stops
 receiving changes to the default. The settings UI shows "Modified" with a
 reset. Text equal to the default is saved as `None` so it keeps following

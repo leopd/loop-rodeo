@@ -8,8 +8,8 @@ use super::CursorAgent;
 use crate::executors::{CodingAgent, ExecutorError, StandardCodingAgentExecutor};
 
 pub async fn ensure_mcp_server_trust(cursor: &CursorAgent, current_dir: &Path) {
-    // VK's own MCP server is registered centrally before spawn (see
-    // mcp_config::ensure_vk_server_registered); the pass below then approves it
+    // LR's own MCP server is registered centrally before spawn (see
+    // mcp_config::ensure_lr_server_registered); the pass below then approves it
     // along with everything else. An unapproved server is reported by
     // cursor-agent as "not loaded (needs approval)", which means the tool
     // silently does not exist and the agent quietly asks in prose instead.

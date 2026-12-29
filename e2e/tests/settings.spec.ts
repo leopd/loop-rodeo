@@ -4,8 +4,8 @@ import { test, expect } from '../support/fixtures';
 // keep resolving to /settings/<section> from any section, not to
 // /settings/<current>/<section> (react-router 7 changed how relative links
 // resolve inside splat routes).
-test('the settings sidebar moves between sections', async ({ page, vk }) => {
-  await page.goto(`${vk.url}/settings`);
+test('the settings sidebar moves between sections', async ({ page, lr }) => {
+  await page.goto(`${lr.url}/settings`);
   await expect(page).toHaveURL(/\/settings\/general$/);
 
   const nav = page.getByRole('navigation');

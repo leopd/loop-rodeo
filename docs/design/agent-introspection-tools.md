@@ -7,9 +7,9 @@ plus thin REST endpoints in `crates/server/src/routes` where one is missing.
 
 ## Problem
 
-An agent running inside a VK workspace can see its own worktree, but not the
-VK state around it: which branch VK compares it against, what the user sees in
-the diff panel, whether VK thinks it has conflicts. When that state is wrong
+An agent running inside a LR workspace can see its own worktree, but not the
+LR state around it: which branch LR compares it against, what the user sees in
+the diff panel, whether LR thinks it has conflicts. When that state is wrong
 (e.g. the card targets `main` but the work belongs on `release-2`), the agent
 has to ask the user to fix it in the UI.
 
@@ -22,10 +22,10 @@ has to ask the user to fix it in the UI.
 - **`repo` is optional.** It accepts a repo name or ID, and may be omitted when
   the workspace has a single repo.
 - **Wrap the existing API**, don't reimplement it. The MCP server is an HTTP
-  client of the VK backend, the same one the UI uses, so the UI picks up
+  client of the LR backend, the same one the UI uses, so the UI picks up
   agent-made changes the same way it picks up its own.
 - **Don't duplicate the CLI.** Agents already commit, push, rebase and open PRs
-  with `git`/`gh`. Tools exist for state that only VK holds.
+  with `git`/`gh`. Tools exist for state that only LR holds.
 - Scoping is a guardrail, not a security boundary: the backend API is
   unauthenticated on localhost.
 

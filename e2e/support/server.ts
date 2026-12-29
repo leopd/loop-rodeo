@@ -3,7 +3,7 @@
  *
  * Every directory the server writes to (config + database, worktrees, cache,
  * $HOME) lives in a fresh temp dir. Variables inherited from the shell that
- * would point it somewhere real — BACKEND_PORT (under VK this is the user's
+ * would point it somewhere real — BACKEND_PORT (under LR this is the user's
  * live server), HOST, the desktop-notification D-Bus — are overridden.
  *
  * The binary is a `qa-mode` build copied to target/e2e/server by
@@ -77,7 +77,7 @@ function makeSandbox(prefix: string): string {
   }
   writeFileSync(
     path.join(root, 'home/.gitconfig'),
-    '[user]\n\tname = VK E2E\n\temail = vk-e2e@example.com\n[init]\n\tdefaultBranch = main\n'
+    '[user]\n\tname = LR E2E\n\temail = lr-e2e@example.com\n[init]\n\tdefaultBranch = main\n'
   );
   return root;
 }
@@ -128,11 +128,11 @@ async function stop(child: ChildProcess) {
 
 /**
  * The config every server starts with: the server's own defaults, with
- * onboarding done and analytics/notifications/sounds off. Written once by the
+ * onboarding done and notifications/sounds off. Written once by the
  * global setup.
  */
 export async function writeConfigTemplate() {
-  const root = makeSandbox('vk-e2e-template-');
+  const root = makeSandbox('lr-e2e-template-');
   try {
     const { child } = await launch(root);
     await stop(child);
@@ -141,7 +141,6 @@ export async function writeConfigTemplate() {
     );
     config.disclaimer_acknowledged = true;
     config.onboarding_acknowledged = true;
-    config.analytics_enabled = false;
     config.notifications.sound_enabled = false;
     config.notifications.push_enabled = false;
     // The task panel's feature showcase would cover the page on first open.
@@ -159,21 +158,21 @@ export interface Project {
   repoPath: string;
 }
 
-export class VkServer {
+export class LrServer {
   private constructor(
     readonly root: string,
     readonly url: string,
     private child: ChildProcess
   ) {}
 
-  static async start(extraEnv: Record<string, string> = {}): Promise<VkServer> {
-    const root = makeSandbox('vk-e2e-');
+  static async start(extraEnv: Record<string, string> = {}): Promise<LrServer> {
+    const root = makeSandbox('lr-e2e-');
     writeFileSync(
       path.join(root, 'assets/config.json'),
       readFileSync(CONFIG_TEMPLATE, 'utf8')
     );
     const { child, port } = await launch(root, extraEnv);
-    return new VkServer(root, `http://127.0.0.1:${port}`, child);
+    return new LrServer(root, `http://127.0.0.1:${port}`, child);
   }
 
   async dispose({ keep = false } = {}) {

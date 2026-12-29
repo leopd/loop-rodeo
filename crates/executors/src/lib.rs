@@ -8,3 +8,6 @@ pub mod mcp_config;
 pub mod model_discovery;
 pub mod profile;
 pub mod stdout_dup;
+
+#[cfg(test)]
+mod recording;

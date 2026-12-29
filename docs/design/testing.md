@@ -37,14 +37,14 @@ server is pointed into it with:
 - `VK_TEMP_DIR`: worktrees (`utils::path::get_vibe_kanban_temp_dir`)
 - `VK_CACHE_DIR`: image cache (`utils::cache_dir`)
 - `HOME` / `XDG_*`: anything an agent or git would read from home
-- `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under VK**, where the
+- `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under LR**, where the
   shell inherits `BACKEND_PORT` set to the user's live server port.
 - No `DBUS_SESSION_BUS_ADDRESS` / `DISPLAY`: otherwise a finished run pops a real
   desktop notification.
-- `VK_*` variables of the agent running the tests are removed.
+- `LR_*` variables of the agent running the tests are removed.
 
 The starting `config.json` is the server's own default (a throwaway server
-writes it once per run), with onboarding done and analytics, sounds and
+writes it once per run), with onboarding done and sounds and
 notifications off.
 
 ### Agents are always the mock
@@ -59,7 +59,7 @@ change is the new file and merges stay predictable.
 
 - `VK_QA_MOCK_LINE_DELAY_SECS` sets the gap between log lines (default 1 s).
   The harnesses set 0; a test that needs to watch output stream in sets it
-  higher (`test.use({ vkEnv: … })` in Playwright, `TestServer::start_with` in
+  higher (`test.use({ lrEnv: … })` in Playwright, `TestServer::start_with` in
   Rust).
 - A prompt containing `[qa-mock:ask]` makes the mock call the MCP server's
   `ask_user_question` tool first and then go quiet for
@@ -84,15 +84,56 @@ against it once exhausted its file descriptors and took the user's UI down (see
 the websocket fd leak notes). If you need real data, copy the database into a
 sandbox and point `VK_ASSET_DIR` at the copy.
 
+## Recorded agent sessions
+
+The mock above stands in for agents in the API and browser tests, so those
+never see what a real CLI prints. That is covered one layer down: real
+sessions recorded from the pinned CLIs and replayed through each executor's
+log normalizer.
+
+- `crates/executors/src/recording.rs` holds `#[ignore]`d recorders. Each one
+  runs a real agent through its LR executor (`spawn`, then `spawn_follow_up`)
+  on a throwaway git repo and writes the raw stdout lines to
+  `crates/executors/src/executors/<agent>/fixtures/*.jsonl`, with the repo
+  path replaced by `/tmp/wt` and the home directory by `/home/user`.
+- The replay tests sit next to each normalizer (`recorded(...)` in
+  `opencode/normalize_logs.rs`, `recorded_sessions` in `claude.rs`, and the
+  Codex ones in `codex/normalize_logs.rs`).
+- **Re-record whenever an agent's pinned version is bumped**, review the
+  fixture diff, and run
+  `cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture`
+  to see what the normalizer now makes of each one before updating the
+  expectations.
+
+```bash
+cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
+LR_RECORD_OPENCODE_MODEL=opencode/deepseek-v4.1-flash-free \
+  cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+```
+
+The recorders need the network and a logged-in CLI, and spend model requests
+(OpenCode's `opencode/*-free` models need no login). They are isolated from
+the machine's own agent setup so nothing can reach a running LR server:
+Claude runs with `--strict-mcp-config --setting-sources project`, OpenCode
+with an empty `XDG_CONFIG_HOME`. They also drop inherited `CLAUDE*`
+variables: a Claude Code started from inside another Claude Code session
+treats itself as that session's child and fails to log in on its own.
+
+Failures are worth keeping as fixtures too: an expired Claude login, an
+OpenCode provider over quota and one whose login can't be refreshed are
+recorded and tested. The first OpenCode recordings found three normalizer
+bugs that a hand-written fixture had hidden (streamed reasoning shown twice,
+an "unknown event" notice on every run, duplicated token counts).
+
 ## Browser tests
 
 `e2e/` is its own pnpm workspace package (Playwright 1.65.1, Chromium only).
 
-- `support/server.ts`: `VkServer` starts and stops the sandboxed server, and
+- `support/server.ts`: `LrServer` starts and stops the sandboxed server, and
   has API helpers (`createProject`, `createTask`, `startAttempt`, `followUp`,
   `waitForIdle`, `git`).
-- `support/fixtures.ts`: the `vk` fixture, one server per test; its log is
-  attached to the report when a test fails. `vkEnv` passes extra environment.
+- `support/fixtures.ts`: the `lr` fixture, one server per test; its log is
+  attached to the report when a test fails. `lrEnv` passes extra environment.
 - Two projects: `desktop` (1440×900) and `phone` (390×844, touch, mobile).
   `phone.spec.ts` runs only on `phone`. It is Chromium emulating a phone, not
   Safari, so the iOS keyboard notes in `phone-layout.md` still need a device.
@@ -173,7 +214,8 @@ on a low number.
   count; `target/coverage/summary.txt` has the totals line.
 
 Both leave out the dormant client of the deprecated hosted service (see
-CLAUDE.md): remote client, cloud migration, organizations, sign-in. The lists
+CLAUDE.md): remote client, cloud migration, organizations, sign-in, and the Rust side
+also leaves out the deprecated `review` CLI crate. The lists
 are in `frontend/vitest.config.ts` and `scripts/coverage.sh`.
 
 The frontend also leaves out files that sit outside `ui-new/` but are only

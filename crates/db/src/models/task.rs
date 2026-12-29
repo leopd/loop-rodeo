@@ -875,7 +875,7 @@ mod tests {
         // Apply every migration before the one that adds positions, insert
         // tasks the old way, then let the real migrator finish the job.
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        let earlier = std::env::temp_dir().join(format!("vk-migrations-{}", Uuid::new_v4()));
+        let earlier = std::env::temp_dir().join(format!("lr-migrations-{}", Uuid::new_v4()));
         std::fs::create_dir(&earlier).unwrap();
         for entry in std::fs::read_dir(&source).unwrap() {
             let entry = entry.unwrap();

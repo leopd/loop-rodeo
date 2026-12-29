@@ -1,14 +1,14 @@
 import { test as base, expect } from '@playwright/test';
-import { VkServer } from './server';
+import { LrServer } from './server';
 
 export const test = base.extend<{
-  vk: VkServer;
+  lr: LrServer;
   /** Extra environment for the server, e.g. a slower mock agent. */
-  vkEnv: Record<string, string>;
+  lrEnv: Record<string, string>;
 }>({
-  vkEnv: [{}, { option: true }],
-  vk: async ({ vkEnv }, use, testInfo) => {
-    const server = await VkServer.start(vkEnv);
+  lrEnv: [{}, { option: true }],
+  lr: async ({ lrEnv }, use, testInfo) => {
+    const server = await LrServer.start(lrEnv);
     await use(server);
     const failed = testInfo.status !== testInfo.expectedStatus;
     if (failed) {

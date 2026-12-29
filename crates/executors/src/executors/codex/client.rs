@@ -130,7 +130,7 @@ impl AppServerClient {
 
     /// Continue from a stored thread in a new thread of its own, and make that
     /// this session's thread. Forking keeps the earlier thread unchanged, so a
-    /// VK follow-up that goes back to an earlier run resumes from that run.
+    /// LR follow-up that goes back to an earlier run resumes from that run.
     pub async fn fork_thread(
         &self,
         thread_id: &str,
@@ -427,7 +427,7 @@ impl AppServerClient {
 
     async fn on_turn_completed(&self, completed: TurnCompletedNotification) -> NotificationOutcome {
         let status = completed.turn.status.unwrap_or(TurnStatus::Completed);
-        // A turn VK cancelled to pass on denial feedback: carry on with it.
+        // A turn LR cancelled to pass on denial feedback: carry on with it.
         if self.flush_pending_feedback().await {
             return NotificationOutcome::Continue;
         }
@@ -477,7 +477,7 @@ fn approval_decision(
     }
 }
 
-/// VK question cards for Codex's questions. VK attributes answers by header,
+/// LR question cards for Codex's questions. LR attributes answers by header,
 /// so headers are made unique.
 pub(crate) fn question_specs(questions: &[UserInputQuestion]) -> Vec<QuestionSpec> {
     let mut seen = std::collections::HashSet::new();
@@ -595,9 +595,9 @@ impl JsonRpcCallbacks for AppServerClient {
     }
 }
 
-/// A notification as it goes into VK's log. `thread/started` carries the whole
+/// A notification as it goes into LR's log. `thread/started` carries the whole
 /// thread, history included, which can be large enough to be truncated in the
-/// log, corrupting the line; VK needs none of it.
+/// log, corrupting the line; LR needs none of it.
 fn loggable<'a>(raw: &'a str, notification: &JSONRPCNotification) -> Cow<'a, str> {
     if notification.method != "thread/started" {
         return Cow::Borrowed(raw);
