@@ -37,7 +37,7 @@ Rules of thumb for agents working in this repo:
 `crates/remote` is the server for BloopAI's hosted, multi-user service
 (accounts, organizations, shared issues, GitHub App, billing, ElectricSQL sync),
 backed by Postgres. **It is deprecated and unmaintained in this fork.** We don't
-deploy it, and the local app only talks to it when `VK_SHARED_API_BASE` is set,
+deploy it, and the local app only talks to it when `LR_SHARED_API_BASE` is set,
 which our builds never do. It isn't part of the root Cargo workspace (it has its
 own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
 `vibe-kanban-private` repo.
@@ -57,7 +57,7 @@ own `Cargo.lock`), and with the `vk-billing` feature it needs BloopAI's private
   `frontend/src/lib/electric/` (TanStack DB), `frontend/src/components/dialogs/org/`,
   the Settings → Organizations page and the sign-in dialog (`OAuthDialog`).
   Some of it is still visible in the classic UI but does nothing without
-  `VK_SHARED_API_BASE`. Don't build new features on it.
+  `LR_SHARED_API_BASE`. Don't build new features on it.
 
 ## ⚠️ `crates/review` is deprecated and unmaintained
 
@@ -94,8 +94,8 @@ the executors' review actions), which is maintained.
   Read `docs/design/mcp-registration.md` before changing how agents are given
   the `vibe_kanban` MCP server (per-launch `--mcp-config` vs config-file entries).
   Read `docs/design/testing.md` before adding a test layer or touching the
-  API/browser test harnesses: it describes the sandbox (`VK_ASSET_DIR`,
-  `VK_TEMP_DIR`, `VK_CACHE_DIR`), why agents there are always the QA mock, and
+  API/browser test harnesses: it describes the sandbox (`LR_ASSET_DIR`,
+  `LR_TEMP_DIR`, `LR_CACHE_DIR`), why agents there are always the QA mock, and
   why none of it may connect to the live server.
   It also says how to re-record the real agent sessions the executor
   normalizer tests replay; do that whenever you bump an agent's pinned

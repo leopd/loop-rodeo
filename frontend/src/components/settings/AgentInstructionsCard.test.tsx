@@ -42,7 +42,7 @@ const save = () => act(async () => fireEvent.click(saveButton()));
 
 beforeEach(() => {
   system.config = {
-    vk_system_prompt: null,
+    lr_system_prompt: null,
     agent_prompts: {},
     executor_profile: { executor: BaseCodingAgent.CLAUDE_CODE, variant: null },
   };
@@ -67,13 +67,13 @@ describe('AgentInstructionsCard', () => {
     await save();
 
     expect(system.updateAndSaveConfig).toHaveBeenCalledWith({
-      vk_system_prompt: 'Mine',
+      lr_system_prompt: 'Mine',
       agent_prompts: {},
     });
   });
 
   it('saves a reset LR prompt as unset, so it follows the default', async () => {
-    system.config = { ...system.config, vk_system_prompt: 'Old edit' };
+    system.config = { ...system.config, lr_system_prompt: 'Old edit' };
     render(<AgentInstructionsCard />);
 
     fireEvent.click(
@@ -82,7 +82,7 @@ describe('AgentInstructionsCard', () => {
     await save();
 
     expect(system.updateAndSaveConfig).toHaveBeenCalledWith({
-      vk_system_prompt: null,
+      lr_system_prompt: null,
       agent_prompts: {},
     });
   });
@@ -101,7 +101,7 @@ describe('AgentInstructionsCard', () => {
     await save();
 
     expect(system.updateAndSaveConfig).toHaveBeenCalledWith({
-      vk_system_prompt: null,
+      lr_system_prompt: null,
       agent_prompts: { AMP: 'Amp rules', CLAUDE_CODE: 'Be brief' },
     });
   });

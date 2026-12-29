@@ -32,7 +32,7 @@ async fn data_stays_inside_the_sandbox() {
     server.project_with_repo("p", &[]).await;
     assert!(
         server.root().join("assets/db.sqlite").exists(),
-        "VK_ASSET_DIR was not honoured"
+        "LR_ASSET_DIR was not honoured"
     );
 }
 

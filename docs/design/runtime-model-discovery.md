@@ -54,7 +54,7 @@ request on a short-lived connection — no new transport, no output parsing.
 Verified live, unauthenticated (no `~/.codex/auth.json` on this machine):
 
 ```
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"vk","version":"0.0.1"}}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"lr","version":"0.0.1"}}}
 → {"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}
 ← {"id":2,"result":{"data":[{"id":"gpt-5.2-codex","displayName":"gpt-5.2-codex",
      "description":"Latest frontier agentic coding model.",

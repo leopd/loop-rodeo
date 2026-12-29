@@ -142,7 +142,7 @@ async fn agent_run_works_in_its_own_worktree_and_lands_in_review() {
 
     let workspace = attempt.workspace(&server).await;
     let branch = workspace["branch"].as_str().unwrap();
-    assert!(branch.starts_with("vk/"), "{branch}");
+    assert!(branch.starts_with("lr/"), "{branch}");
 
     // The agent's change was committed on the attempt branch, in the worktree,
     // and the user's checkout was left alone.
@@ -371,7 +371,7 @@ async fn conflicting_change_on_the_target_branch_blocks_the_merge() {
 #[tokio::test]
 async fn stopping_a_running_agent_ends_the_run() {
     // One second per log line: the run lasts ~10s unless stopped.
-    let server = TestServer::start_with(&[("VK_QA_MOCK_LINE_DELAY_SECS", "1")]).await;
+    let server = TestServer::start_with(&[("LR_QA_MOCK_LINE_DELAY_SECS", "1")]).await;
     let fx = server.project_with_repo("app", &[("README", "x\n")]).await;
     let attempt = Attempt::start(&server, &fx, "Long job").await;
 

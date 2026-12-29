@@ -988,7 +988,7 @@ impl LocalContainerService {
         let config = self.config.read().await;
         Ok(compose_system_prompt(
             PromptLayers {
-                vk_system_prompt: config.vk_system_prompt.as_deref(),
+                lr_system_prompt: config.lr_system_prompt.as_deref(),
                 project_prompt: project.agent_prompt.as_deref(),
                 agent_prompt: config.agent_prompts.get(&agent).map(String::as_str),
             },
@@ -1251,12 +1251,12 @@ impl ContainerService for LocalContainerService {
         )
         .with_system_prompt(system_prompt);
 
-        env.insert("VK_PROJECT_NAME", &project.name);
-        env.insert("VK_PROJECT_ID", project.id.to_string());
-        env.insert("VK_TASK_ID", task.id.to_string());
-        env.insert("VK_WORKSPACE_ID", workspace.id.to_string());
-        env.insert("VK_WORKSPACE_BRANCH", &workspace.branch);
-        env.insert("VK_SESSION_ID", execution_process.session_id.to_string());
+        env.insert("LR_PROJECT_NAME", &project.name);
+        env.insert("LR_PROJECT_ID", project.id.to_string());
+        env.insert("LR_TASK_ID", task.id.to_string());
+        env.insert("LR_WORKSPACE_ID", workspace.id.to_string());
+        env.insert("LR_WORKSPACE_BRANCH", &workspace.branch);
+        env.insert("LR_SESSION_ID", execution_process.session_id.to_string());
         // Lets the background-process tracker find what this execution's agent
         // started, even after it has been adopted by init.
         env.insert(EXECUTION_ID_ENV, execution_process.id.to_string());

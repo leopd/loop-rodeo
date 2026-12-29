@@ -687,7 +687,7 @@ mod tests {
         Workspace::create(
             pool,
             &CreateWorkspace {
-                branch: "vk/x".to_string(),
+                branch: "lr/x".to_string(),
                 agent_working_dir: None,
             },
             id,

@@ -139,7 +139,7 @@ and `turn/start`, answer server requests, and log every line; the fixtures were
 recorded that way. Use a cheap model (`gpt-6-luna`, effort `low`).
 
 **Through LR**, start a normal (not `qa-mode`) server in a sandbox like the API
-tests do (`VK_ASSET_DIR`, `VK_TEMP_DIR`, `VK_CACHE_DIR`, `HOME`,
+tests do (`LR_ASSET_DIR`, `LR_TEMP_DIR`, `LR_CACHE_DIR`, `HOME`,
 `BACKEND_PORT=0`), with `CODEX_HOME` pointing at the real `~/.codex` for the
 login, and a `profiles.json` in the sandbox assets with a cheap variant:
 

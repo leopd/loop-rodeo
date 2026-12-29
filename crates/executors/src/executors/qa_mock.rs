@@ -111,11 +111,11 @@ impl StandardCodingAgentExecutor for QaMockExecutor {
 
 /// Put in a prompt, makes the mock call the `vibe_kanban` MCP server's
 /// `ask_user_question` tool before doing anything else, then wait
-/// (`VK_QA_MOCK_ASK_PAUSE_SECS`, default 30) as if blocked on the answer.
+/// (`LR_QA_MOCK_ASK_PAUSE_SECS`, default 30) as if blocked on the answer.
 /// Lets tests drive the question round trip without a real agent.
 pub const ASK_DIRECTIVE: &str = "[qa-mock:ask]";
 const PAUSE_MARKER: &str = "__QA_MOCK_PAUSE__";
-pub const ASK_PAUSE_ENV: &str = "VK_QA_MOCK_ASK_PAUSE_SECS";
+pub const ASK_PAUSE_ENV: &str = "LR_QA_MOCK_ASK_PAUSE_SECS";
 
 fn ask_pause_secs() -> f64 {
     std::env::var(ASK_PAUSE_ENV)
@@ -158,9 +158,9 @@ fn ask_user_question_call(session_id: &str) -> String {
     .to_string()
 }
 
-/// Seconds between mock log lines; 1 unless `VK_QA_MOCK_LINE_DELAY_SECS` says
+/// Seconds between mock log lines; 1 unless `LR_QA_MOCK_LINE_DELAY_SECS` says
 /// otherwise. Automated tests set it to 0 so a run takes milliseconds.
-pub const LINE_DELAY_ENV: &str = "VK_QA_MOCK_LINE_DELAY_SECS";
+pub const LINE_DELAY_ENV: &str = "LR_QA_MOCK_LINE_DELAY_SECS";
 
 fn line_delay_secs() -> f64 {
     parse_line_delay(std::env::var(LINE_DELAY_ENV).ok().as_deref())

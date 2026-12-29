@@ -6,7 +6,7 @@ const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Overrides [`asset_dir`] (config, database, profiles). Tests and the
 /// end-to-end harness point it at a temporary directory so they never touch a
 /// real install.
-pub const ASSET_DIR_ENV: &str = "VK_ASSET_DIR";
+pub const ASSET_DIR_ENV: &str = "LR_ASSET_DIR";
 
 pub fn asset_dir() -> std::path::PathBuf {
     let path = if let Some(dir) = std::env::var_os(ASSET_DIR_ENV).filter(|d| !d.is_empty()) {

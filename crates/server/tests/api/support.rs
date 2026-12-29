@@ -220,15 +220,15 @@ fn spawn_server(root: &Path, extra_env: &[(&str, &str)]) -> (Child, u16) {
     let log = std::fs::File::create(&log_path).unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_server"));
     cmd.current_dir(root)
-        .env("VK_ASSET_DIR", root.join("assets"))
-        .env("VK_TEMP_DIR", root.join("tmp"))
-        .env("VK_CACHE_DIR", root.join("cache"))
+        .env("LR_ASSET_DIR", root.join("assets"))
+        .env("LR_TEMP_DIR", root.join("tmp"))
+        .env("LR_CACHE_DIR", root.join("cache"))
         .env("HOME", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home/.config"))
         .env("XDG_DATA_HOME", root.join("home/.local/share"))
         .env("BACKEND_PORT", "0")
         .env("HOST", "127.0.0.1")
-        .env("VK_QA_MOCK_LINE_DELAY_SECS", "0")
+        .env("LR_QA_MOCK_LINE_DELAY_SECS", "0")
         .env("RUST_LOG", "debug")
         .env_remove("PORT")
         // Would point agent config (MCP servers) or `gh` at the real ones.
@@ -248,7 +248,7 @@ fn spawn_server(root: &Path, extra_env: &[(&str, &str)]) -> (Child, u16) {
         if key.starts_with("LR_")
             && !matches!(
                 key.as_str(),
-                "VK_ASSET_DIR" | "VK_TEMP_DIR" | "VK_CACHE_DIR" | "VK_QA_MOCK_LINE_DELAY_SECS"
+                "LR_ASSET_DIR" | "LR_TEMP_DIR" | "LR_CACHE_DIR" | "LR_QA_MOCK_LINE_DELAY_SECS"
             )
         {
             cmd.env_remove(key);

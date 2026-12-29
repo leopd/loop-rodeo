@@ -125,7 +125,7 @@ const workspace = (
   id: 'ws-1',
   task_id: 'task-1',
   container_ref: '/tmp/wt',
-  branch: 'vk/branch',
+  branch: 'lr/branch',
   agent_working_dir: null,
   setup_completed_at: null,
   created_at: '2026-01-01T00:00:00Z',

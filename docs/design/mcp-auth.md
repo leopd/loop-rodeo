@@ -55,8 +55,8 @@ Consequences:
   description of its own task.
 
 LR already puts better identifiers in the agent's environment
-(`crates/local-deployment/src/container.rs`, `start_execution`): `VK_WORKSPACE_ID`,
-`VK_TASK_ID`, `VK_SESSION_ID`, `VK_EXECUTION_ID`. The MCP server ignores them.
+(`crates/local-deployment/src/container.rs`, `start_execution`): `LR_WORKSPACE_ID`,
+`LR_TASK_ID`, `LR_SESSION_ID`, `LR_EXECUTION_ID`. The MCP server ignores them.
 Whether each agent CLI passes its environment through to stdio MCP servers has
 **not been measured**; some CLIs (Codex, at least historically) start MCP
 servers with a filtered environment, which is a plausible reason cwd was used.
@@ -73,7 +73,7 @@ privilege boundary between an agent and the user to defend.
 What is worth doing, roughly in priority order:
 
 1. **Attribution, not authentication.** Have the MCP server send
-   `VK_EXECUTION_ID` (falling back to cwd when absent) so calls are tied to the
+   `LR_EXECUTION_ID` (falling back to cwd when absent) so calls are tied to the
    exact execution process. That fixes the "which process asked?" ambiguity,
    lets the UI/log say *which* task's agent created, edited or deleted a task,
    and costs nothing. Needs a per-CLI check that the env var survives.
@@ -102,7 +102,7 @@ What is worth doing, roughly in priority order:
      request, with or without `Origin` (`host_allowed`). Allowed: IP literals,
      `localhost`/`*.localhost`, the machine's hostname and `<hostname>.local`,
      `*.ts.net`/`*.trycloudflare.com` (their DNS is the tunnel provider's, so
-     cannot be rebound), and the hosts in `VK_ALLOWED_ORIGINS`. The static
+     cannot be rebound), and the hosts in `LR_ALLOWED_ORIGINS`. The static
      frontend is still served for any Host; it holds nothing secret.
    - A per-launch bearer token (written `0600` beside the port file, required
      on `/api`, injected into the frontend) would stop other local users and

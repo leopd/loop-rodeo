@@ -75,7 +75,7 @@ import { OpenFileDialog } from '@/components/dialogs/tasks/OpenFileDialog';
 
 const attempt = {
   id: 'attempt-1',
-  branch: 'vk/1234-fix',
+  branch: 'lr/1234-fix',
   session: { id: 'session-1' },
 } as WorkspaceWithSession;
 
@@ -302,7 +302,7 @@ describe('ActionsDropdown actions', () => {
     click('actionsMenu.editBranchName');
     expect(EditBranchNameDialog.show).toHaveBeenCalledWith({
       attemptId: 'attempt-1',
-      currentBranchName: 'vk/1234-fix',
+      currentBranchName: 'lr/1234-fix',
     });
   });
 
@@ -313,7 +313,7 @@ describe('ActionsDropdown actions', () => {
       mode: 'subtask',
       projectId: 'project-1',
       parentTaskAttemptId: 'attempt-1',
-      initialBaseBranch: 'vk/1234-fix',
+      initialBaseBranch: 'lr/1234-fix',
     });
   });
 

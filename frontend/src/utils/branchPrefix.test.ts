@@ -5,7 +5,7 @@ const err = (name: string) =>
   `settings.general.git.branchPrefix.errors.${name}`;
 
 describe('branchPrefixErrorKey', () => {
-  it.each(['', 'vk', 'leo', 'feature-x', 'a.b', 'v1_2'])(
+  it.each(['', 'lr', 'leo', 'feature-x', 'a.b', 'v1_2'])(
     'accepts %j',
     (prefix) => {
       expect(branchPrefixErrorKey(prefix)).toBeNull();
@@ -13,11 +13,11 @@ describe('branchPrefixErrorKey', () => {
   );
 
   it.each([
-    ['vk/', 'slash'],
+    ['lr/', 'slash'],
     ['a/b', 'slash'],
-    ['.vk', 'startsWithDot'],
-    ['vk.', 'endsWithDot'],
-    ['vk.lock', 'endsWithDot'],
+    ['.lr', 'startsWithDot'],
+    ['lr.', 'endsWithDot'],
+    ['lr.lock', 'endsWithDot'],
     ['a..b', 'invalidSequence'],
     ['a@{b', 'invalidSequence'],
     ['a b', 'invalidChars'],

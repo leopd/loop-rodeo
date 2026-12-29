@@ -125,19 +125,19 @@ async fn target_branch_and_branch_name_can_be_changed_by_the_agent() {
 
     let renamed = mcp.call(
         "rename_branch",
-        json!({ "new_branch_name": "vk/agent-renamed" }),
+        json!({ "new_branch_name": "lr/agent-renamed" }),
     );
-    assert_eq!(renamed["branch"], "vk/agent-renamed");
+    assert_eq!(renamed["branch"], "lr/agent-renamed");
     assert_eq!(
         attempt.workspace(&server).await["branch"],
-        "vk/agent-renamed"
+        "lr/agent-renamed"
     );
     let checkout = attempt.checkout(&server, &fx).await;
     assert_eq!(
         server
             .git(&checkout, &["rev-parse", "--abbrev-ref", "HEAD"])
             .trim(),
-        "vk/agent-renamed"
+        "lr/agent-renamed"
     );
 }
 
@@ -312,7 +312,7 @@ async fn an_agent_can_start_another_task() {
 /// UI, the user answers there, and the call returns the answer.
 #[tokio::test]
 async fn an_agent_question_is_answered_through_the_ui_and_returned_over_mcp() {
-    let server = TestServer::start_with(&[("VK_QA_MOCK_ASK_PAUSE_SECS", "30")]).await;
+    let server = TestServer::start_with(&[("LR_QA_MOCK_ASK_PAUSE_SECS", "30")]).await;
     let fx = server
         .project_with_repo("demo", &[("README", "hello\n")])
         .await;

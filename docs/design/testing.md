@@ -33,9 +33,9 @@ test gets a fresh directory (under `/var/tmp`, which is on disk; `/tmp` is tmpfs
 on Linux, where fsync is free and SQLite commit races never show up). The
 server is pointed into it with:
 
-- `VK_ASSET_DIR`: config, database, profiles (`utils::assets::asset_dir`)
-- `VK_TEMP_DIR`: worktrees (`utils::path::get_vibe_kanban_temp_dir`)
-- `VK_CACHE_DIR`: image cache (`utils::cache_dir`)
+- `LR_ASSET_DIR`: config, database, profiles (`utils::assets::asset_dir`)
+- `LR_TEMP_DIR`: worktrees (`utils::path::get_vibe_kanban_temp_dir`)
+- `LR_CACHE_DIR`: image cache (`utils::cache_dir`)
 - `HOME` / `XDG_*`: anything an agent or git would read from home
 - `BACKEND_PORT=0`, `HOST=127.0.0.1`: **this matters under LR**, where the
   shell inherits `BACKEND_PORT` set to the user's live server port.
@@ -57,13 +57,13 @@ extension (`rs ts js txt md json`), deletes one and edits another at random.
 Test repos therefore hold only extension-less or `.csv` files, so the mock's only
 change is the new file and merges stay predictable.
 
-- `VK_QA_MOCK_LINE_DELAY_SECS` sets the gap between log lines (default 1 s).
+- `LR_QA_MOCK_LINE_DELAY_SECS` sets the gap between log lines (default 1 s).
   The harnesses set 0; a test that needs to watch output stream in sets it
   higher (`test.use({ lrEnv: … })` in Playwright, `TestServer::start_with` in
   Rust).
 - A prompt containing `[qa-mock:ask]` makes the mock call the MCP server's
   `ask_user_question` tool first and then go quiet for
-  `VK_QA_MOCK_ASK_PAUSE_SECS` (default 30), the way an agent blocked on a
+  `LR_QA_MOCK_ASK_PAUSE_SECS` (default 30), the way an agent blocked on a
   question does. `mcp_workspace.rs` uses it to drive the whole question round
   trip: MCP call, question on the tool entry, answer through
   `/api/approvals/{id}/respond`, answer back to the agent.
@@ -82,7 +82,7 @@ change is the new file and merges stay predictable.
 None of this connects to the server on :3333. A few dozen automated page loads
 against it once exhausted its file descriptors and took the user's UI down (see
 the websocket fd leak notes). If you need real data, copy the database into a
-sandbox and point `VK_ASSET_DIR` at the copy.
+sandbox and point `LR_ASSET_DIR` at the copy.
 
 ## Recorded agent sessions
 

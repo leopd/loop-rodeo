@@ -47,7 +47,7 @@ pub fn is_wsl2() -> bool {
 }
 
 /// Overrides [`cache_dir`]. See [`assets::ASSET_DIR_ENV`].
-pub const CACHE_DIR_ENV: &str = "VK_CACHE_DIR";
+pub const CACHE_DIR_ENV: &str = "LR_CACHE_DIR";
 
 pub fn cache_dir() -> std::path::PathBuf {
     if let Some(dir) = std::env::var_os(CACHE_DIR_ENV).filter(|d| !d.is_empty()) {

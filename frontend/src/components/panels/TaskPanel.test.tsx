@@ -72,7 +72,7 @@ const attempt = (
   ({
     id,
     task_id: 'task-1',
-    branch: `vk/${id}`,
+    branch: `lr/${id}`,
     created_at,
     session: { id: `s-${id}`, executor: 'CLAUDE_CODE' },
     ...overrides,
@@ -127,8 +127,8 @@ describe('TaskPanel attempts', () => {
     render(<TaskPanel task={makeTask()} />);
     expect(screen.getByText('taskPanel.attemptsCount:2')).toBeTruthy();
     expect(rows().map((r) => r.textContent?.slice(0, 20))).toEqual([
-      expect.stringContaining('Base Agentvk/new'),
-      expect.stringContaining('CLAUDE_CODEvk/old'),
+      expect.stringContaining('Base Agentlr/new'),
+      expect.stringContaining('CLAUDE_CODElr/old'),
     ]);
   });
 

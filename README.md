@@ -160,7 +160,7 @@ The following environment variables are read when the application starts:
 | `MCP_HOST` | Runtime | Value of `HOST` | MCP server connection host (use `127.0.0.1` when `HOST=0.0.0.0` on Windows) |
 | `MCP_PORT` | Runtime | Value of `BACKEND_PORT` | MCP server connection port |
 | `DISABLE_WORKTREE_CLEANUP` | Runtime | Not set | Disable all git worktree cleanup including orphan and expired workspace cleanup |
-| `VK_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://lr.example.com`). Their host names are also accepted in the `Host` header; see below |
+| `LR_ALLOWED_ORIGINS` | Runtime | Not set | Comma-separated list of origins that are allowed to make backend API requests (e.g., `https://lr.example.com`). Their host names are also accepted in the `Host` header; see below |
 
 Loop Rodeo has no analytics or telemetry, and the UI's fonts are bundled, so
 the app itself contacts no third-party services.
@@ -168,7 +168,7 @@ the app itself contacts no third-party services.
 ### Self-hosting behind a reverse proxy or custom domain
 
 When running Loop Rodeo behind a reverse proxy (e.g., nginx, Caddy, Traefik),
-on a custom domain, or over Tailscale, set `VK_ALLOWED_ORIGINS`. Without it,
+on a custom domain, or over Tailscale, set `LR_ALLOWED_ORIGINS`. Without it,
 the browser's Origin header won't match the backend's expected host, and API
 requests will be rejected with a 403 Forbidden error.
 
@@ -177,15 +177,15 @@ DNS-rebinding attacks from web pages you visit. Without configuration it
 accepts IP addresses, `localhost`, this machine's hostname (and
 `<hostname>.local`), and `*.ts.net` / `*.trycloudflare.com` tunnel names. If
 you reach Loop Rodeo by any other name, for example through a reverse proxy
-that forwards the original `Host`, list that name in `VK_ALLOWED_ORIGINS`.
+that forwards the original `Host`, list that name in `LR_ALLOWED_ORIGINS`.
 Otherwise API requests fail with a 403 whose body names the rejected host.
 
 ```bash
 # Single origin
-VK_ALLOWED_ORIGINS=https://lr.example.com
+LR_ALLOWED_ORIGINS=https://lr.example.com
 
 # Multiple origins (comma-separated)
-VK_ALLOWED_ORIGINS=https://lr.example.com,https://lr-staging.example.com
+LR_ALLOWED_ORIGINS=https://lr.example.com,https://lr-staging.example.com
 ```
 
 ### Remote deployment

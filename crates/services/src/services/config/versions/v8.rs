@@ -12,7 +12,7 @@ pub use v7::{
 use crate::services::config::versions::v7;
 
 fn default_git_branch_prefix() -> String {
-    "vk".to_string()
+    "lr".to_string()
 }
 
 fn default_pr_auto_description_enabled() -> bool {
@@ -85,8 +85,9 @@ pub struct Config {
     pub send_message_shortcut: SendMessageShortcut,
     /// Instructions given to every agent. `None` means LR's built-in default,
     /// `DEFAULT_LR_SYSTEM_PROMPT`; an empty string turns them off.
-    #[serde(default)]
-    pub vk_system_prompt: Option<String>,
+    // Was `vk_system_prompt`; the alias keeps a prompt saved under that name.
+    #[serde(default, alias = "vk_system_prompt")]
+    pub lr_system_prompt: Option<String>,
     /// Instructions for one agent, shared by all of its variants.
     #[serde(default)]
     pub agent_prompts: HashMap<BaseCodingAgent, String>,
@@ -116,7 +117,7 @@ impl Config {
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
-            vk_system_prompt: None,
+            lr_system_prompt: None,
             agent_prompts: HashMap::new(),
         }
     }
@@ -172,7 +173,7 @@ impl Default for Config {
             commit_reminder_enabled: true,
             commit_reminder_prompt: None,
             send_message_shortcut: SendMessageShortcut::default(),
-            vk_system_prompt: None,
+            lr_system_prompt: None,
             agent_prompts: HashMap::new(),
         }
     }
@@ -181,6 +182,21 @@ impl Default for Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_system_prompt_saved_as_vk_system_prompt_is_kept() {
+        let mut saved = serde_json::to_value(Config::default()).unwrap();
+        let obj = saved.as_object_mut().unwrap();
+        obj.remove("lr_system_prompt");
+        obj.insert("vk_system_prompt".into(), "Mine".into());
+
+        let config = Config::from(saved.to_string());
+
+        assert_eq!(config.lr_system_prompt.as_deref(), Some("Mine"));
+        let resaved = serde_json::to_value(&config).unwrap();
+        assert_eq!(resaved["lr_system_prompt"], "Mine");
+        assert!(resaved.get("vk_system_prompt").is_none());
+    }
 
     #[test]
     fn use_editor_defaults_to_true_when_missing_from_saved_config() {

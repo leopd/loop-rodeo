@@ -71,7 +71,7 @@ const store = () => useTurnCollapseStore.getState();
 const task = makeTask({ id: 't1', status: 'inreview' });
 const attempt = {
   id: 'attempt-1',
-  branch: 'vk/1234-fix',
+  branch: 'lr/1234-fix',
   container_ref: '/var/tmp/worktrees/1234-fix',
   session: { id: 'session-1' },
 } as WorkspaceWithSession;
@@ -229,7 +229,7 @@ describe('AttemptHeaderActions, compact', () => {
   it('copies the branch name', () => {
     renderHeader();
     choose('attemptHeaderActions.copyBranchName');
-    expect(writeClipboard).toHaveBeenCalledWith('vk/1234-fix');
+    expect(writeClipboard).toHaveBeenCalledWith('lr/1234-fix');
   });
 
   it('copies the worktree path', () => {

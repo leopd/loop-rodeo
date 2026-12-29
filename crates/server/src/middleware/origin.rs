@@ -115,7 +115,7 @@ const TUNNEL_HOST_SUFFIXES: &[&str] = &[".ts.net", ".trycloudflare.com"];
 /// This is the DNS-rebinding defence: a hostile page whose name is rebound to
 /// this machine still sends its own name as Host. So only names an attacker
 /// cannot point at us are allowed: IP literals, `localhost`, this machine's
-/// name, tunnel providers' names, and hosts listed in `VK_ALLOWED_ORIGINS`.
+/// name, tunnel providers' names, and hosts listed in `LR_ALLOWED_ORIGINS`.
 fn host_allowed(host: &str, allowed_origins: &[OriginKey], machine_hostname: Option<&str>) -> bool {
     let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
         return false;
@@ -151,7 +151,7 @@ fn forbidden_host(host: &str) -> Response {
     let message = format!(
         "Loop Rodeo does not accept requests addressed to host '{host}' (DNS-rebinding \
          protection). If you reach Loop Rodeo by this name, add its origin to \
-         VK_ALLOWED_ORIGINS, e.g. VK_ALLOWED_ORIGINS=http://{host}\n"
+         LR_ALLOWED_ORIGINS, e.g. LR_ALLOWED_ORIGINS=http://{host}\n"
     );
     Response::builder()
         .status(StatusCode::FORBIDDEN)
@@ -189,7 +189,7 @@ fn default_port(https: bool) -> u16 {
 fn allowed_origins() -> &'static Vec<OriginKey> {
     static ALLOWED: OnceLock<Vec<OriginKey>> = OnceLock::new();
     ALLOWED.get_or_init(|| {
-        let value = match std::env::var("VK_ALLOWED_ORIGINS") {
+        let value = match std::env::var("LR_ALLOWED_ORIGINS") {
             Ok(value) => value,
             Err(_) => return Vec::new(),
         };

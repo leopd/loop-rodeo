@@ -36,7 +36,7 @@ const show = async () => {
   await act(async () => {
     result = EditBranchNameDialog.show({
       attemptId: 'a1',
-      currentBranchName: 'vk/old',
+      currentBranchName: 'lr/old',
     });
   });
   const input = (await screen.findByLabelText(
@@ -66,24 +66,24 @@ afterEach(async () => {
 describe('EditBranchNameDialog', () => {
   it('starts with the current name and renames to the trimmed new one', async () => {
     const { result, input } = await show();
-    expect(input.value).toBe('vk/old');
-    fireEvent.change(input, { target: { value: '  vk/new  ' } });
+    expect(input.value).toBe('lr/old');
+    fireEvent.change(input, { target: { value: '  lr/new  ' } });
     fireEvent.click(renameButton());
 
-    expect(await result).toEqual({ action: 'confirmed', branchName: 'vk/new' });
-    expect(renameBranch).toHaveBeenCalledWith('a1', 'vk/new');
+    expect(await result).toEqual({ action: 'confirmed', branchName: 'lr/new' });
+    expect(renameBranch).toHaveBeenCalledWith('a1', 'lr/new');
   });
 
   it('Enter in the field renames too', async () => {
     const { result, input } = await show();
-    fireEvent.change(input, { target: { value: 'vk/enter' } });
+    fireEvent.change(input, { target: { value: 'lr/enter' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(await result).toMatchObject({ branchName: 'vk/enter' });
+    expect(await result).toMatchObject({ branchName: 'lr/enter' });
   });
 
   it('treats an unchanged name as a cancel, without a request', async () => {
     const { result, input } = await show();
-    fireEvent.change(input, { target: { value: ' vk/old ' } });
+    fireEvent.change(input, { target: { value: ' lr/old ' } });
     fireEvent.click(renameButton());
     expect(await result).toEqual({ action: 'canceled' });
     expect(renameBranch).not.toHaveBeenCalled();
@@ -112,7 +112,7 @@ describe('EditBranchNameDialog', () => {
   it('shows the server error and stays open', async () => {
     renameBranch.mockRejectedValue(new Error('branch already exists'));
     const { input } = await show();
-    fireEvent.change(input, { target: { value: 'vk/taken' } });
+    fireEvent.change(input, { target: { value: 'lr/taken' } });
     fireEvent.click(renameButton());
     expect(await screen.findByText('branch already exists')).toBeTruthy();
     expect(renameButton().disabled).toBe(false);
@@ -121,7 +121,7 @@ describe('EditBranchNameDialog', () => {
   it('disables the form while renaming', async () => {
     renameBranch.mockReturnValue(new Promise(() => {}));
     const { input } = await show();
-    fireEvent.change(input, { target: { value: 'vk/slow' } });
+    fireEvent.change(input, { target: { value: 'lr/slow' } });
     fireEvent.click(renameButton());
     const busy = (await screen.findByRole('button', {
       name: 'editBranchName.dialog.renaming',

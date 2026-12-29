@@ -1,4 +1,4 @@
-const key = (projectId: string) => `vk.phoneBoardTab.${projectId}`;
+const key = (projectId: string) => `lr.phoneBoardTab.${projectId}`;
 
 /**
  * The phone task list's open tab, kept for the browser session so coming back

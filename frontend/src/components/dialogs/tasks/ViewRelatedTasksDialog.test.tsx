@@ -42,7 +42,7 @@ vi.mock('@/lib/openTaskForm', () => ({ openTaskForm: spies.openTaskForm }));
 
 import { ViewRelatedTasksDialog } from './ViewRelatedTasksDialog';
 
-const attempt = { id: 'att-1', branch: 'vk/feature' } as Workspace;
+const attempt = { id: 'att-1', branch: 'lr/feature' } as Workspace;
 
 const show = async (withAttempt = true) => {
   render(
@@ -135,7 +135,7 @@ describe('ViewRelatedTasksDialog', () => {
       mode: 'subtask',
       projectId: 'p1',
       parentTaskAttemptId: 'att-1',
-      initialBaseBranch: 'vk/feature',
+      initialBaseBranch: 'lr/feature',
     });
     expect(isOpen()).toBe(false);
   });

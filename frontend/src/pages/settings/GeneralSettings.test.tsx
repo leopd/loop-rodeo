@@ -149,7 +149,7 @@ describe('GeneralSettings', () => {
     type(branchPrefix(), 'leo');
     fireEvent.click(discardButton());
 
-    expect(branchPrefix().value).toBe('vk');
+    expect(branchPrefix().value).toBe('lr');
     expect(unsaved()).toBeNull();
     expect(saveButton().disabled).toBe(true);
     expect(system.updateAndSaveConfig).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ describe('GeneralSettings', () => {
     renderWithProviders(<GeneralSettings />);
 
     type(branchPrefix(), 'leo');
-    type(branchPrefix(), 'vk');
+    type(branchPrefix(), 'lr');
 
     expect(unsaved()).toBeNull();
     expect(saveButton().disabled).toBe(true);

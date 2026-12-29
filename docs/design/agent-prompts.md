@@ -10,7 +10,7 @@ them apart. Later layers are more specific and win on conflicts.
 
 | Layer | Stored in | Edited in |
 |---|---|---|
-| LR system prompt | `Config::vk_system_prompt`. `None` means the built-in `DEFAULT_LR_SYSTEM_PROMPT`; `""` turns it off | Settings → Agents → Agent Instructions |
+| LR system prompt | `Config::lr_system_prompt`. `None` means the built-in `DEFAULT_LR_SYSTEM_PROMPT`; `""` turns it off | Settings → Agents → Agent Instructions |
 | Project prompt | `projects.agent_prompt` | Project settings |
 | Agent prompt | `Config::agent_prompts`, one per agent, shared by all of its variants | Settings → Agents → Agent Instructions |
 

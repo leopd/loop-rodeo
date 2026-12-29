@@ -1699,7 +1699,7 @@ mod tests {
             task_id: Uuid::new_v4(),
             task_title: "t".to_string(),
             workspace_id: Uuid::new_v4(),
-            workspace_branch: "vk/t".to_string(),
+            workspace_branch: "lr/t".to_string(),
             workspace_repos: repos,
         }
     }

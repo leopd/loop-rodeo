@@ -34,11 +34,11 @@ describe('PhoneTaskHeader', () => {
     render(
       <PhoneTaskHeader
         title="Fix login"
-        subtitle="vk/1234-fix"
+        subtitle="lr/1234-fix"
         onBack={() => {}}
       />
     );
-    expect(screen.queryByText('vk/1234-fix')).not.toBeNull();
+    expect(screen.queryByText('lr/1234-fix')).not.toBeNull();
   });
 
   it('shows no second line without a subtitle', () => {
@@ -54,7 +54,7 @@ describe('PhoneTaskHeader', () => {
     render(
       <PhoneTaskHeader
         title="Fix login"
-        subtitle="vk/1234-fix"
+        subtitle="lr/1234-fix"
         onBack={onBack}
         onTitleClick={onTitleClick}
       />

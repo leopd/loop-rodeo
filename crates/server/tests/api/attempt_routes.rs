@@ -696,7 +696,7 @@ async fn dev_server_runs_and_a_second_start_replaces_the_first() {
 
 #[tokio::test]
 async fn a_running_agent_blocks_scripts_and_deletion() {
-    let server = TestServer::start_with(&[("VK_QA_MOCK_LINE_DELAY_SECS", "1")]).await;
+    let server = TestServer::start_with(&[("LR_QA_MOCK_LINE_DELAY_SECS", "1")]).await;
     let fx = server.project_with_repo("app", &[("README", "x\n")]).await;
     let attempt = Attempt::start(&server, &fx, "Busy").await;
 

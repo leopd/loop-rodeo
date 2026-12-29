@@ -313,7 +313,7 @@ mod tests {
                 id: Uuid::new_v4(),
                 task_id: Uuid::new_v4(),
                 container_ref: None,
-                branch: "vk/x".to_string(),
+                branch: "lr/x".to_string(),
                 agent_working_dir: None,
                 setup_completed_at: None,
                 created_at: Utc::now(),

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
 export const SERVER_BIN =
-  process.env.VK_E2E_SERVER_BIN ?? path.join(REPO_ROOT, 'target/e2e/server');
+  process.env.LR_E2E_SERVER_BIN ?? path.join(REPO_ROOT, 'target/e2e/server');
 const CONFIG_TEMPLATE = path.join(REPO_ROOT, 'target/e2e/config.json');
 
 /** On-disk temp space where available (tmpfs hides SQLite commit races). */
@@ -60,12 +60,12 @@ function serverEnv(root: string): NodeJS.ProcessEnv {
     HOME: path.join(root, 'home'),
     XDG_CONFIG_HOME: path.join(root, 'home/.config'),
     XDG_DATA_HOME: path.join(root, 'home/.local/share'),
-    VK_ASSET_DIR: path.join(root, 'assets'),
-    VK_TEMP_DIR: path.join(root, 'tmp'),
-    VK_CACHE_DIR: path.join(root, 'cache'),
+    LR_ASSET_DIR: path.join(root, 'assets'),
+    LR_TEMP_DIR: path.join(root, 'tmp'),
+    LR_CACHE_DIR: path.join(root, 'cache'),
     BACKEND_PORT: '0',
     HOST: '127.0.0.1',
-    VK_QA_MOCK_LINE_DELAY_SECS: process.env.VK_QA_MOCK_LINE_DELAY_SECS ?? '0',
+    LR_QA_MOCK_LINE_DELAY_SECS: process.env.LR_QA_MOCK_LINE_DELAY_SECS ?? '0',
     RUST_LOG: 'info',
   };
 }

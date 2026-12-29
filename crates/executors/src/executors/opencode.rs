@@ -789,7 +789,7 @@ mod live_tests {
 /// time, waits for the executor's "run finished" signal, then kills the process
 /// group the way LR's exit monitor does and reports what survives.
 ///
-/// `VK_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe -- --ignored --nocapture`
+/// `LR_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe -- --ignored --nocapture`
 /// Put the word `probe-marker` in any command you want followed after the kill.
 #[cfg(all(test, target_os = "linux"))]
 mod run_probe {
@@ -849,7 +849,7 @@ mod run_probe {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "spawns the real opencode CLI and spends a model request"]
     async fn opencode_run_probe() {
-        let prompt = std::env::var("VK_PROBE_PROMPT").expect("set VK_PROBE_PROMPT");
+        let prompt = std::env::var("LR_PROBE_PROMPT").expect("set LR_PROBE_PROMPT");
         let repo =
             std::path::PathBuf::from(format!("/var/tmp/lr-oc-probe-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&repo).unwrap();

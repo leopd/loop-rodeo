@@ -296,7 +296,7 @@ function makeAttempt(overrides: Partial<Workspace> = {}): Workspace {
     id: 'att-1',
     task_id: 't1',
     container_ref: null,
-    branch: 'vk/att1-fix-login',
+    branch: 'lr/att1-fix-login',
     agent_working_dir: null,
     setup_completed_at: null,
     created_at: '2026-01-01T00:00:00Z',
@@ -532,7 +532,7 @@ describe('ProjectTasks: task and attempt routes', () => {
 
     expect(screen.getByTestId('attempt-panel').textContent).toBe('att-1');
     expect(screen.getByTestId('header').textContent).toContain(
-      'vk/att1-fix-login'
+      'lr/att1-fix-login'
     );
     // Clicking the task in the breadcrumb goes to the task view.
     fireEvent.click(

@@ -51,7 +51,7 @@ const renderSection = (props: Partial<Props> = {}) =>
   renderWithProviders(
     <FollowUpConflictSection
       workspaceId="ws-1"
-      attemptBranch="vk/fix"
+      attemptBranch="lr/fix"
       branchStatus={[
         repo({ repo_id: 'clean' }),
         repo({
@@ -80,7 +80,7 @@ describe('FollowUpConflictSection', () => {
   it('describes the conflicted repo and lists its files', () => {
     renderSection();
     const banner = screen.getByRole('status');
-    expect(banner.textContent).toContain("'vk/fix' → 'main'");
+    expect(banner.textContent).toContain("'lr/fix' → 'main'");
     expect(banner.textContent).toContain('src/a.ts');
     expect(banner.textContent).toContain('src/b.ts');
   });

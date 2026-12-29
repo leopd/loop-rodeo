@@ -68,7 +68,7 @@ async function openExpanded(page: Page, lr: LrServer, TURNS = 8) {
 test.describe('with a slowly streaming agent', () => {
   // Each reply line arrives 0.3s apart, so the reply grows while we watch
   // instead of landing in one burst.
-  test.use({ lrEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '0.3' } });
+  test.use({ lrEnv: { LR_QA_MOCK_LINE_DELAY_SECS: '0.3' } });
   test.setTimeout(120_000);
 
   test('stays pinned to the bottom as new output streams in', async ({

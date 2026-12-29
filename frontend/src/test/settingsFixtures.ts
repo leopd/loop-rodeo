@@ -68,7 +68,7 @@ export function makeConfig(overrides: Partial<Config> = {}): Config {
     use_editor: true,
     workspace_dir: null,
     language: 'BROWSER',
-    git_branch_prefix: 'vk',
+    git_branch_prefix: 'lr',
     pr_auto_description_enabled: false,
     pr_auto_description_prompt: null,
     beta_workspaces: false,

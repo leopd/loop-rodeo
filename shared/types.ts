@@ -572,7 +572,7 @@ beta_workspaces_invitation_sent: boolean, commit_reminder_enabled: boolean, comm
  * Instructions given to every agent. `None` means LR's built-in default,
  * `DEFAULT_LR_SYSTEM_PROMPT`; an empty string turns them off.
  */
-vk_system_prompt: string | null, 
+lr_system_prompt: string | null, 
 /**
  * Instructions for one agent, shared by all of its variants.
  */

@@ -80,7 +80,7 @@ const status = (overrides: Partial<RepoBranchStatus> = {}) =>
     ...overrides,
   }) as unknown as RepoBranchStatus;
 
-const attempt = { id: 'attempt-1', branch: 'vk/1234-fix' } as Workspace;
+const attempt = { id: 'attempt-1', branch: 'lr/1234-fix' } as Workspace;
 
 const diff = (path: string, additions: number) =>
   ({ newPath: path, additions, deletions: 0, repoId: 'repo-1' }) as Diff;

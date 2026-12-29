@@ -81,7 +81,7 @@ export default defineConfig({
         'src/utils/platform.ts',
         'src/utils/terminalTheme.ts',
         // Dormant client of the deprecated hosted service (crates/remote):
-        // inert unless VK_SHARED_API_BASE is set, which our builds never do.
+        // inert unless LR_SHARED_API_BASE is set, which our builds never do.
         'src/lib/remoteApi.ts',
         'src/lib/electric/**',
         'src/contexts/remote/**',

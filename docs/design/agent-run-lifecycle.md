@@ -133,7 +133,7 @@ with process-table snapshots during the run (script in the appendix).
 Measured by driving **LR's own OpenCode executor** — its real `spawn`, the log
 it writes, its "run finished" signal, then the group kill LR's exit monitor
 does — with process snapshots throughout. The probe is an ignored test:
-`VK_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe --
+`LR_PROBE_PROMPT='…' cargo test -p executors --lib opencode_run_probe --
 --ignored --nocapture`.
 
 - **Process tree:** `npm exec opencode-ai@1.18.15 serve` (LR's process group)
@@ -189,7 +189,7 @@ recycled pid is never mistaken for a tracked one.
 - **Found by environment, too.** Ancestry misses a job started with
   `nohup … &` from a shell that then exits: it is adopted by init (Linux
   re-parents orphans) within a second and is nobody's descendant by the next
-  poll. So every execution is started with `VK_EXECUTION_ID` in its
+  poll. So every execution is started with `LR_EXECUTION_ID` in its
   environment, which everything it starts inherits, and on Linux the tracker
   also claims any process whose `/proc/<pid>/environ` carries the id of a
   coding-agent execution. Scripts and dev servers have their own ids and are

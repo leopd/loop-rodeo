@@ -48,7 +48,7 @@ export function AgentInstructionsCard() {
   const saved = useMemo<Draft | null>(
     () =>
       config && {
-        lr: lrPromptForEditing(config.vk_system_prompt),
+        lr: lrPromptForEditing(config.lr_system_prompt),
         agents: config.agent_prompts ?? {},
       },
     [config]
@@ -81,7 +81,7 @@ export function AgentInstructionsCard() {
     setSaving(true);
     setResult(null);
     const ok = await updateAndSaveConfig({
-      vk_system_prompt: lrPromptForSaving(draft.lr),
+      lr_system_prompt: lrPromptForSaving(draft.lr),
       agent_prompts: agentPromptsForSaving(draft.agents),
     });
     setSaving(false);

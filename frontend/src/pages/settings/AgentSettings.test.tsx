@@ -94,7 +94,7 @@ vi.mock('@/components/dialogs/settings/DeleteConfigurationDialog', () => ({
 
 const profilesHook = vi.hoisted(() => ({
   profilesContent: '',
-  profilesPath: '/home/me/.vk/profiles.json',
+  profilesPath: '/home/me/.lr/profiles.json',
   isLoading: false,
   isSaving: false,
   error: null as unknown,
@@ -332,7 +332,7 @@ describe('AgentSettings: agent configurations', () => {
     await useJsonEditor();
     const save = button('settings.agents.save.button');
     expect(save.disabled).toBe(true);
-    expect(text('/home/me/.vk/profiles.json')).not.toBeNull();
+    expect(text('/home/me/.lr/profiles.json')).not.toBeNull();
 
     const raw = '{"executors": {"AMP": {"DEFAULT": {"AMP": {}}}}}';
     fireEvent.change(

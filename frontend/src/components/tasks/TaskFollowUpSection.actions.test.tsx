@@ -121,7 +121,7 @@ vi.mock('@/hooks/useBackgroundProcesses', () => ({
 }));
 vi.mock('@/hooks/useAttemptBranch', () => ({
   useAttemptBranch: () => ({
-    branch: 'vk/1234-fix',
+    branch: 'lr/1234-fix',
     refetch: s.refetchAttemptBranch,
   }),
 }));

@@ -43,7 +43,7 @@ numbers.
      `<repo>/dev_assets` and release builds use `~/.local/share/vibe-kanban`.
      Building a `LocalDeployment` in a test would therefore write config and the
      database into one of those directories.
-   - Fix: add a `VK_ASSET_DIR` environment override, checked first. Tests and
+   - Fix: add a `LR_ASSET_DIR` environment override, checked first. Tests and
      end-to-end runs point it at a temporary directory.
 2. **One shared helper for an in-memory database.**
    - Problem: `test_pool()` (in-memory SQLite plus migrations) is copied in five
@@ -62,7 +62,7 @@ numbers.
 Build the real router (`server::routes::router`) on top of a real
 `LocalDeployment`, with these test inputs:
 
-- `VK_ASSET_DIR` pointing at a temporary directory
+- `LR_ASSET_DIR` pointing at a temporary directory
 - a temporary git repo created by the test
 
 Drive it in-process with `tower::ServiceExt::oneshot`. No port and no browser
@@ -136,7 +136,7 @@ Only then write a smaller test that renders the page.
 - **Never run these against the live server on :3333.** Its fd limit has been
   exhausted by automated page loads before.
 - Instead, each run starts its own backend, built with `--features qa-mode`,
-  plus a temporary `VK_ASSET_DIR`, a temporary git repo and a vite frontend.
+  plus a temporary `LR_ASSET_DIR`, a temporary git repo and a vite frontend.
 - Scenarios:
   1. Create a project → create a task → start an attempt (mock agent) → logs
      stream in → send a follow-up → the card ends in In Review.

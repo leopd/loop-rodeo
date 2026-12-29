@@ -152,7 +152,7 @@ pub fn substitute_variables(text: &str, ctx: &PromptContext) -> String {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PromptLayers<'a> {
     /// The LR system prompt as configured: `None` means the default.
-    pub vk_system_prompt: Option<&'a str>,
+    pub lr_system_prompt: Option<&'a str>,
     pub project_prompt: Option<&'a str>,
     pub agent_prompt: Option<&'a str>,
 }
@@ -160,7 +160,7 @@ pub struct PromptLayers<'a> {
 /// Combine the layers into the text given to the agent, or `None` if every
 /// layer is empty.
 pub fn compose_system_prompt(layers: PromptLayers<'_>, ctx: &PromptContext) -> Option<String> {
-    let lr = layers.vk_system_prompt.unwrap_or(DEFAULT_LR_SYSTEM_PROMPT);
+    let lr = layers.lr_system_prompt.unwrap_or(DEFAULT_LR_SYSTEM_PROMPT);
     let sections: Vec<String> = [
         ("Loop Rodeo instructions", Some(lr)),
         ("Project instructions", layers.project_prompt),
@@ -296,7 +296,7 @@ mod tests {
             task_title: "Fix it".into(),
             task_id: "t-1".into(),
             attempt_id: "a-1".into(),
-            project_branch: "vk/fix-it".into(),
+            project_branch: "lr/fix-it".into(),
             repos: vec![
                 PromptRepo {
                     name: "frontend".into(),
@@ -325,7 +325,7 @@ mod tests {
                  for {{repos}}; {{nope}} {{",
                 &ctx()
             ),
-            "Fix it on vk/fix-it into main for frontend, backend; {{nope}} {{"
+            "Fix it on lr/fix-it into main for frontend, backend; {{nope}} {{"
         );
     }
 
@@ -343,7 +343,7 @@ mod tests {
     fn composes_layers_in_order_under_headings() {
         let composed = compose_system_prompt(
             PromptLayers {
-                vk_system_prompt: Some("Global for {{project_name}}"),
+                lr_system_prompt: Some("Global for {{project_name}}"),
                 project_prompt: Some("  Use pnpm  "),
                 agent_prompt: Some("Be brief"),
             },
@@ -365,7 +365,7 @@ mod tests {
         assert!(default.contains("set_status_summary"));
 
         let cleared = PromptLayers {
-            vk_system_prompt: Some(" \n"),
+            lr_system_prompt: Some(" \n"),
             project_prompt: Some(""),
             agent_prompt: None,
         };

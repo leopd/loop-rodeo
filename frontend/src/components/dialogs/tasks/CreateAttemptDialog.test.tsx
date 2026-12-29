@@ -244,10 +244,10 @@ describe('CreateAttemptDialog', () => {
 
   it("bases a subtask's branch on its parent attempt's branch", async () => {
     state.task = { parent_workspace_id: 'parent-ws' };
-    state.parentAttempt = { branch: 'vk/parent' };
+    state.parentAttempt = { branch: 'lr/parent' };
     await show();
     expect(spies.branchSelectionOpts).toHaveBeenLastCalledWith(
-      expect.objectContaining({ initialBranch: 'vk/parent' })
+      expect.objectContaining({ initialBranch: 'lr/parent' })
     );
   });
 

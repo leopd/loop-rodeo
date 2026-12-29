@@ -42,7 +42,7 @@ const MIN_AGE_TO_REPORT: Duration = Duration::from_secs(10);
 /// How long a stopped process gets to exit after SIGTERM before SIGKILL.
 pub const STOP_GRACE: Duration = Duration::from_secs(30);
 /// Set in every execution's environment to its execution process id.
-pub const EXECUTION_ID_ENV: &str = "VK_EXECUTION_ID";
+pub const EXECUTION_ID_ENV: &str = "LR_EXECUTION_ID";
 
 /// What the tracker asks the system about individual processes.
 pub trait ProcLookups {
@@ -961,14 +961,14 @@ mod tests {
     #[test]
     fn reads_the_execution_id_from_an_environ_file() {
         let id = Uuid::from_u128(42);
-        let environ = format!("HOME=/home/u\0VK_EXECUTION_ID={id}\0PATH=/bin\0");
+        let environ = format!("HOME=/home/u\0LR_EXECUTION_ID={id}\0PATH=/bin\0");
         assert_eq!(execution_id_from_environ(environ.as_bytes()), Some(id));
         assert_eq!(
-            execution_id_from_environ(b"HOME=/x\0VK_EXECUTION_IDX=1\0"),
+            execution_id_from_environ(b"HOME=/x\0LR_EXECUTION_IDX=1\0"),
             None
         );
         assert_eq!(
-            execution_id_from_environ(b"VK_EXECUTION_ID=not-a-uuid\0"),
+            execution_id_from_environ(b"LR_EXECUTION_ID=not-a-uuid\0"),
             None
         );
     }

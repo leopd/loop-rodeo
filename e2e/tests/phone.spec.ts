@@ -92,7 +92,7 @@ test('creating a task from the phone', async ({ page, lr }) => {
 
 test.describe('while the agent is running', () => {
   // Slow enough for a person to queue something behind the first run.
-  test.use({ lrEnv: { VK_QA_MOCK_LINE_DELAY_SECS: '1' } });
+  test.use({ lrEnv: { LR_QA_MOCK_LINE_DELAY_SECS: '1' } });
 
   test('queueing a message: labelled, cancellable, sent when the run ends', async ({
     page,

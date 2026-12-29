@@ -349,7 +349,7 @@ These show on the card. The operator sees "tests-pass was detached with 3
 tests failing" without reading a transcript.
 
 Attribution needs LR to know which session made an MCP call. Agent
-processes already get `VK_SESSION_ID` in their environment
+processes already get `LR_SESSION_ID` in their environment
 (`container.rs`), but the MCP server identifies its caller by working
 directory and doesn't use it. Unverified: that every executor passes its
 environment on to the MCP server it spawns.
@@ -735,11 +735,11 @@ tools it may use.
 
 Implementation snag: today the MCP server works out its scope from the
 working directory. A judge runs in the card's worktree (or a copy of it), so
-judge mode must be given its run ID explicitly (for example `VK_LOOP_RUN_ID`).
+judge mode must be given its run ID explicitly (for example `LR_LOOP_RUN_ID`).
 
 ## Other open questions
 
-- **Where definitions live.** In the repo (`.vk/loops/*.md`, versioned with
+- **Where definitions live.** In the repo (`.lr/loops/*.md`, versioned with
   the code they check), user-global (`~/.config/vibe-kanban/loops/`), or both
   with an override order?
 - **Trust.** Repo-defined loops run gate scripts and inject prompts. That is
