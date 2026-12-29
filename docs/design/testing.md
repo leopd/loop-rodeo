@@ -84,6 +84,47 @@ against it once exhausted its file descriptors and took the user's UI down (see
 the websocket fd leak notes). If you need real data, copy the database into a
 sandbox and point `VK_ASSET_DIR` at the copy.
 
+## Recorded agent sessions
+
+The mock above stands in for agents in the API and browser tests, so those
+never see what a real CLI prints. That is covered one layer down: real
+sessions recorded from the pinned CLIs and replayed through each executor's
+log normalizer.
+
+- `crates/executors/src/recording.rs` holds `#[ignore]`d recorders. Each one
+  runs a real agent through its LR executor (`spawn`, then `spawn_follow_up`)
+  on a throwaway git repo and writes the raw stdout lines to
+  `crates/executors/src/executors/<agent>/fixtures/*.jsonl`, with the repo
+  path replaced by `/tmp/wt` and the home directory by `/home/user`.
+- The replay tests sit next to each normalizer (`recorded(...)` in
+  `opencode/normalize_logs.rs`, `recorded_sessions` in `claude.rs`, and the
+  Codex ones in `codex/normalize_logs.rs`).
+- **Re-record whenever an agent's pinned version is bumped**, review the
+  fixture diff, and run
+  `cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture`
+  to see what the normalizer now makes of each one before updating the
+  expectations.
+
+```bash
+cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
+LR_RECORD_OPENCODE_MODEL=opencode/deepseek-v4.1-flash-free \
+  cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+```
+
+The recorders need the network and a logged-in CLI, and spend model requests
+(OpenCode's `opencode/*-free` models need no login). They are isolated from
+the machine's own agent setup so nothing can reach a running LR server:
+Claude runs with `--strict-mcp-config --setting-sources project`, OpenCode
+with an empty `XDG_CONFIG_HOME`. They also drop inherited `CLAUDE*`
+variables: a Claude Code started from inside another Claude Code session
+treats itself as that session's child and fails to log in on its own.
+
+Failures are worth keeping as fixtures too: an expired Claude login, an
+OpenCode provider over quota and one whose login can't be refreshed are
+recorded and tested. The first OpenCode recordings found three normalizer
+bugs that a hand-written fixture had hidden (streamed reasoning shown twice,
+an "unknown event" notice on every run, duplicated token counts).
+
 ## Browser tests
 
 `e2e/` is its own pnpm workspace package (Playwright 1.65.1, Chromium only).
@@ -173,7 +214,8 @@ on a low number.
   count; `target/coverage/summary.txt` has the totals line.
 
 Both leave out the dormant client of the deprecated hosted service (see
-CLAUDE.md): remote client, cloud migration, organizations, sign-in. The lists
+CLAUDE.md): remote client, cloud migration, organizations, sign-in, and the Rust side
+also leaves out the deprecated `review` CLI crate. The lists
 are in `frontend/vitest.config.ts` and `scripts/coverage.sh`.
 
 The frontend also leaves out files that sit outside `ui-new/` but are only

@@ -3,6 +3,7 @@ name = "review"
 version = "0.1.5"
 edition = "2024"
 publish = false
+description = "DEPRECATED and unmaintained: client for BloopAI's hosted PR review service. See README.md."
 
 [[bin]]
 name = "review"

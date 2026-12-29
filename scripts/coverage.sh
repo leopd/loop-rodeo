@@ -19,8 +19,9 @@ if [[ "$what" == all || "$what" == frontend ]]; then
 fi
 
 # Dormant client of the deprecated hosted service (crates/remote): inert
-# unless VK_SHARED_API_BASE is set, which our builds never do. See CLAUDE.md.
-RUST_IGNORE='services/remote_client\.rs|services/migration/|server/src/routes/(oauth|organizations|migration)\.rs'
+# unless VK_SHARED_API_BASE is set, which our builds never do. And the review
+# CLI, a client of the same hosted service. See CLAUDE.md.
+RUST_IGNORE='services/remote_client\.rs|services/migration/|server/src/routes/(oauth|organizations|migration)\.rs|crates/review/'
 
 if [[ "$what" == all || "$what" == rust ]]; then
   cargo llvm-cov clean --workspace

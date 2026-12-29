@@ -1504,6 +1504,44 @@ impl ClaudeLogProcessor {
                     }
                 }
             }
+            ClaudeJson::Assistant {
+                message,
+                error: Some(error),
+                ..
+            } => {
+                // The CLI's own failures (an expired login, an API error) come
+                // as an assistant message from the `<synthetic>` model. Show
+                // them as errors, and a login failure as setup needed.
+                let text = message
+                    .content
+                    .items()
+                    .filter_map(|item| match item {
+                        ClaudeContentItem::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let content = if text.is_empty() {
+                    format!("Claude Code error: {error}")
+                } else {
+                    text
+                };
+                let error_type = if error == "authentication_failed" {
+                    NormalizedEntryError::SetupRequired
+                } else {
+                    NormalizedEntryError::Other
+                };
+                // The closing `result` repeats the text; don't add it again.
+                self.last_assistant_message = Some(content.clone());
+                let entry = NormalizedEntry {
+                    timestamp: None,
+                    entry_type: NormalizedEntryType::ErrorMessage { error_type },
+                    content,
+                    metadata: None,
+                };
+                let idx = entry_index_provider.next();
+                patches.push(ConversationPatch::add_normalized_entry(idx, entry));
+            }
             ClaudeJson::Assistant { message, .. } => {
                 if let Some(patch) = extract_model_name(self, message, entry_index_provider) {
                     patches.push(patch);
@@ -2369,6 +2407,10 @@ pub enum ClaudeJson {
         session_id: Option<String>,
         #[serde(default)]
         uuid: Option<String>,
+        /// Set when the message is the CLI reporting its own failure rather
+        /// than the model speaking, e.g. `authentication_failed`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     User {
         message: ClaudeMessage,
@@ -4164,5 +4206,53 @@ mod wire_format_tests {
             matches!(action, ActionType::UserQuestion { .. }),
             "expected UserQuestion, got {action:?}"
         );
+    }
+}
+
+/// Real sessions recorded from the pinned CLI by `crate::recording`, replayed
+/// through the normalizer. Re-record when the pin moves.
+#[cfg(test)]
+mod recorded_sessions {
+    use std::path::Path;
+
+    use super::*;
+    use crate::logs::utils::test_support::{NormalizedRun, run_normalizer};
+
+    async fn replay(fixture: &str) -> NormalizedRun {
+        let executor: ClaudeCode = serde_json::from_value(serde_json::json!({})).unwrap();
+        let lines: Vec<&str> = fixture.lines().collect();
+        run_normalizer(&lines, |store| {
+            executor.normalize_logs(store, Path::new(crate::recording::WT))
+        })
+        .await
+    }
+
+    /// An expired login: the CLI starts, then answers the prompt with a
+    /// `<synthetic>` assistant message carrying `error: authentication_failed`
+    /// and a `result` repeating it. That is one setup-required error (which
+    /// is what makes the UI offer to set the agent up), not a reply from a
+    /// model called `<synthetic>`.
+    #[tokio::test]
+    async fn an_expired_login_is_one_setup_required_error() {
+        let run = replay(include_str!("claude/fixtures/auth_expired.jsonl")).await;
+        assert_eq!(run.session_ids.len(), 1);
+        assert!(run.of_type("assistant_message").is_empty());
+        assert!(
+            run.of_type("system_message")
+                .iter()
+                .all(|e| !e.content.contains("<synthetic>"))
+        );
+        let errors = run.of_type("error_message");
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].content,
+            "Failed to authenticate: OAuth session expired and could not be refreshed"
+        );
+        assert!(matches!(
+            errors[0].entry_type,
+            NormalizedEntryType::ErrorMessage {
+                error_type: NormalizedEntryError::SetupRequired
+            }
+        ));
     }
 }

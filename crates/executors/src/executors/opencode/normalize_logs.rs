@@ -48,6 +48,9 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
     let worktree_path = worktree_path.to_path_buf();
     tokio::spawn(async move {
         let mut stored_session_id = false;
+        // OpenCode repeats a step's `message.updated` and so its token count;
+        // one entry per change is enough.
+        let mut last_token_usage = None;
         let mut state = LogState::new(entry_index.clone(), msg_store.clone());
 
         let mut stdout_lines = stdout_lines_with_inline_stderr(
@@ -84,6 +87,10 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
                     total_tokens,
                     model_context_window,
                 } => {
+                    if last_token_usage == Some((total_tokens, model_context_window)) {
+                        continue;
+                    }
+                    last_token_usage = Some((total_tokens, model_context_window));
                     add_normalized_entry(
                         &msg_store,
                         &entry_index,
@@ -183,6 +190,10 @@ struct LogState {
     message_roles: HashMap<String, MessageRole>,
     assistant_text: HashMap<String, StreamingText>,
     thinking_text: HashMap<String, StreamingText>,
+    /// Ids of reasoning parts. OpenCode streams them with
+    /// `message.part.delta` events whose `field` is `"text"`, like a reply, so
+    /// only the part id says a delta is reasoning.
+    reasoning_parts: HashSet<String>,
     tool_states: HashMap<String, ToolCallState>,
     approvals: HashMap<String, ApprovalStatus>,
     model_system_message_emitted: bool,
@@ -201,6 +212,7 @@ impl LogState {
             message_roles: HashMap::new(),
             assistant_text: HashMap::new(),
             thinking_text: HashMap::new(),
+            reasoning_parts: HashSet::new(),
             tool_states: HashMap::new(),
             approvals: HashMap::new(),
             model_system_message_emitted: false,
@@ -260,6 +272,7 @@ impl LogState {
             | SdkEvent::MessagePartRemoved
             | SdkEvent::CommandExecuted
             | SdkEvent::SessionDiff
+            | SdkEvent::SessionUpdated
             | SdkEvent::TuiSessionSelect => {}
             SdkEvent::SessionError(event) => {
                 let (error_type, message) = match event.error {
@@ -395,6 +408,15 @@ impl LogState {
         }
 
         let field = event.field.as_deref().unwrap_or("text");
+        let is_reasoning_part = event
+            .part_id
+            .as_ref()
+            .is_some_and(|id| self.reasoning_parts.contains(id));
+        let field = if field == "text" && is_reasoning_part {
+            "reasoning"
+        } else {
+            field
+        };
         match field {
             "text" => {
                 if self.message_roles.get(&event.message_id) == Some(&MessageRole::User) {
@@ -474,6 +496,9 @@ impl LogState {
                 );
             }
             Part::Reasoning(part) => {
+                if let Some(id) = &part.id {
+                    self.reasoning_parts.insert(id.clone());
+                }
                 let (text, mode) = if let Some(delta) = delta {
                     (delta, UpdateMode::Append)
                 } else {
@@ -2573,5 +2598,222 @@ mod tests {
         assert!(is_question_tool("vibe_kanban_ask_user_question"));
         assert!(!is_question_tool("questions"));
         assert!(!is_question_tool("bash"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Real sessions: `fixtures/{tools,follow_up,rate_limited,auth_failed}.jsonl`
+    // were recorded from OpenCode 1.18.15 by `crate::recording` (re-record when
+    // the pin moves). `session.jsonl` above is hand-written.
+    // -----------------------------------------------------------------------
+
+    fn recorded(name: &str) -> Vec<&'static str> {
+        let text = match name {
+            "tools" => include_str!("fixtures/tools.jsonl"),
+            "follow_up" => include_str!("fixtures/follow_up.jsonl"),
+            "rate_limited" => include_str!("fixtures/rate_limited.jsonl"),
+            "auth_failed" => include_str!("fixtures/auth_failed.jsonl"),
+            _ => unreachable!(),
+        };
+        text.lines().collect()
+    }
+
+    fn kinds_without_token_usage(run: &NormalizedRun) -> Vec<String> {
+        run.entries
+            .iter()
+            .map(entry_kind)
+            .filter(|k| k != "token_usage_info")
+            .collect()
+    }
+
+    /// Every tool the prompt asked for, in order, each a single entry that
+    /// ends successful, with the shape the UI renders.
+    #[tokio::test]
+    async fn a_real_session_shows_each_tool_once_with_its_details() {
+        let run = run(&recorded("tools")).await;
+        assert_eq!(run.session_ids.len(), 1);
+        assert!(run.session_ids[0].starts_with("ses_"));
+
+        let tools: Vec<(String, String)> = run
+            .of_type("tool_use")
+            .into_iter()
+            .map(|e| (tool_parts(e).0, e.content.clone()))
+            .collect();
+        let names: Vec<&str> = tools.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "todowrite",
+                "read",
+                "grep",
+                "glob",
+                "edit",
+                "write",
+                "bash",
+                "bash",
+                "todowrite"
+            ]
+        );
+        for entry in run.of_type("tool_use") {
+            assert_eq!(
+                tool_parts(entry).2,
+                ToolStatus::Success,
+                "{}",
+                entry.content
+            );
+        }
+
+        let tool = |i: usize| tool_parts(run.of_type("tool_use")[i]).1;
+        assert!(matches!(tool(1), ActionType::FileRead { path } if path == "src/calc.py"));
+        assert!(matches!(tool(2), ActionType::Search { query } if query == "def "));
+        match tool(4) {
+            ActionType::FileEdit { path, changes } => {
+                assert_eq!(path, "src/calc.py");
+                let [FileChange::Edit { unified_diff, .. }] = changes.as_slice() else {
+                    panic!("one edit expected, got {changes:?}");
+                };
+                assert!(unified_diff.contains("+def mul(a, b):"), "{unified_diff}");
+            }
+            other => panic!("expected an edit, got {other:?}"),
+        }
+        match tool(5) {
+            ActionType::FileEdit { path, changes } => {
+                assert_eq!(path, "NOTES.md");
+                assert!(
+                    matches!(changes.as_slice(), [FileChange::Write { content }] if content.trim() == "recorded")
+                );
+            }
+            other => panic!("expected a write, got {other:?}"),
+        }
+        let command = |i: usize| match tool(i) {
+            ActionType::CommandRun {
+                result: Some(result),
+                ..
+            } => result,
+            other => panic!("expected a finished command, got {other:?}"),
+        };
+        let ok = command(6);
+        assert!(matches!(
+            ok.exit_status,
+            Some(CommandExitStatus::ExitCode { code: 0 })
+        ));
+        assert_eq!(ok.output.as_deref(), Some("42\n"));
+        let failed = command(7);
+        assert!(matches!(
+            failed.exit_status,
+            Some(CommandExitStatus::ExitCode { code: 2 })
+        ));
+        assert!(failed.output.unwrap().contains("No such file or directory"));
+
+        match tool(8) {
+            ActionType::TodoManagement { todos, .. } => {
+                assert!(todos.len() >= 8, "{todos:?}");
+                assert!(todos.iter().all(|t| t.status == "completed"), "{todos:?}");
+            }
+            other => panic!("expected todos, got {other:?}"),
+        }
+
+        let replies = run.of_type("assistant_message");
+        assert!(
+            replies.last().unwrap().content.contains("mul"),
+            "{:?}",
+            replies.last().unwrap().content
+        );
+    }
+
+    /// A real session must not report OpenCode's routine events as unknown:
+    /// that notice is for protocol drift, and once it fires on every run
+    /// nobody reads it.
+    #[tokio::test]
+    async fn real_sessions_raise_no_unknown_event_notice() {
+        for name in ["tools", "follow_up", "rate_limited", "auth_failed"] {
+            let run = run(&recorded(name)).await;
+            for entry in run.of_type("system_message") {
+                assert!(
+                    !entry.content.contains("unknown event type"),
+                    "{name}: {}",
+                    entry.content
+                );
+            }
+        }
+    }
+
+    /// OpenCode streams reasoning as `message.part.delta` with `field: "text"`;
+    /// only the part id says it is reasoning. It must show as thinking, never
+    /// also as the agent's reply.
+    #[tokio::test]
+    async fn streamed_reasoning_is_thinking_not_a_reply() {
+        for name in ["follow_up", "rate_limited"] {
+            let run = run(&recorded(name)).await;
+            let thinking = run.of_type("thinking");
+            assert_eq!(thinking.len(), 1, "{name}");
+            for reply in run.of_type("assistant_message") {
+                assert_ne!(reply.content, thinking[0].content, "{name}");
+            }
+        }
+        let run = run(&recorded("follow_up")).await;
+        assert_eq!(
+            kinds_without_token_usage(&run),
+            [
+                "system_message",
+                "thinking",
+                "tool_use",
+                "assistant_message"
+            ]
+        );
+    }
+
+    /// Each step repeats its `message.updated`, so the token count arrives
+    /// twice; it is shown once per change.
+    #[tokio::test]
+    async fn repeated_token_counts_are_shown_once() {
+        let run = run(&recorded("tools")).await;
+        let counts: Vec<&str> = run
+            .of_type("token_usage_info")
+            .into_iter()
+            .map(|e| e.content.as_str())
+            .collect();
+        let mut deduped = counts.clone();
+        deduped.dedup();
+        assert_eq!(counts, deduped);
+        assert!(counts.len() >= 2);
+    }
+
+    /// A provider over quota: OpenCode retries with backoff and LR shows each
+    /// attempt. (The final I/O error is the recorder killing the run.)
+    #[tokio::test]
+    async fn a_real_rate_limit_shows_each_retry() {
+        let run = run(&recorded("rate_limited")).await;
+        let retries: Vec<&str> = run
+            .of_type("system_message")
+            .into_iter()
+            .map(|e| e.content.as_str())
+            .filter(|c| c.starts_with("OpenCode retry"))
+            .collect();
+        assert_eq!(retries.len(), 7, "{retries:#?}");
+        assert!(
+            retries
+                .iter()
+                .all(|r| r.contains("exceeded your current quota"))
+        );
+        // Work done between the two bursts is still shown.
+        assert_eq!(run.of_type("tool_use").len(), 1);
+    }
+
+    /// A provider login that can no longer be refreshed ends the session with
+    /// OpenCode's own error, shown as an error.
+    #[tokio::test]
+    async fn a_real_failed_login_is_an_error() {
+        let run = run(&recorded("auth_failed")).await;
+        let errors = run.of_type("error_message");
+        assert!(!errors.is_empty());
+        assert!(
+            errors[0]
+                .content
+                .contains("Invalid or unknown refresh token"),
+            "{}",
+            errors[0].content
+        );
+        assert!(run.of_type("assistant_message").is_empty());
+        assert!(run.of_type("tool_use").is_empty());
     }
 }

@@ -1,3 +1,6 @@
+//! DEPRECATED and unmaintained, like the rest of the `review` crate. See
+//! `crates/review/README.md` and the repo's AGENTS.md before touching it.
+
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tracing::debug;

@@ -57,12 +57,17 @@ pub(super) enum SdkEvent {
     SessionIdle,
     SessionStatus(SessionStatusEvent),
     SessionDiff,
+    /// Session metadata (title, timestamps, summary); nothing to show.
+    SessionUpdated,
     SessionCompacted,
     SessionError(SessionErrorEvent),
     TodoUpdated(TodoUpdatedEvent),
     CommandExecuted,
     TuiSessionSelect,
-    Unknown { type_: String, properties: Value },
+    Unknown {
+        type_: String,
+        properties: Value,
+    },
 }
 
 impl SdkEvent {
@@ -92,6 +97,7 @@ impl SdkEvent {
                 SdkEvent::SessionStatus(serde_json::from_value(envelope.properties).ok()?)
             }
             "session.diff" => SdkEvent::SessionDiff,
+            "session.updated" => SdkEvent::SessionUpdated,
             "session.compacted" => SdkEvent::SessionCompacted,
             "session.error" => {
                 SdkEvent::SessionError(serde_json::from_value(envelope.properties).ok()?)
@@ -342,6 +348,9 @@ pub(super) enum Part {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct TextPart {
+    /// The part's own id, which `message.part.delta` events refer to.
+    #[serde(default)]
+    pub(super) id: Option<String>,
     #[serde(rename = "messageID")]
     pub(super) message_id: String,
     pub(super) text: String,
