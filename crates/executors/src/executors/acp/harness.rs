@@ -26,11 +26,21 @@ use crate::{
     executors::{ExecutorError, ExecutorExitResult, SpawnedChild, acp::AcpEvent},
 };
 
+/// How long to keep muting the client after `session/load` returns. The
+/// agent replays the loaded conversation as notifications before its response,
+/// but the ACP crate runs each notification handler as its own task, so some
+/// may still be queued when the response arrives. Nothing from the new turn
+/// can arrive in this window: the prompt has not been sent yet.
+const LOAD_REPLAY_SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Reusable harness for ACP-based conns (Gemini, Qwen, etc.)
+#[derive(Clone)]
 pub struct AcpAgentHarness {
     session_namespace: String,
     model: Option<String>,
     mode: Option<String>,
+    native_load: bool,
+    session_meta: Option<proto::Meta>,
 }
 
 impl Default for AcpAgentHarness {
@@ -47,6 +57,8 @@ impl AcpAgentHarness {
             session_namespace: "gemini_sessions".to_string(),
             model: None,
             mode: None,
+            native_load: false,
+            session_meta: None,
         }
     }
 
@@ -56,6 +68,8 @@ impl AcpAgentHarness {
             session_namespace: namespace.into(),
             model: None,
             mode: None,
+            native_load: false,
+            session_meta: None,
         }
     }
 
@@ -66,6 +80,21 @@ impl AcpAgentHarness {
 
     pub fn with_mode(mut self, mode: impl Into<String>) -> Self {
         self.mode = Some(mode.into());
+        self
+    }
+
+    /// Resume follow-ups with the agent's own `session/load` instead of a new
+    /// session primed with LR's copy of the history. The history the agent
+    /// replays while loading is left out of the log. If the load fails (the
+    /// agent no longer has the session), LR's copy is used after all.
+    pub fn with_native_session_load(mut self) -> Self {
+        self.native_load = true;
+        self
+    }
+
+    /// `_meta` sent with `session/new` and `session/load`.
+    pub fn with_session_meta(mut self, meta: proto::Meta) -> Self {
+        self.session_meta = Some(meta);
         self
     }
 
@@ -105,9 +134,7 @@ impl AcpAgentHarness {
             None,
             prompt,
             Some(exit_tx),
-            self.session_namespace.clone(),
-            self.model.clone(),
-            self.mode.clone(),
+            self.clone(),
             approvals,
             cancel.clone(),
         )
@@ -158,9 +185,7 @@ impl AcpAgentHarness {
             Some(session_id.to_string()),
             prompt,
             Some(exit_tx),
-            self.session_namespace.clone(),
-            self.model.clone(),
-            self.mode.clone(),
+            self.clone(),
             approvals,
             cancel.clone(),
         )
@@ -180,9 +205,7 @@ impl AcpAgentHarness {
         existing_session: Option<String>,
         prompt: String,
         exit_signal: Option<tokio::sync::oneshot::Sender<ExecutorExitResult>>,
-        session_namespace: String,
-        model: Option<String>,
-        mode: Option<String>,
+        harness: AcpAgentHarness,
         approvals: Option<std::sync::Arc<dyn ExecutorApprovalService>>,
         cancel: CancellationToken,
     ) -> Result<(), ExecutorError> {
@@ -290,6 +313,13 @@ impl AcpAgentHarness {
                             mpsc::unbounded_channel::<crate::executors::acp::AcpEvent>();
 
                         // Create session manager
+                        let AcpAgentHarness {
+                            session_namespace,
+                            model,
+                            mode,
+                            native_load,
+                            session_meta,
+                        } = harness;
                         let session_manager = match SessionManager::new(session_namespace) {
                             Ok(sm) => sm,
                             Err(e) => {
@@ -323,9 +353,41 @@ impl AcpAgentHarness {
                             .initialize(proto::InitializeRequest::new(proto::ProtocolVersion::V1))
                             .await;
 
+                        // Resume natively when the agent supports it
+                        let loaded = match &existing_session {
+                            Some(existing) if native_load => {
+                                client_feedback_handle.set_replaying(true);
+                                let mut req = proto::LoadSessionRequest::new(
+                                    proto::SessionId::new(existing.clone()),
+                                    cwd.clone(),
+                                );
+                                if let Some(meta) = &session_meta {
+                                    req = req.meta(meta.clone());
+                                }
+                                let result = conn.load_session(req).await;
+                                tokio::time::sleep(LOAD_REPLAY_SETTLE).await;
+                                client_feedback_handle.set_replaying(false);
+                                match result {
+                                    Ok(_) => {
+                                        Some((existing.clone(), existing.clone(), prompt.clone()))
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(
+                                            "Could not load ACP session {existing}, \
+                                             replaying LR's copy of its history instead: {e}"
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                            _ => None,
+                        };
+
                         // Handle session creation/forking
                         let (acp_session_id, display_session_id, prompt_to_send) =
-                            if let Some(existing) = existing_session {
+                            if let Some(loaded) = loaded {
+                                loaded
+                            } else if let Some(existing) = existing_session {
                                 // Fork existing session
                                 let new_ui_id = uuid::Uuid::new_v4().to_string();
                                 let _ = session_manager.fork_session(&existing, &new_ui_id);
@@ -335,10 +397,14 @@ impl AcpAgentHarness {
                                     history.map(|h| serde_json::json!({ "history_jsonl": h }));
 
                                 let mut req = proto::NewSessionRequest::new(cwd.clone());
+                                let mut req_meta = session_meta.clone().unwrap_or_default();
                                 if let Some(m) = meta
                                     && let Some(obj) = m.as_object()
                                 {
-                                    req = req.meta(obj.clone());
+                                    req_meta.extend(obj.clone());
+                                }
+                                if !req_meta.is_empty() {
+                                    req = req.meta(req_meta);
                                 }
                                 match conn.new_session(req).await {
                                     Ok(resp) => {
@@ -354,10 +420,11 @@ impl AcpAgentHarness {
                                 }
                             } else {
                                 // New session
-                                match conn
-                                    .new_session(proto::NewSessionRequest::new(cwd.clone()))
-                                    .await
-                                {
+                                let mut req = proto::NewSessionRequest::new(cwd.clone());
+                                if let Some(meta) = session_meta.clone() {
+                                    req = req.meta(meta);
+                                }
+                                match conn.new_session(req).await {
                                     Ok(resp) => {
                                         let sid = resp.session_id.0.to_string();
                                         (sid.clone(), sid, prompt)

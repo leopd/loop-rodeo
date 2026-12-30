@@ -97,8 +97,8 @@ log normalizer.
   `crates/executors/src/executors/<agent>/fixtures/*.jsonl`, with the repo
   path replaced by `/tmp/wt` and the home directory by `/home/user`.
 - The replay tests sit next to each normalizer (`recorded(...)` in
-  `opencode/normalize_logs.rs`, `recorded_sessions` in `claude.rs`, and the
-  Codex ones in `codex/normalize_logs.rs`).
+  `opencode/normalize_logs.rs`, `recorded_sessions` in `claude.rs` and
+  `antigravity.rs`, and the Codex ones in `codex/normalize_logs.rs`).
 - **Re-record whenever an agent's pinned version is bumped**, review the
   fixture diff, and run
   `cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture`
@@ -109,13 +109,19 @@ log normalizer.
 cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
 LR_RECORD_OPENCODE_MODEL=opencode/deepseek-v4.1-flash-free \
   cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
 ```
 
 The recorders need the network and a logged-in CLI, and spend model requests
 (OpenCode's `opencode/*-free` models need no login). They are isolated from
 the machine's own agent setup so nothing can reach a running LR server:
 Claude runs with `--strict-mcp-config --setting-sources project`, OpenCode
-with an empty `XDG_CONFIG_HOME`. They also drop inherited `CLAUDE*`
+with an empty `XDG_CONFIG_HOME`. Antigravity can't be isolated that way
+(`--gemini-dir` also moves its login), so its recorder refuses to run while
+`~/.gemini/config/mcp_config.json` has an enabled `vibe_kanban` entry; disable
+it with `agy mcp disable vibe_kanban` for the recording. agy has no pinned
+version (it updates itself), so re-record when its output changes; the
+current fixtures are from agy 1.6.5. They also drop inherited `CLAUDE*`
 variables: a Claude Code started from inside another Claude Code session
 treats itself as that session's child and fails to log in on its own.
 

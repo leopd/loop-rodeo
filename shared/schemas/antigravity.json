@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "model": {
+      "description": "Model slug, as listed by `agy models`. Sent with ACP `session/set_model`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mode": {
+      "description": "Agent mode: `default`, `accept-edits`, `auto` or `plan`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "yolo": {
+      "description": "Approve every tool call (`--dangerously-skip-permissions`).",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "sandbox": {
+      "description": "Run terminal commands in Antigravity's OS sandbox (`--sandbox`).",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "agent": {
+      "description": "Custom agent to use (`--agent`, see `agy agents`).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "base_command_override": {
+      "title": "Base Command Override",
+      "description": "Override the base command with a custom command",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "additional_params": {
+      "title": "Additional Parameters",
+      "description": "Additional parameters to append to the base command",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "env": {
+      "title": "Environment Variables",
+      "description": "Environment variables to set when running the executor",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "type": "object"
+}

@@ -276,7 +276,7 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
             if is_new {
                 tool_data.index = entry_index.next();
             }
-            let action = map_to_action_type(tool_data);
+            let action = map_to_action_type(tool_data, worktree_path);
             let entry = NormalizedEntry {
                 timestamp: None,
                 entry_type: NormalizedEntryType::ToolUse {
@@ -298,7 +298,7 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
             msg_store.push_patch(patch);
         }
 
-        fn map_to_action_type(tc: &PartialToolCallData) -> ActionType {
+        fn map_to_action_type(tc: &PartialToolCallData, worktree_path: &Path) -> ActionType {
             match tc.kind {
                 agent_client_protocol::ToolKind::Read => {
                     // Special-case: read_many_files style titles parsed via helper
@@ -323,7 +323,7 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
                     }
                 }
                 agent_client_protocol::ToolKind::Edit => {
-                    let changes = extract_file_changes(tc);
+                    let changes = extract_file_changes(tc, worktree_path);
                     ActionType::FileEdit {
                         path: tc
                             .path
@@ -344,7 +344,17 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
                         completed,
                         command
                     );
+                    // Antigravity reports the real exit code in `rawOutput`
+                    // and marks a failed command `completed`.
+                    let raw_exit_code = tc
+                        .raw_output
+                        .as_ref()
+                        .and_then(|o| o.get("exit_code"))
+                        .and_then(serde_json::Value::as_i64)
+                        .and_then(|c| i32::try_from(c).ok());
                     let tc_exit_status = match tc.status {
+                        _ if raw_exit_code.is_some() && completed => raw_exit_code
+                            .map(|code| crate::logs::CommandExitStatus::ExitCode { code }),
                         agent_client_protocol::ToolCallStatus::Completed => {
                             Some(crate::logs::CommandExitStatus::Success { success: true })
                         }
@@ -432,6 +442,12 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
                 agent_client_protocol::ToolKind::Other
                 | agent_client_protocol::ToolKind::Move
                 | _ => {
+                    if let Some(todos) = update_steps_todos(tc) {
+                        return ActionType::TodoManagement {
+                            todos,
+                            operation: "write".to_string(),
+                        };
+                    }
                     // Derive a friendlier tool name from the id if it looks like name-<digits>
                     let tool_name = extract_tool_name_from_id(tc.id.0.as_ref())
                         .unwrap_or_else(|| tc.title.clone());
@@ -466,13 +482,16 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
             }
         }
 
-        fn extract_file_changes(tc: &PartialToolCallData) -> Vec<FileChange> {
+        fn extract_file_changes(tc: &PartialToolCallData, worktree_path: &Path) -> Vec<FileChange> {
             let mut changes = Vec::new();
             for c in &tc.content {
                 if let agent_client_protocol::ToolCallContent::Diff(diff) = c {
                     let path = diff.path.to_string_lossy().to_string();
                     let rel = if !path.is_empty() {
-                        path
+                        workspace_utils::path::make_path_relative(
+                            &path,
+                            &worktree_path.to_string_lossy(),
+                        )
                     } else {
                         tc.path
                             .clone()
@@ -532,6 +551,9 @@ pub fn normalize_logs(msg_store: Arc<MsgStore>, worktree_path: &Path) {
                     AcpEventParser::parse_execute_command(tc)
                 }
                 agent_client_protocol::ToolKind::Think => "Saving memory".to_string(),
+                agent_client_protocol::ToolKind::Other if update_steps_todos(tc).is_some() => {
+                    "Updated to-do list".to_string()
+                }
                 agent_client_protocol::ToolKind::Other => {
                     let tool_name = extract_tool_name_from_id(tc.id.0.as_ref())
                         .unwrap_or_else(|| "tool".to_string());
@@ -687,9 +709,12 @@ impl AcpEventParser {
     /// Parse command from tool title (for execute tools)
     pub fn parse_execute_command(tc: &PartialToolCallData) -> String {
         if let Some(command) = tc.raw_input.as_ref().and_then(|value| {
-            value
-                .as_object()
-                .and_then(|o| o.get("command").and_then(|v| v.as_str()))
+            value.as_object().and_then(|o| {
+                // Antigravity's run_command calls it `CommandLine`.
+                o.get("command")
+                    .or_else(|| o.get("CommandLine"))
+                    .and_then(|v| v.as_str())
+            })
         }) {
             return command.to_string();
         }
@@ -702,6 +727,38 @@ impl AcpEventParser {
         };
         command.trim().to_string()
     }
+}
+
+/// Antigravity keeps its to-do list with an `update_steps` tool (kind `other`)
+/// instead of ACP `plan` updates: `rawInput.steps` is the whole list, each
+/// step a `title` and a `status` of `pending`, `in_progress` or `done`.
+fn update_steps_todos(tc: &PartialToolCallData) -> Option<Vec<TodoItem>> {
+    if !tc.title.ends_with("update_steps") {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Step {
+        title: String,
+        status: String,
+    }
+    #[derive(Deserialize)]
+    struct Steps {
+        steps: Vec<Step>,
+    }
+    let Steps { steps } = serde_json::from_value(tc.raw_input.clone()?).ok()?;
+    Some(
+        steps
+            .into_iter()
+            .map(|step| TodoItem {
+                content: step.title,
+                status: match step.status.as_str() {
+                    "done" => "completed".to_string(),
+                    _ => step.status,
+                },
+                priority: None,
+            })
+            .collect(),
+    )
 }
 
 /// `cmd (description)` -> `cmd`. Only a parenthesised group that ends the

@@ -34,6 +34,7 @@
               "agents/openai-codex",
               "agents/github-copilot",
               "agents/gemini-cli",
+              "agents/antigravity",
               "agents/amp",
               "agents/cursor-cli",
               "agents/opencode",

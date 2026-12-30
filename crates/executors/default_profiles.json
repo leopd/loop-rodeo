@@ -238,6 +238,24 @@
         }
       }
     },
+    "ANTIGRAVITY": {
+      "DEFAULT": {
+        "ANTIGRAVITY": {
+          "yolo": true
+        }
+      },
+      "PLAN": {
+        "ANTIGRAVITY": {
+          "mode": "plan",
+          "yolo": true
+        }
+      },
+      "APPROVALS": {
+        "ANTIGRAVITY": {
+          "yolo": false
+        }
+      }
+    },
     "CURSOR_AGENT": {
       "DEFAULT": {
         "CURSOR_AGENT": {

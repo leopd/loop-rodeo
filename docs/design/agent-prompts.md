@@ -36,10 +36,12 @@ From there:
 
 - **Agents with a system-prompt option** return `true` from
   `StandardCodingAgentExecutor::delivers_system_prompt` and add it on every
-  launch, follow-ups included. Today that is only Claude Code
-  (`--append-system-prompt`). The system prompt is not stored in the resumed
-  conversation, so this is not repeated history, and edits take effect on the
-  next follow-up.
+  launch, follow-ups included. Today that is Claude Code
+  (`--append-system-prompt`) and Antigravity (`_meta.antigravity.systemPrompt.append`
+  on ACP `session/new` and `session/load`; measured with agy 1.6.5, the text
+  given to `session/load` replaces the session's earlier one rather than adding
+  to it). The system prompt is not stored in the resumed conversation, so this
+  is not repeated history, and edits take effect on the next follow-up.
 - **Every other agent** gets it in front of the first message of a session
   (`ExecutionEnv::first_message`, applied by `CodingAgentInitialRequest` and by
   `ReviewRequest` when it starts a fresh session). Follow-ups don't get it
@@ -50,8 +52,8 @@ From there:
 To move an agent to native delivery, find the CLI flag that *appends* to its
 system prompt (not one that replaces it), add it in that executor's spawn and
 follow-up paths, and return `true` from `delivers_system_prompt`.
-`executors::tests::only_claude_code_delivers_the_system_prompt_itself` has to
-be updated with it.
+`executors::tests::only_claude_code_and_antigravity_deliver_the_system_prompt_themselves`
+has to be updated with it.
 
 Not yet checked: Cursor's real CLI. On the machine this was built on,
 `cursor-agent` had been replaced by a symlink to Grok's `agent-host`, which has

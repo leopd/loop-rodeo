@@ -68,7 +68,7 @@ still tries to load it. Delete it if it bothers you.
 
 ### Other agents: refresh LR's own entry
 
-Cursor, Codex, OpenCode, Gemini, Qwen, Copilot, Amp and Droid still read the
+Cursor, Codex, OpenCode, Gemini, Qwen, Copilot, Amp, Droid and Antigravity still read the
 server from their config file. `register_lr_server` now keeps LR's entry
 current:
 

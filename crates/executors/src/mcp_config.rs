@@ -401,6 +401,9 @@ fn adapter_for(agent: &CodingAgent) -> Adapter {
 
     match agent {
         CodingAgent::ClaudeCode(_) | CodingAgent::Amp(_) | CodingAgent::Droid(_) => Passthrough,
+        // Antigravity's `mcp_config.json` reads `command`/`args`/`env`, and
+        // takes `url` as an alias for its own `serverUrl`.
+        CodingAgent::Antigravity(_) => Passthrough,
         CodingAgent::QwenCode(_) | CodingAgent::Gemini(_) => Gemini,
         CodingAgent::CursorAgent(_) => Cursor,
         CodingAgent::Codex(_) => Codex,

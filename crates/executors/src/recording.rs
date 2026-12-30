@@ -14,13 +14,16 @@
 //! ```text
 //! cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
 //! cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+//! cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! The runs are isolated from the machine's own agent setup, so nothing can
 //! reach a running LR server: Claude gets `--strict-mcp-config` (no MCP
 //! servers) and `--setting-sources project` (no user settings, hooks or
 //! plugins), OpenCode gets an empty `XDG_CONFIG_HOME` (its login lives under
-//! `XDG_DATA_HOME` and still works). Paths are scrubbed before writing: the
+//! `XDG_DATA_HOME` and still works). Antigravity can't be pointed at another
+//! config without losing its login (`--gemini-dir` moves the token too), so
+//! its recorder refuses to run while LR's server is in agy's MCP config. Paths are scrubbed before writing: the
 //! repo becomes [`WT`] and the home directory `/home/user`.
 
 use std::{
@@ -249,6 +252,12 @@ pub fn scrub(line: &str, sandbox: &Sandbox) -> String {
         // As Claude's per-project directory name (`~/.claude/projects/-tmp-…`).
         s = s.replace(&from.replace('/', "-"), &to.replace('/', "-"));
     }
+    // Owner and group columns of `ls -l` output.
+    if let Ok(user) = std::env::var("USER")
+        && !user.is_empty()
+    {
+        s = s.replace(&format!(" {user} {user} "), " user user ");
+    }
     if let Some(home) = dirs::home_dir() {
         let home = home.to_string_lossy();
         s = s.replace(home.as_ref(), "/home/user");
@@ -461,6 +470,91 @@ mod opencode {
     }
 }
 
+mod antigravity {
+    use super::*;
+    use crate::{executors::antigravity::Antigravity, mcp_config::LR_SERVER_NAME};
+
+    /// Which model to record with: `LR_RECORD_AGY_MODEL`, else the cheapest
+    /// Gemini one.
+    fn model() -> String {
+        std::env::var("LR_RECORD_AGY_MODEL").unwrap_or_else(|_| "gemini-4-neon-low".to_string())
+    }
+
+    fn executor(approver: Arc<RecordingApprover>) -> Antigravity {
+        // `yolo` off so tool calls go through the approval service, as in the
+        // APPROVALS variant.
+        let mut executor: Antigravity = serde_json::from_value(serde_json::json!({
+            "model": model(),
+            "additional_params": ["--disable-telemetry"]
+        }))
+        .expect("antigravity executor config");
+        executor.use_approvals(approver);
+        executor
+    }
+
+    /// agy reads MCP servers from the user's own config and has no flag to
+    /// skip them, so refuse to record while LR's server is listed there.
+    fn assert_no_lr_server() {
+        let Some(path) = executor(Arc::default()).default_mcp_config_path() else {
+            return;
+        };
+        let config: Value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or(Value::Null);
+        let server = &config["mcpServers"][LR_SERVER_NAME];
+        assert!(
+            server.is_null() || server["disabled"] == Value::Bool(true),
+            "{} lists the {LR_SERVER_NAME} MCP server, so a recording could reach a \
+             running LR. Run `agy mcp disable {LR_SERVER_NAME}` first (and \
+             `agy mcp enable {LR_SERVER_NAME}` afterwards).",
+            path.display()
+        );
+    }
+
+    const SYSTEM_PROMPT: &str = "# Recording\n\nEnd every reply with the word ROGER.";
+
+    /// Writes `antigravity/fixtures/{tools,follow_up}.jsonl`. The follow-up
+    /// resumes agy's own session (`session/load`).
+    #[tokio::test]
+    #[ignore = "runs the real agy CLI and spends model requests"]
+    async fn record_antigravity_tools_and_follow_up() {
+        assert_no_lr_server();
+        let sandbox = Sandbox::new();
+        let approver = Arc::new(RecordingApprover::default());
+        let executor = executor(approver.clone());
+        // Delivered in the session `_meta`, on the load too; the replies show
+        // whether agy applied it.
+        let env = sandbox
+            .env()
+            .with_system_prompt(Some(SYSTEM_PROMPT.to_string()));
+
+        let spawned = executor
+            .spawn(&sandbox.repo, TOOLS_PROMPT, &env)
+            .await
+            .expect("spawn agy");
+        let (out, err) = capture(spawned, Duration::from_secs(300)).await;
+        eprintln!("recording: stderr: {err:#?}");
+        eprintln!(
+            "recording: approvals asked: {:?}",
+            approver.asked.lock().unwrap()
+        );
+        assert!(!out.is_empty(), "agy printed nothing");
+        let path = write_fixture("antigravity/fixtures/tools.jsonl", &out, &sandbox);
+
+        let session_id = session_id_of(&executor, &out)
+            .await
+            .unwrap_or_else(|| panic!("no session id in {}", path.display()));
+        let spawned = executor
+            .spawn_follow_up(&sandbox.repo, FOLLOW_UP_PROMPT, &session_id, None, &env)
+            .await
+            .expect("spawn agy follow-up");
+        let (out, err) = capture(spawned, Duration::from_secs(180)).await;
+        eprintln!("recording: follow-up stderr: {err:#?}");
+        write_fixture("antigravity/fixtures/follow_up.jsonl", &out, &sandbox);
+    }
+}
+
 /// Prints what the normalizer makes of every recorded fixture, entry by
 /// entry. Run it after re-recording to review the change before updating the
 /// replay tests' expectations:
@@ -470,14 +564,15 @@ mod opencode {
 #[ignore = "prints fixtures for review; asserts nothing"]
 async fn dump_fixtures() {
     use crate::{
-        executors::{claude::ClaudeCode, opencode::Opencode},
+        executors::{antigravity::Antigravity, claude::ClaudeCode, opencode::Opencode},
         logs::utils::test_support::{entry_kind, run_normalizer},
     };
 
     let claude: ClaudeCode = serde_json::from_value(serde_json::json!({})).unwrap();
     let opencode: Opencode = serde_json::from_value(serde_json::json!({})).unwrap();
+    let antigravity: Antigravity = serde_json::from_value(serde_json::json!({})).unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/executors");
-    for agent in ["claude", "opencode"] {
+    for agent in ["claude", "opencode", "antigravity"] {
         let Ok(entries) = std::fs::read_dir(dir.join(agent).join("fixtures")) else {
             continue;
         };
@@ -489,6 +584,9 @@ async fn dump_fixtures() {
             let run = match agent {
                 "claude" => {
                     run_normalizer(&lines, |s| claude.normalize_logs(s, Path::new(WT))).await
+                }
+                "antigravity" => {
+                    run_normalizer(&lines, |s| antigravity.normalize_logs(s, Path::new(WT))).await
                 }
                 _ => run_normalizer(&lines, |s| opencode.normalize_logs(s, Path::new(WT))).await,
             };

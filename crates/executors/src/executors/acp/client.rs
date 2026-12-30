@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use agent_client_protocol::{self as acp};
 use async_trait::async_trait;
@@ -19,6 +22,9 @@ pub struct AcpClient {
     approvals: Option<Arc<dyn ExecutorApprovalService>>,
     feedback_queue: Arc<Mutex<Vec<String>>>,
     cancel: CancellationToken,
+    /// Set while the agent replays a loaded session's history, which is
+    /// already in the log and must not be added again.
+    replaying: Arc<AtomicBool>,
 }
 
 impl AcpClient {
@@ -33,7 +39,13 @@ impl AcpClient {
             approvals,
             feedback_queue: Arc::new(Mutex::new(Vec::new())),
             cancel,
+            replaying: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Drop session updates (see [`Self::replaying`]) until set back to false.
+    pub fn set_replaying(&self, replaying: bool) {
+        self.replaying.store(replaying, Ordering::SeqCst);
     }
 
     pub fn record_user_prompt_event(&self, prompt: &str) {
@@ -191,6 +203,9 @@ impl acp::Client for AcpClient {
     }
 
     async fn session_notification(&self, args: acp::SessionNotification) -> Result<(), acp::Error> {
+        if self.replaying.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         // Convert to typed events
         let event = match args.update {
             acp::SessionUpdate::AgentMessageChunk(chunk) => Some(AcpEvent::Message(chunk.content)),
@@ -266,5 +281,40 @@ impl acp::Client for AcpClient {
 
     async fn ext_notification(&self, _args: acp::ExtNotification) -> Result<(), acp::Error> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acp::Client as _;
+
+    use super::*;
+
+    fn chunk(text: &str) -> acp::SessionNotification {
+        acp::SessionNotification::new(
+            acp::SessionId::new("s"),
+            acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(
+                acp::ContentBlock::Text(acp::TextContent::new(text)),
+            )),
+        )
+    }
+
+    #[tokio::test]
+    async fn replayed_history_is_dropped() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let client = AcpClient::new(tx, None, CancellationToken::new());
+        // The harness keeps a clone, as it does for feedback.
+        let handle = client.clone();
+
+        handle.set_replaying(true);
+        client.session_notification(chunk("old")).await.unwrap();
+        handle.set_replaying(false);
+        client.session_notification(chunk("new")).await.unwrap();
+
+        let got: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|e| e.to_string())
+            .collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("new"), "{got:?}");
     }
 }

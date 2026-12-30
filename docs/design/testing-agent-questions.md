@@ -19,7 +19,7 @@ tool** instead of asking in prose and ending its turn. That is what this is for.
 | Cursor | `ask_user_question` MCP tool | ✅ works end to end (see record below) |
 | Codex | `ask_user_question` MCP tool | ❌ never run |
 | OpenCode | native `question` tool; `question.asked` answered in the executor | ✅ works end to end (mouse only; see record below) |
-| Gemini / Copilot / Qwen / Amp / Droid | `ask_user_question` MCP tool | ❌ never run, not installed here |
+| Gemini / Copilot / Qwen / Amp / Droid / Antigravity | `ask_user_question` MCP tool | ❌ never run, not installed here |
 
 Cursor was known to ask in prose when it has no question tool — that was measured,
 not assumed (`cursor-agent -p`, 4 typed tool calls, no ask tool, no prompt event).
@@ -90,6 +90,7 @@ top-level `"//"` note explaining it:
 | Copilot | `~/.copilot/mcp-config.json` |
 | Amp | `~/.config/amp/settings.json` (nested under the literal key `amp.mcpServers`) |
 | Droid | `~/.factory/mcp.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` (no `"//"` note: untested whether its loader accepts one) |
 
 OpenCode is the awkward one: LR uses `opencode.json` only if it already exists,
 otherwise it writes `opencode.jsonc`. So on a fresh install, look for the

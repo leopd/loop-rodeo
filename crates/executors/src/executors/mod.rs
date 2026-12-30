@@ -20,8 +20,8 @@ use crate::{
     command::CommandBuildError,
     env::ExecutionEnv,
     executors::{
-        amp::Amp, claude::ClaudeCode, codex::Codex, copilot::Copilot, cursor::CursorAgent,
-        droid::Droid, gemini::Gemini, opencode::Opencode, qwen::QwenCode,
+        amp::Amp, antigravity::Antigravity, claude::ClaudeCode, codex::Codex, copilot::Copilot,
+        cursor::CursorAgent, droid::Droid, gemini::Gemini, opencode::Opencode, qwen::QwenCode,
     },
     logs::utils::patch,
     mcp_config::McpConfig,
@@ -29,6 +29,7 @@ use crate::{
 
 pub mod acp;
 pub mod amp;
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
@@ -116,6 +117,7 @@ pub enum CodingAgent {
     QwenCode,
     Copilot,
     Droid,
+    Antigravity,
     #[cfg(feature = "qa-mode")]
     QaMock(QaMockExecutor),
 }
@@ -186,7 +188,11 @@ impl CodingAgent {
                 BaseAgentCapability::SetupHelper,
                 BaseAgentCapability::ContextUsage,
             ],
-            Self::Amp(_) | Self::Gemini(_) | Self::QwenCode(_) | Self::Droid(_) => {
+            Self::Amp(_)
+            | Self::Gemini(_)
+            | Self::QwenCode(_)
+            | Self::Droid(_)
+            | Self::Antigravity(_) => {
                 vec![BaseAgentCapability::SessionFork]
             }
             Self::CursorAgent(_) => vec![BaseAgentCapability::SetupHelper],
@@ -449,7 +455,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_claude_code_delivers_the_system_prompt_itself() {
+    fn only_claude_code_and_antigravity_deliver_the_system_prompt_themselves() {
         // Every other agent relies on the spawn actions putting it in front of
         // the first message; claiming to deliver it without doing so would
         // silently drop the user's instructions.
@@ -460,7 +466,10 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 agent.delivers_system_prompt(),
-                *executor == BaseCodingAgent::ClaudeCode,
+                matches!(
+                    executor,
+                    BaseCodingAgent::ClaudeCode | BaseCodingAgent::Antigravity
+                ),
                 "{executor}"
             );
         }

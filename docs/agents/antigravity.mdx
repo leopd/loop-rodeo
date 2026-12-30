@@ -1,0 +1,49 @@
+---
+title: "Antigravity CLI"
+description: "Set up Google's Antigravity CLI (agy) as a coding agent"
+icon: "rocket"
+---
+
+Vibe Kanban runs the Antigravity CLI through its Agent Client Protocol mode (`agy acp`). Tool approvals work the same way as for Gemini CLI. Follow-ups resume Antigravity's own conversation, so the agent keeps its full context, and your agent instructions are added to Antigravity's system prompt rather than to the first message.
+
+<Steps>
+<Step title="Install the Antigravity CLI">
+  On Linux or macOS, Google's install script puts a native `agy` binary in `~/.local/bin`:
+
+  ```bash
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+  ```
+
+  For Windows and other options, see the [official Antigravity documentation](https://antigravity.google/docs/cli/).
+</Step>
+
+<Step title="Sign in">
+  ```bash
+  agy login
+  ```
+
+  <Check>
+  `agy login --status` exits with status 0 when you are signed in.
+  </Check>
+</Step>
+
+<Step title="Start Vibe Kanban">
+  ```bash
+  npx vibe-kanban
+  ```
+
+  You can now select Antigravity when creating task attempts. The `agy` binary must be on the `PATH` of the shell that starts Vibe Kanban.
+</Step>
+</Steps>
+
+## Variants
+
+| Variant | Behaviour |
+| --- | --- |
+| `DEFAULT` | Approves every tool call (`--dangerously-skip-permissions`) |
+| `PLAN` | Starts the session in Antigravity's `plan` mode |
+| `APPROVALS` | Sends each tool request to Vibe Kanban for you to approve |
+
+## MCP servers
+
+Antigravity reads MCP servers from `~/.gemini/config/mcp_config.json`. Servers you add in **Settings → MCP Servers** for Antigravity are written there.
