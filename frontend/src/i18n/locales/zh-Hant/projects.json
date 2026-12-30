@@ -24,5 +24,7 @@
   "projectNotFound": "您要查找的專案不存在或已被刪除。",
   "viewProject": "查看專案",
   "openInIDE": "在 IDE 中開啟",
-  "createdDate": "建立於 {{date}}"
+  "createdDate": "建立於 {{date}}",
+  "activeAgents_one": "{{count}} 個代理正在工作",
+  "activeAgents_other": "{{count}} 個代理正在工作"
 }

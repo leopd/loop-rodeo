@@ -34,6 +34,7 @@ import {
   UpdateProject,
   ReorderProjects,
   ReorderProjectRepos,
+  ProjectActiveCount,
   UpdateTask,
   ReorderTask,
   UpdateTag,
@@ -271,6 +272,12 @@ export const projectsApi = {
       method: 'DELETE',
     });
     return handleApiResponse<void>(response);
+  },
+
+  /** Busy-task counts per project; projects with none are left out. */
+  activeCounts: async (): Promise<ProjectActiveCount[]> => {
+    const response = await makeRequest('/api/projects/active-counts');
+    return handleApiResponse<ProjectActiveCount[]>(response);
   },
 
   /** Save the display order; `projectIds` lists every project, first to last. */

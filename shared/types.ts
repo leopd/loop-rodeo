@@ -15,6 +15,13 @@ agent_prompt: string | null, remote_project_id: string | null, created_at: Date,
  */
 sort_order: number, };
 
+export type ProjectActiveCount = { project_id: string, 
+/**
+ * Tasks with a running coding agent, setup or cleanup script: the same
+ * test as the board's in-progress spinner (`has_in_progress_attempt`).
+ */
+active_tasks: number, };
+
 export type CreateProject = { name: string, repositories: Array<CreateProjectRepo>, };
 
 export type UpdateProject = { name: string | null, 

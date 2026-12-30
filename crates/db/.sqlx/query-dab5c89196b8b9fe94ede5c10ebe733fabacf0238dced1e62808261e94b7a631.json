@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.project_id               AS \"project_id!: Uuid\",\n                      COUNT(DISTINCT t.id)       AS \"active_tasks!: i64\"\n                 FROM tasks t\n                 JOIN workspaces w           ON w.task_id = t.id\n                 JOIN sessions s             ON s.workspace_id = w.id\n                 JOIN execution_processes ep ON ep.session_id = s.id\n                WHERE ep.status = 'running'\n                  AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')\n                GROUP BY t.project_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "project_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "tasks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "name": "active_tasks!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dab5c89196b8b9fe94ede5c10ebe733fabacf0238dced1e62808261e94b7a631"
+}

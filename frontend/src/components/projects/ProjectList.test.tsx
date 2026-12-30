@@ -29,11 +29,13 @@ const mocks = vi.hoisted(() => ({
     isFocused: boolean;
     setError: (e: string) => void;
     onEdit: (p: Project) => void;
+    activeTasks?: number;
   }>,
   clicked: [] as string[],
   dragStarts: [] as string[],
   dndProps: null as null | { onDragEnd?: (e: DragEndEvent) => void },
   reorder: vi.fn(),
+  activeCounts: {} as Record<string, number>,
 }));
 
 vi.mock('@/lib/api', () => ({
@@ -68,6 +70,10 @@ vi.mock('react-router-dom', () => ({
 
 vi.mock('@/hooks/useProjects', () => ({
   useProjects: () => mocks.projects,
+}));
+
+vi.mock('@/hooks/useProjectActiveCounts', () => ({
+  useProjectActiveCounts: () => mocks.activeCounts,
 }));
 
 vi.mock('@/components/dialogs/projects/ProjectFormDialog', () => ({
@@ -138,6 +144,7 @@ beforeEach(() => {
   mocks.dragStarts = [];
   mocks.dndProps = null;
   mocks.reorder.mockReset().mockResolvedValue([]);
+  mocks.activeCounts = {};
 });
 
 afterEach(cleanup);
@@ -163,6 +170,16 @@ describe('ProjectList', () => {
     render(<ProjectList />);
 
     expect(renderedNames()).toEqual(['Project b', 'Project a', 'Project c']);
+  });
+
+  it('hands each card its busy-task count, zero when it has none', () => {
+    mocks.projects.projects = [project('a'), project('b')];
+    mocks.activeCounts = { b: 2 };
+    render(<ProjectList />);
+
+    const cards = latestCards();
+    expect(cards.get('a')!.activeTasks).toBe(0);
+    expect(cards.get('b')!.activeTasks).toBe(2);
   });
 
   it('focuses the first project once projects load', () => {

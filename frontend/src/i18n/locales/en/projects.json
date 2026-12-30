@@ -24,5 +24,7 @@
   "projectNotFound": "The project you're looking for doesn't exist or has been deleted.",
   "viewProject": "View Project",
   "openInIDE": "Open in IDE",
-  "createdDate": "Created {{date}}"
+  "createdDate": "Created {{date}}",
+  "activeAgents_one": "{{count}} agent busy",
+  "activeAgents_other": "{{count}} agents busy"
 }

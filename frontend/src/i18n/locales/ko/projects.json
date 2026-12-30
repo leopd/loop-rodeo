@@ -24,5 +24,7 @@
   "projectNotFound": "찾으시는 프로젝트가 존재하지 않거나 삭제되었습니다.",
   "viewProject": "프로젝트 보기",
   "openInIDE": "IDE에서 열기",
-  "createdDate": "생성일 {{date}}"
+  "createdDate": "생성일 {{date}}",
+  "activeAgents_one": "에이전트 {{count}}개 작업 중",
+  "activeAgents_other": "에이전트 {{count}}개 작업 중"
 }

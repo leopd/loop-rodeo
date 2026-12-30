@@ -58,6 +58,16 @@ pub struct ReorderProjects {
     pub project_ids: Vec<Uuid>,
 }
 
+/// How many of a project's tasks have an agent busy on them right now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProjectActiveCount {
+    pub project_id: Uuid,
+    /// Tasks with a running coding agent, setup or cleanup script: the same
+    /// test as the board's in-progress spinner (`has_in_progress_attempt`).
+    #[ts(type = "number")]
+    pub active_tasks: i64,
+}
+
 #[derive(Debug, Serialize, TS)]
 pub struct SearchResult {
     pub path: String,
@@ -80,6 +90,25 @@ impl Project {
         sqlx::query_scalar!(r#"SELECT COUNT(*) as "count!: i64" FROM projects"#)
             .fetch_one(pool)
             .await
+    }
+
+    /// Busy-task counts for every project with at least one busy task.
+    /// Projects with none are left out.
+    pub async fn active_counts(pool: &SqlitePool) -> Result<Vec<ProjectActiveCount>, sqlx::Error> {
+        sqlx::query_as!(
+            ProjectActiveCount,
+            r#"SELECT t.project_id               AS "project_id!: Uuid",
+                      COUNT(DISTINCT t.id)       AS "active_tasks!: i64"
+                 FROM tasks t
+                 JOIN workspaces w           ON w.task_id = t.id
+                 JOIN sessions s             ON s.workspace_id = w.id
+                 JOIN execution_processes ep ON ep.session_id = s.id
+                WHERE ep.status = 'running'
+                  AND ep.run_reason IN ('setupscript','cleanupscript','codingagent')
+                GROUP BY t.project_id"#
+        )
+        .fetch_all(pool)
+        .await
     }
 
     pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Self>, sqlx::Error> {

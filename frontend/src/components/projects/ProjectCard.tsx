@@ -16,6 +16,7 @@ import {
   Edit,
   ExternalLink,
   FolderOpen,
+  Loader2,
   MoreHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -32,9 +33,17 @@ type Props = {
   isFocused: boolean;
   setError: (error: string) => void;
   onEdit: (project: Project) => void;
+  /** Tasks in this project with an agent busy right now. */
+  activeTasks?: number;
 };
 
-function ProjectCard({ project, isFocused, setError, onEdit }: Props) {
+function ProjectCard({
+  project,
+  isFocused,
+  setError,
+  onEdit,
+  activeTasks = 0,
+}: Props) {
   const navigate = useNavigateWithSearch();
   const ref = useRef<HTMLDivElement>(null);
   const handleOpenInEditor = useOpenProjectInEditor(project);
@@ -136,11 +145,22 @@ function ProjectCard({ project, isFocused, setError, onEdit }: Props) {
             </DropdownMenu>
           </div>
         </div>
-        <CardDescription className="flex items-center">
-          <Calendar className="mr-1 h-3 w-3" />
-          {t('createdDate', {
-            date: new Date(project.created_at).toLocaleDateString(),
-          })}
+        <CardDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center">
+            <Calendar className="mr-1 h-3 w-3" />
+            {t('createdDate', {
+              date: new Date(project.created_at).toLocaleDateString(),
+            })}
+          </span>
+          {activeTasks > 0 && (
+            <span
+              className="flex items-center text-blue-500"
+              data-testid="project-active-agents"
+            >
+              <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+              {t('activeAgents', { count: activeTasks })}
+            </span>
+          )}
         </CardDescription>
       </CardHeader>
     </Card>

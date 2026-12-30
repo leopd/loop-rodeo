@@ -1081,6 +1081,32 @@ mod tests {
     // --- running finders ------------------------------------------------
 
     #[tokio::test]
+    async fn project_active_counts_count_busy_tasks_once_and_skip_idle_projects() {
+        let pool = migrated_pool().await;
+        let busy = seed(&pool).await;
+        // A second task in the same project, busy with two runs at once.
+        let other = seed_workspace_in(&pool, busy.project_id).await;
+        create(&pool, busy.session_id, R::CodingAgent, t(0)).await;
+        create(&pool, other.session_id, R::SetupScript, t(1)).await;
+        create(&pool, other.session_id, R::CodingAgent, t(2)).await;
+        // Finished runs and dev servers don't make a task busy.
+        let idle = seed(&pool).await;
+        let done = create(&pool, idle.session_id, R::CodingAgent, t(3)).await;
+        finish(&pool, done, S::Completed).await;
+        create(&pool, idle.session_id, R::DevServer, t(4)).await;
+
+        let counts = Project::active_counts(&pool).await.unwrap();
+
+        assert_eq!(
+            counts,
+            vec![crate::models::project::ProjectActiveCount {
+                project_id: busy.project_id,
+                active_tasks: 2,
+            }]
+        );
+    }
+
+    #[tokio::test]
     async fn find_running_lists_only_running_processes_oldest_first() {
         let pool = migrated_pool().await;
         let s = seed(&pool).await;

@@ -13,7 +13,10 @@ use axum::{
     routing::{get, post, put},
 };
 use db::models::{
-    project::{CreateProject, Project, ProjectError, ReorderProjects, SearchResult, UpdateProject},
+    project::{
+        CreateProject, Project, ProjectActiveCount, ProjectError, ReorderProjects, SearchResult,
+        UpdateProject,
+    },
     project_repo::{CreateProjectRepo, ProjectRepo, ReorderProjectRepos},
     repo::Repo,
 };
@@ -32,6 +35,15 @@ pub async fn get_projects(
 ) -> Result<ResponseJson<ApiResponse<Vec<Project>>>, ApiError> {
     let projects = Project::find_all(&deployment.db().pool).await?;
     Ok(ResponseJson(ApiResponse::success(projects)))
+}
+
+/// How many tasks in each project have an agent busy right now, for the
+/// project list. Projects with none are left out.
+pub async fn get_active_counts(
+    State(deployment): State<DeploymentImpl>,
+) -> Result<ResponseJson<ApiResponse<Vec<ProjectActiveCount>>>, ApiError> {
+    let counts = Project::active_counts(&deployment.db().pool).await?;
+    Ok(ResponseJson(ApiResponse::success(counts)))
 }
 
 pub async fn reorder_projects(
@@ -407,6 +419,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
             get(get_project_repository).delete(delete_project_repository),
         )
         .route("/order", put(reorder_projects))
+        .route("/active-counts", get(get_active_counts))
         .route("/stream/ws", get(stream_projects_ws))
         .nest("/{id}", project_id_router);
 

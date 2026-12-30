@@ -24,5 +24,7 @@
   "projectNotFound": "Le projet que vous recherchez n'existe pas ou a été supprimé.",
   "viewProject": "Voir le projet",
   "openInIDE": "Ouvrir dans l'IDE",
-  "createdDate": "Créé le {{date}}"
+  "createdDate": "Créé le {{date}}",
+  "activeAgents_one": "{{count}} agent en cours",
+  "activeAgents_other": "{{count}} agents en cours"
 }

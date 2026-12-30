@@ -15,6 +15,7 @@ fn generate_types_content() -> String {
 
     let decls: Vec<String> = vec![
         db::models::project::Project::decl(),
+        db::models::project::ProjectActiveCount::decl(),
         db::models::project::CreateProject::decl(),
         db::models::project::UpdateProject::decl(),
         db::models::project::ReorderProjects::decl(),

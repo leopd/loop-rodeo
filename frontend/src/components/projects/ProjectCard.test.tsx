@@ -4,7 +4,10 @@ import type { ReactNode } from 'react';
 import type { Project } from 'shared/types';
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, opts?: { count?: number }) =>
+      opts?.count === undefined ? key : `${key}:${opts.count}`,
+  }),
 }));
 
 // Radix opens its menu on pointer events jsdom doesn't model well, and portals
@@ -80,6 +83,7 @@ function renderCard(
     isFocused: boolean;
     setError: (e: string) => void;
     onEdit: (p: Project) => void;
+    activeTasks: number;
   }> = {}
 ) {
   const props = {
@@ -116,6 +120,23 @@ describe('ProjectCard', () => {
 
     expect(screen.getByText('My Project')).not.toBeNull();
     expect(screen.getByText('createdDate')).not.toBeNull();
+  });
+
+  it('shows how many agents are busy', () => {
+    renderCard({ activeTasks: 3 });
+
+    expect(screen.getByTestId('project-active-agents').textContent).toBe(
+      'activeAgents:3'
+    );
+  });
+
+  it('shows no busy count when no agent is busy', () => {
+    renderCard({ activeTasks: 0 });
+    expect(screen.queryByTestId('project-active-agents')).toBeNull();
+    cleanup();
+
+    renderCard();
+    expect(screen.queryByTestId('project-active-agents')).toBeNull();
   });
 
   it("opens the project's task board when clicked", () => {

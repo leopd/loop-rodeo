@@ -26,6 +26,7 @@ import { SortableProjectCard } from '@/components/projects/SortableProjectCard';
 import { useKeyCreate, Scope } from '@/keyboard';
 import { useProjects } from '@/hooks/useProjects';
 import { useProjectReorder } from '@/hooks/useProjectReorder';
+import { useProjectActiveCounts } from '@/hooks/useProjectActiveCounts';
 
 /**
  * How far (px) the pointer must move before a press on a card becomes a drag.
@@ -37,6 +38,7 @@ export function ProjectList() {
   const navigate = useNavigate();
   const { t } = useTranslation('projects');
   const { projects, isLoading, error: projectsError } = useProjects();
+  const activeCounts = useProjectActiveCounts();
   const [error, setError] = useState('');
   const [focusedProjectId, setFocusedProjectId] = useState<string | null>(null);
 
@@ -154,6 +156,7 @@ export function ProjectList() {
                   isFocused={focusedProjectId === project.id}
                   setError={setError}
                   onEdit={handleEditProject}
+                  activeTasks={activeCounts[project.id] ?? 0}
                 />
               ))}
             </div>
