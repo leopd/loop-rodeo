@@ -40,6 +40,7 @@ Model discovery is *not* uniform across agents. Verified on this machine:
 | `OPENCODE` | `opencode models` → `provider/model` lines. Richer: the local server LR already spawns (`opencode serve`) exposes `GET /provider`, which returns display names **and** context windows — LR already parses this in `executors/opencode/models.rs` | ✅ `opencode models` works |
 | `CLAUDE_CODE` | **No** `--list-models` / `models` subcommand exists. `--model` accepts an alias (`fable`, `opus`, `sonnet`) or a full ID, passed straight through to the API with no client-side allow-list | ✅ confirmed via `claude --help` |
 | `CURSOR_AGENT` | `cursor-agent --list-models` — **requires authentication**. Format is `id - Human Label` under an `Available models` header | ✅ verified both ways: logged out it replies `Error: Authentication required. Run 'agent login'...` and **still exits zero**, so the exit status can't be used to detect it; logged in it returns 256 models |
+| `ANTIGRAVITY` | `agy models` — non-TTY stdout is `<slug>\t<display name>` (stderr prints `Fetching available models...`). Effort is baked into each slug | ✅ verified live against `agy@1.6.5` (23 models); `additional_params` are skipped because `agy models` rejects session flags |
 | `DROID`, `GEMINI`, `QWEN_CODE`, `AMP`, `COPILOT` | none investigated — **explicitly out of scope**, these stay frozen on their static lists | — |
 
 So the design must treat discovery as an **optional, per-agent capability with a
