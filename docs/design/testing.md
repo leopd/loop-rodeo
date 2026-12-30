@@ -107,37 +107,94 @@ log normalizer.
 - The replay tests sit next to each normalizer (`recorded(...)` in
   `opencode/normalize_logs.rs`, `recorded_sessions` in `claude.rs` and
   `antigravity.rs`, and the Codex ones in `codex/normalize_logs.rs`).
-- **Re-record whenever an agent's pinned version is bumped**, review the
-  fixture diff, and run
-  `cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture`
-  to see what the normalizer now makes of each one before updating the
-  expectations.
+- Each agent's `fixtures/RECORDED_WITH` names the package and version its
+  recordings came from (`opencode-ai@1.18.15`). The recorders write it.
+
+### Fixtures must match the pin
+
+**Bumping an agent's pinned CLI version includes re-recording its fixtures,
+in the same change.** A bump is not finished until `RECORDED_WITH` names the
+new version. Old fixtures pass against new code only because they are old:
+the point of them is to catch what the new CLI prints differently.
+
+1. Bump the pin (`base_command()` / `OPENCODE_BASE_COMMAND` / …).
+2. Run every recorder for that agent (commands below). They overwrite the
+   fixtures and `RECORDED_WITH`.
+3. Review the fixture diff, then run
+   `cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture`
+   to see what the normalizer now makes of each one.
+4. Run the replay tests. A failure is either a real change in the CLI (fix
+   the normalizer, and keep the test) or an expectation tied to the model's
+   wording (loosen it). Don't just rewrite expectations to match.
+5. Check the recordings didn't capture anything private and commit them with
+   the bump. The recorder replaces the repo path, home directory, login
+   name, account email and organization, but grep for your name and email
+   anyway: new CLI versions add new fields.
+
+If you can't record (the CLI isn't logged in, a provider is out of quota),
+**stop and say so; don't land the bump without fixtures.** A recording of the
+failure is still worth keeping as its own fixture, but it doesn't replace the
+session recordings.
+
+Codex has no recorder yet; its fixtures were captured by talking to the CLI
+directly (`docs/design/codex-app-server.md`), and the same rule applies.
+Cursor and Antigravity aren't pinned (they use the installed `cursor-agent`
+and `agy`, which update themselves), so their fixtures have no
+`RECORDED_WITH`; re-record them when their output changes.
 
 ```bash
-cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
-LR_RECORD_OPENCODE_MODEL=opencode/deepseek-v4.1-flash-free \
-  cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
-cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
+LR_RECORD=1 cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
+LR_RECORD=1 cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+LR_RECORD=1 cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
 ```
 
-The recorders need the network and a logged-in CLI, and spend model requests
-(OpenCode's `opencode/*-free` models need no login). They are isolated from
-the machine's own agent setup so nothing can reach a running LR server:
-Claude runs with `--strict-mcp-config --setting-sources project`, OpenCode
-with an empty `XDG_CONFIG_HOME`. Antigravity can't be isolated that way
-(`--gemini-dir` also moves its login), so its recorder refuses to run while
-`~/.gemini/config/mcp_config.json` has an enabled `vibe_kanban` entry; disable
-it with `agy mcp disable vibe_kanban` for the recording. agy has no pinned
-version (it updates itself), so re-record when its output changes; the
-current fixtures are from agy 1.6.5. They also drop inherited `CLAUDE*`
-variables: a Claude Code started from inside another Claude Code session
-treats itself as that session's child and fails to log in on its own.
+Without `LR_RECORD=1` the recorders skip, so a stray `--include-ignored` run
+can't overwrite the committed fixtures. They need the network and a logged-in
+CLI, and spend model requests (OpenCode's `opencode/*-free` models need no
+login). Run them from a normal terminal or an agent session alike: they drop
+inherited `CLAUDE*` variables, because a Claude Code started from inside
+another Claude Code session treats itself as that session's child and fails
+to log in on its own.
+
+They are isolated so nothing can reach a running LR server:
+
+- Agents get this checkout's `mcp_task_server` (the recorder builds it and
+  points `mcp_config::MCP_BINARY_DIR_FOR_TESTS` at it; a test binary has no
+  sibling, and the fallback would be the published `vibe-kanban` npm
+  package), with `VIBE_BACKEND_URL` set to a port nothing listens on. The
+  server starts and lists its tools, so init reports it `connected`, but any
+  tool call fails.
+- Claude also runs with `--strict-mcp-config --setting-sources project`: no
+  other MCP servers, and none of your settings, hooks or plugins. OpenCode
+  gets an empty `XDG_CONFIG_HOME`.
+- Antigravity can't be isolated that way (`--gemini-dir` also moves its
+  login), so its recorder refuses to run while
+  `~/.gemini/config/mcp_config.json` has an enabled `vibe_kanban` entry;
+  disable it with `agy mcp disable vibe_kanban` for the recording. agy has no
+  pinned version (it updates itself), so re-record when its output changes;
+  the current fixtures are from agy 1.6.5.
+- The approval stand-in approves every tool and answers every question with
+  its first option, as the app's approval service would after a click.
+  Claude's `AskUserQuestion` comes through the tool-approval call, so it is
+  answered there too; a bare "approve" reads to Claude as "unanswered".
 
 Failures are worth keeping as fixtures too: an expired Claude login, an
 OpenCode provider over quota and one whose login can't be refreshed are
-recorded and tested. The first OpenCode recordings found three normalizer
-bugs that a hand-written fixture had hidden (streamed reasoning shown twice,
-an "unknown event" notice on every run, duplicated token counts).
+recorded and tested.
+
+What the first recordings found, all hidden by hand-written fixtures:
+
+- OpenCode: streamed reasoning shown twice (once as the reply), an "unknown
+  event" notice on every run, every token count twice.
+- Claude: a CLI error (expired login) shown as a reply from a model called
+  `<synthetic>`; Haiku 5.5's hidden thinking shown as empty rows; and an
+  answered question reloading unanswered. The approval service marks the
+  live card answered only in memory, and a finished run is re-normalized
+  from the saved log, so the normalizer now applies the saved
+  `approval_response` itself.
+- Claude Code 2.1.311 has no Grep, Glob or TodoWrite tool (search and
+  listing go through Bash), so LR's handling of those no longer runs against
+  the pinned CLI.
 
 ## Browser tests
 

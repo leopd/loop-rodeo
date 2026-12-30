@@ -487,6 +487,13 @@ fn sync_note(config: &mut Value, wanted: bool) -> bool {
     }
 }
 
+/// For tests that start a real agent (`crate::recording`): a test binary has no
+/// MCP sibling, and the fallback would run the published npm package, so they
+/// point this at the cargo target directory instead.
+#[cfg(test)]
+pub(crate) static MCP_BINARY_DIR_FOR_TESTS: std::sync::OnceLock<std::path::PathBuf> =
+    std::sync::OnceLock::new();
+
 /// The command that starts LR's MCP server, in canonical `{command, args}` form.
 ///
 /// Prefers an MCP binary beside the running executable so the tools offered match
@@ -497,6 +504,8 @@ fn vibe_kanban_canonical_server() -> Value {
     let sibling_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    #[cfg(test)]
+    let sibling_dir = MCP_BINARY_DIR_FOR_TESTS.get().cloned().or(sibling_dir);
     let server = canonical_server_in(sibling_dir.as_deref());
     if server["command"] == "npx" {
         tracing::warn!(

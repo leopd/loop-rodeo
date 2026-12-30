@@ -8,32 +8,38 @@
 //! sends, not what we think it sends.
 //!
 //! The recorders are `#[ignore]`d: they need the network, a logged-in CLI, and
-//! they spend model requests. Re-run them whenever an agent's pinned version is
-//! bumped, then re-run the replay tests and look at the fixture diff:
+//! they spend model requests. **Every recorder for an agent must be re-run
+//! whenever that agent's pinned version is bumped**, in the same change, then
+//! the replay tests re-run and the fixture diff reviewed. Each recorder also
+//! writes `<agent>/fixtures/RECORDED_WITH`, the package it ran; if that no
+//! longer matches the pin, the fixtures are stale.
 //!
 //! ```text
-//! cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
-//! cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
-//! cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
+//! LR_RECORD=1 cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
+//! LR_RECORD=1 cargo test -p executors --lib recording::opencode -- --ignored --nocapture --test-threads=1
+//! LR_RECORD=1 cargo test -p executors --lib recording::antigravity -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! The runs are isolated from the machine's own agent setup, so nothing can
-//! reach a running LR server: Claude gets `--strict-mcp-config` (no MCP
-//! servers) and `--setting-sources project` (no user settings, hooks or
-//! plugins), OpenCode gets an empty `XDG_CONFIG_HOME` (its login lives under
-//! `XDG_DATA_HOME` and still works). Antigravity can't be pointed at another
-//! config without losing its login (`--gemini-dir` moves the token too), so
-//! its recorder refuses to run while LR's server is in agy's MCP config. Paths are scrubbed before writing: the
+//! reach a running LR server: agents get this checkout's `mcp_task_server`
+//! with a backend URL nothing listens on; Claude also gets
+//! `--strict-mcp-config` (no other MCP servers) and `--setting-sources
+//! project` (no user settings, hooks or plugins), OpenCode gets an empty
+//! `XDG_CONFIG_HOME` (its login lives under `XDG_DATA_HOME` and still works).
+//! Antigravity can't be pointed at another config without losing its login
+//! (`--gemini-dir` moves the token too), so its recorder refuses to run while
+//! LR's server is in agy's MCP config. Paths are scrubbed before writing: the
 //! repo becomes [`WT`] and the home directory `/home/user`.
 
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
 use async_trait::async_trait;
+use regex::Regex;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio_util::sync::CancellationToken;
@@ -61,11 +67,21 @@ impl ExecutorApprovalService for RecordingApprover {
     async fn request_tool_approval(
         &self,
         tool_name: &str,
-        _tool_input: Value,
+        tool_input: Value,
         _tool_call_id: &str,
         _cancel: CancellationToken,
     ) -> Result<ApprovalStatus, ExecutorApprovalError> {
         self.asked.lock().unwrap().push(format!("tool:{tool_name}"));
+        // Claude sends its questions through the approval channel; a bare
+        // approval reads to it as "unanswered", so answer like the app does.
+        if tool_name == crate::executors::claude::client::ASK_USER_QUESTION_NAME
+            && let Some(questions) = tool_input
+                .get("questions")
+                .cloned()
+                .and_then(|q| serde_json::from_value::<Vec<QuestionSpec>>(q).ok())
+        {
+            return Ok(Self::answer(&questions));
+        }
         Ok(ApprovalStatus::Approved)
     }
 
@@ -80,6 +96,13 @@ impl ExecutorApprovalService for RecordingApprover {
             .lock()
             .unwrap()
             .push(format!("question:{tool_name}"));
+        Ok(Self::answer(&questions))
+    }
+}
+
+impl RecordingApprover {
+    /// Picks the first option of every question.
+    fn answer(questions: &[QuestionSpec]) -> ApprovalStatus {
         let answers = questions
             .iter()
             .map(|q| QuestionAnswer {
@@ -93,7 +116,7 @@ impl ExecutorApprovalService for RecordingApprover {
                 free_text: None,
             })
             .collect();
-        Ok(ApprovalStatus::Answered { answers })
+        ApprovalStatus::Answered { answers }
     }
 }
 
@@ -112,6 +135,33 @@ fn forget_parent_agent() {
     }
 }
 
+/// An address nothing listens on (the discard port), given to LR's MCP
+/// server as its backend so a recording can never reach a running LR.
+const NO_BACKEND: &str = "http://127.0.0.1:9";
+
+/// Builds this checkout's `mcp_task_server` and makes the executors hand it to
+/// agents. Without this a test binary has no MCP sibling and agents would get
+/// the published `vibe-kanban` npm package.
+fn use_this_checkouts_mcp_server() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-q", "-p", "server", "--bin", "mcp_task_server"])
+        .current_dir(manifest)
+        .status()
+        .expect("run cargo build");
+    assert!(status.success(), "building mcp_task_server failed");
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| manifest.join("../../target"))
+        .join("debug");
+    assert!(
+        target.join("mcp_task_server").is_file(),
+        "no mcp_task_server in {}",
+        target.display()
+    );
+    let _ = crate::mcp_config::MCP_BINARY_DIR_FOR_TESTS.set(target);
+}
+
 /// A throwaway git repo with a little code in it, removed on drop.
 pub struct Sandbox {
     pub root: PathBuf,
@@ -119,8 +169,15 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
-    pub fn new() -> Self {
+    /// `None` unless `LR_RECORD=1`: the recorders overwrite committed
+    /// fixtures, so a stray `--include-ignored` run must not start them.
+    pub fn new() -> Option<Self> {
+        if std::env::var("LR_RECORD").as_deref() != Ok("1") {
+            eprintln!("recording: skipped; set LR_RECORD=1 to record");
+            return None;
+        }
         forget_parent_agent();
+        use_this_checkouts_mcp_server();
         let root = std::env::temp_dir().join(format!("lr-record-{}", uuid::Uuid::new_v4()));
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -156,15 +213,19 @@ impl Sandbox {
                 .unwrap();
             assert!(status.success(), "git {args:?} failed");
         }
-        Self { root, repo }
+        Some(Self { root, repo })
     }
 
     pub fn env(&self) -> ExecutionEnv {
-        ExecutionEnv::new(
+        let mut env = ExecutionEnv::new(
             RepoContext::new(self.repo.clone(), Vec::new()),
             false,
             String::new(),
-        )
+        );
+        // Inherited by the agent and from it by LR's MCP server, which tries
+        // this before any port file or `BACKEND_PORT`.
+        env.insert("VIBE_BACKEND_URL", NO_BACKEND);
+        env
     }
 }
 
@@ -263,7 +324,56 @@ pub fn scrub(line: &str, sandbox: &Sandbox) -> String {
         s = s.replace(home.as_ref(), "/home/user");
         s = s.replace(&home.replace('/', "%2F"), "%2Fhome%2Fuser");
     }
+    scrub_identity(&s)
+}
+
+/// Replaces who ran the recording: the account Claude reports at startup
+/// (email, organization), any other email address, and the login name (which
+/// shows up in `ls -l` output). The sandbox's own `recorder@example.com`
+/// stays.
+pub fn scrub_identity(line: &str) -> String {
+    static ORGANIZATION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""organization":"[^"]*""#).unwrap());
+    static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap()
+    });
+    let mut s = ORGANIZATION
+        .replace_all(line, r#""organization":"Example Organization""#)
+        .into_owned();
+    s = EMAIL
+        .replace_all(&s, |caps: &regex::Captures| {
+            if caps[0].ends_with("@example.com") {
+                caps[0].to_string()
+            } else {
+                "user@example.com".to_string()
+            }
+        })
+        .into_owned();
+    let login = std::env::var("USER").ok().or_else(|| {
+        dirs::home_dir().and_then(|h| Some(h.file_name()?.to_string_lossy().into_owned()))
+    });
+    if let Some(login) = login.filter(|l| !l.is_empty() && l != "user")
+        && let Ok(word) = Regex::new(&format!(r"\b{}\b", regex::escape(&login)))
+    {
+        s = word.replace_all(&s, "user").into_owned();
+    }
     s
+}
+
+/// Writes `src/executors/<agent>/fixtures/RECORDED_WITH`: the npm package and
+/// version a recording ran, taken from the executor's pinned base command
+/// (`npx -y <package>@<version>`).
+pub fn write_recorded_with(agent: &str, base_command: &str) {
+    let package = base_command
+        .split_whitespace()
+        .find(|word| word.contains('@') && !word.starts_with('-'))
+        .expect("pinned package in the base command");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/executors")
+        .join(agent)
+        .join("fixtures/RECORDED_WITH");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("{package}\n")).unwrap();
 }
 
 /// Writes scrubbed lines to `src/executors/<rel>`.
@@ -347,7 +457,9 @@ mod claude {
     #[tokio::test]
     #[ignore = "runs the real claude CLI and spends model requests"]
     async fn record_claude_tools_and_follow_up() {
-        let sandbox = Sandbox::new();
+        let Some(sandbox) = Sandbox::new() else {
+            return;
+        };
         let approver = Arc::new(RecordingApprover::default());
         let executor = executor(approver.clone());
         let env = sandbox.env();
@@ -375,6 +487,7 @@ mod claude {
         let (out, err) = capture(spawned, Duration::from_secs(180)).await;
         eprintln!("recording: follow-up stderr: {err:#?}");
         write_fixture("claude/fixtures/follow_up.jsonl", &out, &sandbox);
+        write_recorded_with("claude", crate::executors::claude::base_command(false));
     }
 
     /// The agent asks the user a question (`AskUserQuestion`) and gets an
@@ -383,7 +496,9 @@ mod claude {
     #[tokio::test]
     #[ignore = "runs the real claude CLI and spends model requests"]
     async fn record_claude_question() {
-        let sandbox = Sandbox::new();
+        let Some(sandbox) = Sandbox::new() else {
+            return;
+        };
         let approver = Arc::new(RecordingApprover::default());
         let executor = executor(approver.clone());
 
@@ -398,6 +513,7 @@ mod claude {
             approver.asked.lock().unwrap()
         );
         write_fixture("claude/fixtures/question.jsonl", &out, &sandbox);
+        write_recorded_with("claude", crate::executors::claude::base_command(false));
     }
 }
 
@@ -405,10 +521,11 @@ mod opencode {
     use super::*;
     use crate::{command::CmdOverrides, executors::opencode::Opencode};
 
-    /// Which model to record with: `LR_RECORD_OPENCODE_MODEL`, else a cheap
-    /// Gemini model.
+    /// Which model to record with: `LR_RECORD_OPENCODE_MODEL`, else one of
+    /// OpenCode's free built-in models, which need no login.
     fn model() -> String {
-        std::env::var("LR_RECORD_OPENCODE_MODEL").unwrap_or_else(|_| "xai/grok-4.3".to_string())
+        std::env::var("LR_RECORD_OPENCODE_MODEL")
+            .unwrap_or_else(|_| "opencode/deepseek-v4.1-flash-free".to_string())
     }
 
     fn executor(approver: Arc<RecordingApprover>) -> Opencode {
@@ -439,7 +556,9 @@ mod opencode {
     #[tokio::test]
     #[ignore = "runs the real opencode CLI and spends model requests"]
     async fn record_opencode_tools_and_follow_up() {
-        let sandbox = Sandbox::new();
+        let Some(sandbox) = Sandbox::new() else {
+            return;
+        };
         let approver = Arc::new(RecordingApprover::default());
         let executor = executor(approver.clone());
         let env = env(&sandbox);
@@ -467,6 +586,10 @@ mod opencode {
         let (out, err) = capture(spawned, Duration::from_secs(180)).await;
         eprintln!("recording: follow-up stderr: {err:#?}");
         write_fixture("opencode/fixtures/follow_up.jsonl", &out, &sandbox);
+        write_recorded_with(
+            "opencode",
+            crate::executors::opencode::OPENCODE_BASE_COMMAND,
+        );
     }
 }
 
@@ -519,8 +642,10 @@ mod antigravity {
     #[tokio::test]
     #[ignore = "runs the real agy CLI and spends model requests"]
     async fn record_antigravity_tools_and_follow_up() {
+        let Some(sandbox) = Sandbox::new() else {
+            return;
+        };
         assert_no_lr_server();
-        let sandbox = Sandbox::new();
         let approver = Arc::new(RecordingApprover::default());
         let executor = executor(approver.clone());
         // Delivered in the session `_meta`, on the load too; the replies show
@@ -576,7 +701,11 @@ async fn dump_fixtures() {
         let Ok(entries) = std::fs::read_dir(dir.join(agent).join("fixtures")) else {
             continue;
         };
-        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        let mut files: Vec<_> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .collect();
         files.sort();
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
@@ -601,5 +730,46 @@ async fn dump_fixtures() {
                 );
             }
         }
+    }
+}
+
+/// Re-applies [`scrub_identity`] to every committed fixture in place, for
+/// fixtures recorded before a scrubbing rule existed:
+///
+/// `cargo test -p executors --lib recording::rescrub_fixtures -- --ignored`
+#[test]
+#[ignore = "rewrites fixtures"]
+fn rescrub_fixtures() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/executors");
+    for agent in std::fs::read_dir(&dir).unwrap().flatten() {
+        let Ok(files) = std::fs::read_dir(agent.path().join("fixtures")) else {
+            continue;
+        };
+        for file in files.flatten().map(|f| f.path()) {
+            if file.extension().is_none_or(|x| x != "jsonl") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            let scrubbed: String = text.lines().map(|l| scrub_identity(l) + "\n").collect();
+            if scrubbed != text {
+                std::fs::write(&file, scrubbed).unwrap();
+                eprintln!("rescrubbed {}", file.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn identity_is_scrubbed() {
+    let line = r#"{"account":{"email":"someone@gmail.com","organization":"someone@gmail.com's Organization"},"git":"recorder@example.com"}"#;
+    assert_eq!(
+        scrub_identity(line),
+        r#"{"account":{"email":"user@example.com","organization":"Example Organization"},"git":"recorder@example.com"}"#
+    );
+    if let Ok(login) = std::env::var("USER")
+        && !login.is_empty()
+    {
+        let ls = format!("drwxrwxr-x 2 {login} {login} 60 calc.py");
+        assert_eq!(scrub_identity(&ls), "drwxrwxr-x 2 user user 60 calc.py");
     }
 }

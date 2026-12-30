@@ -116,8 +116,24 @@ cargo check -p executors
 cargo test -p executors --lib claude::tests
 ```
 
-Per `docs/design/testing.md`, a pin bump also means re-recording the real agent
-sessions the executor normalizer tests replay.
+## Step 6: Re-record the session fixtures (required)
+
+A bump is not finished until the real-session fixtures come from the new
+version. Run both Claude recorders with the CLI logged
+in (`npx -y @anthropic-ai/claude-code@<NEW> /login` first if needed):
+
+```bash
+LR_RECORD=1 cargo test -p executors --lib recording::claude -- --ignored --nocapture --test-threads=1
+cargo test -p executors --lib recording::dump_fixtures -- --ignored --nocapture
+cargo test -p executors --lib claude::recorded_sessions
+```
+
+`crates/executors/src/executors/claude/fixtures/RECORDED_WITH` must now read
+`@anthropic-ai/claude-code@<NEW>`. Review the fixture diff and fix any replay
+test failure in the normalizer rather than by rewriting expectations. If you
+can't record (not logged in, out of quota), stop and tell the user; don't land
+the bump without fixtures. The full procedure is "Fixtures must match the pin"
+in `docs/design/testing.md`.
 
 ## Optional: refresh the static fallback presets
 

@@ -36,7 +36,7 @@ mod fake_server;
 use sdk::{LogWriter, RunConfig, generate_server_password, run_session, run_slash_command};
 use slash_commands::{OpencodeSlashCommand, hardcoded_slash_commands};
 
-const OPENCODE_BASE_COMMAND: &str = "npx -y opencode-ai@1.18.15";
+pub(crate) const OPENCODE_BASE_COMMAND: &str = "npx -y opencode-ai@1.18.15";
 
 /// Parse the output of `opencode models`, one `provider/model` per line.
 ///

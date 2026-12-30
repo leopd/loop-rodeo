@@ -29,7 +29,10 @@ npx -y @openai/codex@0.180.0 app-server generate-ts --out /tmp/codex-ts
 (`v2/ThreadItem.ts`, `v2/*Params.ts`, `v2/*Notification.ts`.)
 
 Bumping the pinned version is a change to `Codex::base_command()` plus a check
-against the real CLI (below). There are no crates to move in step.
+against the real CLI (below), and re-capturing `fixtures/*.jsonl` from the new
+version in the same change, with `fixtures/RECORDED_WITH` updated to match
+(see "Fixtures must match the pin" in `testing.md`). There are no crates to
+move in step.
 
 ## The session
 

@@ -98,8 +98,10 @@ the executors' review actions), which is maintained.
   `LR_TEMP_DIR`, `LR_CACHE_DIR`), why agents there are always the QA mock, and
   why none of it may connect to the live server.
   It also says how to re-record the real agent sessions the executor
-  normalizer tests replay; do that whenever you bump an agent's pinned
-  version.
+  normalizer tests replay. **Bumping any agent's pinned CLI version must
+  re-record that agent's fixtures in the same change** (`fixtures/RECORDED_WITH`
+  must name the new version); if you can't record, stop and say so rather
+  than landing the bump without them.
   Read `docs/design/codex-app-server.md` before changing the Codex executor
   or bumping its pinned CLI: LR speaks the app-server protocol through its own
   types, and the note says what was measured and how to test against real Codex.

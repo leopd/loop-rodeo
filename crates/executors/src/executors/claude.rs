@@ -63,7 +63,7 @@ use crate::{
     stdout_dup::create_stdout_pipe_writer,
 };
 
-fn base_command(claude_code_router: bool) -> &'static str {
+pub(crate) fn base_command(claude_code_router: bool) -> &'static str {
     if claude_code_router {
         "npx -y @musistudio/claude-code-router@1.0.66 code"
     } else {
@@ -1217,6 +1217,9 @@ impl ClaudeLogProcessor {
                     ),
                 })
             }
+            // Hidden thinking (newer models, or summaries turned off) arrives
+            // as an empty block with only a signature; there is nothing to show.
+            ClaudeContentItem::Thinking { thinking } if thinking.trim().is_empty() => None,
             ClaudeContentItem::Thinking { thinking } => Some(NormalizedEntry {
                 timestamp: None,
                 entry_type: NormalizedEntryType::Thinking,
@@ -2018,10 +2021,30 @@ impl ClaudeLogProcessor {
                 }
             }
             ClaudeJson::ApprovalResponse {
-                call_id: _,
+                call_id,
                 tool_name,
                 approval_status,
             } => {
+                // The approval service marks a live question card answered, but
+                // only in memory. A finished run is re-normalized from the saved
+                // log, so the answer recorded there has to put the card back in
+                // that state, or it reloads as a bare, unanswered tool row.
+                if let ApprovalStatus::Answered { .. } = approval_status
+                    && let Some(status) = ToolStatus::from_approval_status(approval_status)
+                    && let Some(info) = self.tool_map.get(call_id)
+                {
+                    let entry = NormalizedEntry {
+                        timestamp: None,
+                        entry_type: NormalizedEntryType::ToolUse {
+                            tool_name: info.tool_name.clone(),
+                            action_type: Self::extract_action_type(&info.tool_data, worktree_path),
+                            status,
+                        },
+                        content: info.content.clone(),
+                        metadata: Some(serde_json::json!({ "tool_call_id": call_id })),
+                    };
+                    patches.push(ConversationPatch::replace(info.entry_index, entry));
+                }
                 // Convert denials and timeouts to visible entries (matching Codex behavior)
                 let entry_opt = match approval_status {
                     ApprovalStatus::Pending => None,
@@ -4216,7 +4239,10 @@ mod recorded_sessions {
     use std::path::Path;
 
     use super::*;
-    use crate::logs::utils::test_support::{NormalizedRun, run_normalizer};
+    use crate::logs::{
+        CommandExitStatus, CommandRunResult,
+        utils::test_support::{NormalizedRun, run_normalizer},
+    };
 
     async fn replay(fixture: &str) -> NormalizedRun {
         let executor: ClaudeCode = serde_json::from_value(serde_json::json!({})).unwrap();
@@ -4254,5 +4280,161 @@ mod recorded_sessions {
                 error_type: NormalizedEntryError::SetupRequired
             }
         ));
+    }
+
+    const TOOLS: &str = include_str!("claude/fixtures/tools.jsonl");
+    const FOLLOW_UP: &str = include_str!("claude/fixtures/follow_up.jsonl");
+    const QUESTION: &str = include_str!("claude/fixtures/question.jsonl");
+
+    fn tool_uses(run: &NormalizedRun) -> Vec<(&str, &ActionType, &ToolStatus)> {
+        run.entries
+            .iter()
+            .filter_map(|e| match &e.entry_type {
+                NormalizedEntryType::ToolUse {
+                    tool_name,
+                    action_type,
+                    status,
+                } => Some((tool_name.as_str(), action_type, status)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn commands(run: &NormalizedRun) -> Vec<(&str, &CommandRunResult, &ToolStatus)> {
+        tool_uses(run)
+            .into_iter()
+            .filter_map(|(_, action, status)| match action {
+                ActionType::CommandRun {
+                    command,
+                    result: Some(result),
+                } => Some((command.as_str(), result, status)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the prompt asked for, checked by effect rather than by the
+    /// model's choice of tool: CLI 2.1.311 has no Grep, Glob or TodoWrite, so
+    /// searching and listing go through Bash.
+    #[tokio::test]
+    async fn a_real_session_shows_reads_edits_and_commands() {
+        let run = replay(TOOLS).await;
+        assert_eq!(run.session_ids.len(), 1);
+        let tools = tool_uses(&run);
+
+        assert!(
+            tools.iter().any(
+                |(_, a, _)| matches!(a, ActionType::FileRead { path } if path == "src/calc.py")
+            ),
+            "{tools:#?}"
+        );
+        let edit = tools
+            .iter()
+            .find_map(|(name, a, _)| match a {
+                ActionType::FileEdit { path, changes } if *name == "Edit" => Some((path, changes)),
+                _ => None,
+            })
+            .expect("an edit");
+        assert_eq!(edit.0, "src/calc.py");
+        assert!(
+            matches!(edit.1.as_slice(), [FileChange::Edit { unified_diff, .. }] if unified_diff.contains("+def mul(a, b):"))
+        );
+        assert!(tools.iter().any(|(name, a, _)| *name == "Write"
+            && matches!(a, ActionType::FileEdit { path, changes } if path == "NOTES.md"
+                && matches!(changes.as_slice(), [FileChange::Write { content }] if content.trim() == "recorded"))));
+
+        let commands = commands(&run);
+        let (_, ok, ok_status) = commands
+            .iter()
+            .find(|(c, ..)| c.contains("calc.mul(6, 7)"))
+            .expect("the python command");
+        assert_eq!(ok.output.as_deref().map(str::trim), Some("42"));
+        assert_eq!(**ok_status, ToolStatus::Success);
+        let (_, failed, failed_status) = commands
+            .iter()
+            .find(|(c, ..)| *c == "ls does-not-exist")
+            .expect("the failing command");
+        assert!(matches!(
+            failed.exit_status,
+            Some(CommandExitStatus::Success { success: false })
+        ));
+        assert!(
+            failed
+                .output
+                .as_deref()
+                .unwrap()
+                .contains("No such file or directory")
+        );
+        assert_eq!(**failed_status, ToolStatus::Failed);
+
+        let replies = run.of_type("assistant_message");
+        assert!(replies.last().unwrap().content.contains("mul"));
+        assert_eq!(run.of_type("system_message").len(), 1);
+        assert!(run.of_type("error_message").is_empty());
+    }
+
+    /// Haiku 5.5's thinking arrives hidden: an empty block with only a
+    /// signature, streamed as empty deltas. It must not become empty rows.
+    #[tokio::test]
+    async fn hidden_thinking_adds_no_entries() {
+        assert!(TOOLS.contains(r#""thinking":"","signature":"#));
+        for fixture in [TOOLS, FOLLOW_UP, QUESTION] {
+            let run = replay(fixture).await;
+            for (i, versions) in &run.versions {
+                for entry in versions {
+                    assert!(
+                        !matches!(entry.entry_type, NormalizedEntryType::Thinking)
+                            || !entry.content.trim().is_empty(),
+                        "empty thinking at {i}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// `--resume` continues the same session; the history Claude replays is
+    /// not shown again.
+    #[tokio::test]
+    async fn a_follow_up_resumes_the_session_and_shows_only_new_work() {
+        let first = replay(TOOLS).await;
+        let run = replay(FOLLOW_UP).await;
+        assert_eq!(run.session_ids, first.session_ids);
+        let tools = tool_uses(&run);
+        assert_eq!(tools.len(), 1, "{tools:#?}");
+        assert!(matches!(
+            tools[0].1,
+            ActionType::FileEdit { path, changes } if path == "src/calc.py"
+                && matches!(changes.as_slice(), [FileChange::Edit { unified_diff, .. }] if unified_diff.contains("+def subtract(a, b):"))
+        ));
+        assert!(run.of_type("user_message").is_empty());
+    }
+
+    /// The agent asks with `AskUserQuestion`; the answer goes back through
+    /// the control channel and is saved in the log. Replaying the log (as a
+    /// finished run is, on reload) must show the question as answered.
+    #[tokio::test]
+    async fn a_real_question_replays_as_answered() {
+        let run = replay(QUESTION).await;
+        let tools = tool_uses(&run);
+        assert_eq!(tools.len(), 1, "{tools:#?}");
+        let (name, action, status) = tools[0];
+        assert_eq!(name, "AskUserQuestion");
+        let ActionType::UserQuestion { questions } = action else {
+            panic!("not a question: {action:?}");
+        };
+        assert_eq!(questions.len(), 1);
+        let labels: Vec<&str> = questions[0]
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect();
+        assert_eq!(labels, ["No", "Yes"]);
+        assert!(
+            matches!(status, ToolStatus::Answered { answer } if answer.contains("No")),
+            "{status:?}"
+        );
+        let reply = &run.of_type("assistant_message").last().unwrap().content;
+        assert!(reply.contains("No"), "{reply}");
+        assert!(run.of_type("error_message").is_empty());
     }
 }

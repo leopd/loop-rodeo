@@ -58,8 +58,38 @@ fn platform_supports_native_recursive() -> bool {
     cfg!(target_os = "macos") || cfg!(target_os = "windows")
 }
 
-fn build_gitignore_set(root: &Path) -> Result<Gitignore, FilesystemWatcherError> {
-    let mut builder = GitignoreBuilder::new(root);
+/// The ignore rules under a watch root, matched the way git does: each
+/// `.gitignore` relative to its own directory, the closest one that has an
+/// opinion deciding, and `.git/info/exclude` below all of them.
+struct IgnoreRules {
+    /// One matcher per `.gitignore`, deepest directory first.
+    per_dir: Vec<Gitignore>,
+    exclude: Gitignore,
+}
+
+impl IgnoreRules {
+    /// `path` must be absolute (canonical, like the roots the rules were
+    /// built from).
+    fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        for gi in self.per_dir.iter().chain(std::iter::once(&self.exclude)) {
+            // A directory's own .gitignore doesn't apply to the directory.
+            if path == gi.path() || !path.starts_with(gi.path()) {
+                continue;
+            }
+            let matched = gi.matched_path_or_any_parents(path, is_dir);
+            if matched.is_ignore() {
+                return true;
+            }
+            if matched.is_whitelist() {
+                return false;
+            }
+        }
+        false
+    }
+}
+
+fn build_gitignore_set(root: &Path) -> Result<IgnoreRules, FilesystemWatcherError> {
+    let mut gitignore_files = Vec::new();
 
     // Walk once to collect all .gitignore files under root
     // Use git_ignore(true) to avoid walking into gitignored directories
@@ -91,7 +121,7 @@ fn build_gitignore_set(root: &Path) -> Result<Gitignore, FilesystemWatcherError>
             match result {
                 Ok(dir_entry) => {
                     if !dir_entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
-                        builder.add(dir_entry.path());
+                        gitignore_files.push(dir_entry.into_path());
                     }
                     Ok(())
                 }
@@ -108,16 +138,31 @@ fn build_gitignore_set(root: &Path) -> Result<Gitignore, FilesystemWatcherError>
             }
         })?;
 
+    let mut per_dir = gitignore_files
+        .iter()
+        .filter_map(|file| file.parent().map(|dir| (dir, file)))
+        .map(|(dir, file)| {
+            let mut builder = GitignoreBuilder::new(dir);
+            builder.add(file);
+            builder.build()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    per_dir.sort_by_key(|gi| std::cmp::Reverse(gi.path().components().count()));
+
     // Optionally include repo-local excludes
+    let mut exclude = GitignoreBuilder::new(root);
     let info_exclude = root.join(".git/info/exclude");
     if info_exclude.exists() {
-        builder.add(info_exclude);
+        exclude.add(info_exclude);
     }
 
-    Ok(builder.build()?)
+    Ok(IgnoreRules {
+        per_dir,
+        exclude: exclude.build()?,
+    })
 }
 
-fn path_allowed(path: &Path, gi: &Gitignore, canonical_root: &Path) -> bool {
+fn path_allowed(path: &Path, gi: &IgnoreRules, canonical_root: &Path) -> bool {
     let canonical_path = canonicalize_lossy(path);
 
     // Convert absolute path to relative path from the gitignore root
@@ -150,12 +195,14 @@ fn path_allowed(path: &Path, gi: &Gitignore, canonical_root: &Path) -> bool {
         // watches) so we don't have to guess after the fact.
         relative_path.extension().is_none()
     };
-    let matched = gi.matched_path_or_any_parents(relative_path, is_dir);
-
-    !matched.is_ignore()
+    !gi.is_ignored(&canonical_path, is_dir)
 }
 
-fn debounced_should_forward(event: &DebouncedEvent, gi: &Gitignore, canonical_root: &Path) -> bool {
+fn debounced_should_forward(
+    event: &DebouncedEvent,
+    gi: &IgnoreRules,
+    canonical_root: &Path,
+) -> bool {
     // DebouncedEvent is a struct that wraps the underlying notify::Event
     if event.kind.is_access() {
         // Ignore access events
@@ -241,7 +288,7 @@ impl WatchedDirs {
 /// that has gitignored descendants (e.g., packages/app1/node_modules).
 fn has_ignored_descendants(
     dir: &Path,
-    gi: &Gitignore,
+    gi: &IgnoreRules,
     canonical_root: &Path,
     allowed_dirs: &std::collections::HashSet<PathBuf>,
     cache: &mut HashMap<PathBuf, bool>,
@@ -294,7 +341,7 @@ fn has_ignored_descendants(
 /// Collect directories to watch, respecting gitignore and excluding .git.
 /// On macOS/Windows, use recursive mode for directories without ignored subdirectories.
 /// On Linux, use non-recursive mode for all directories.
-fn collect_watch_directories(root: &Path, gi: &Gitignore) -> Vec<WatchTarget> {
+fn collect_watch_directories(root: &Path, gi: &IgnoreRules) -> Vec<WatchTarget> {
     let use_recursive = platform_supports_native_recursive();
 
     let mut allowed_dirs: Vec<PathBuf> = WalkBuilder::new(root)
@@ -368,7 +415,7 @@ fn collect_watch_directories(root: &Path, gi: &Gitignore) -> Vec<WatchTarget> {
 /// Helper to determine watch mode for a directory (used for dynamically added directories).
 /// This does a simple check of immediate children only, since we don't have the full
 /// allowed_dirs set at runtime.
-fn determine_watch_mode(path: &Path, gi: &Gitignore, canonical_root: &Path) -> RecursiveMode {
+fn determine_watch_mode(path: &Path, gi: &IgnoreRules, canonical_root: &Path) -> RecursiveMode {
     if !platform_supports_native_recursive() {
         return RecursiveMode::NonRecursive;
     }
@@ -407,7 +454,7 @@ fn add_directory_watch(
     debouncer: &mut Debouncer<RecommendedWatcher, RecommendedCache>,
     watched_dirs: &mut WatchedDirs,
     dir_path: &Path,
-    gi: &Gitignore,
+    gi: &IgnoreRules,
     canonical_root: &Path,
 ) {
     let canonical_dir = canonicalize_lossy(dir_path);
@@ -693,13 +740,10 @@ mod tests {
         assert!(!allowed(&root, "pkg/sub/b.tmp"));
     }
 
-    // Bug: every .gitignore found is added to one `GitignoreBuilder` rooted at
-    // the watch root, so a nested file's patterns are matched as if they
-    // were in the root .gitignore. `pkg/.gitignore: *.tmp` hides `top.tmp`
-    // too, and an anchored `/gen` in `pkg/.gitignore` hides `gen/` at the
-    // root but not `pkg/gen/`. Edits to such files never reach the diff view.
+    // A nested file's patterns apply below its own directory only, anchored
+    // ones relative to it: `pkg/.gitignore: *.tmp` must not hide `top.tmp`,
+    // and its `/gen` means `pkg/gen/`, not the root's `gen/`.
     #[test]
-    #[ignore = "bug: nested .gitignore patterns are applied relative to the watch root"]
     fn nested_gitignore_does_not_leak_to_the_rest_of_the_tree() {
         let (_d, root) = temp_root();
         write(&root.join("pkg/.gitignore"), "*.tmp\n/gen\n");
@@ -710,6 +754,22 @@ mod tests {
         assert!(allowed(&root, "top.tmp"));
         assert!(allowed(&root, "gen/code.rs"));
         assert!(!allowed(&root, "pkg/gen/code.rs"));
+    }
+
+    // The closest .gitignore with an opinion decides, as in git: a nested
+    // negation re-includes what the root ignores, for that directory only.
+    #[test]
+    fn nested_gitignore_overrides_the_root_one() {
+        let (_d, root) = temp_root();
+        write(&root.join(".gitignore"), "*.log\n");
+        write(&root.join("pkg/.gitignore"), "!keep.log\n");
+        write(&root.join("pkg/keep.log"), "");
+        write(&root.join("pkg/other.log"), "");
+        write(&root.join("keep.log"), "");
+
+        assert!(allowed(&root, "pkg/keep.log"));
+        assert!(!allowed(&root, "pkg/other.log"));
+        assert!(!allowed(&root, "keep.log"));
     }
 
     #[test]

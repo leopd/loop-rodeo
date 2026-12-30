@@ -68,8 +68,9 @@ its own types in `crates/executors/src/executors/codex/protocol.rs`, which
 dropped 262 crates from the build (with them `starlark`, and the `rmcp` 0.12,
 `reqwest` 0.12 and `lru` 0.16 that carried the last `cargo audit`
 advisories). Upgrading Codex means bumping the pinned CLI version in
-`Codex::base_command()` and checking it against the real CLI;
-`docs/design/codex-app-server.md` says how.
+`Codex::base_command()`, checking it against the real CLI and re-capturing its
+fixtures; `docs/design/codex-app-server.md` says how. The same goes for every
+agent's pinned CLI: a bump re-records its fixtures (`docs/design/testing.md`).
 
 **`agent-client-protocol` 0.8.** Upstream is at 5.x. Like codex, it is the
 protocol for ACP agents, so upgrading it is an integration change.
