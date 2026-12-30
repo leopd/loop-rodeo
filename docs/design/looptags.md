@@ -44,7 +44,7 @@ them, it says so here.
 
 | Piece | Where |
 |---|---|
-| Tables: attached looptags, the record, waiting messages; sessions marked as looptag agents | `crates/db/migrations/20261229000000_add_looptags.sql`, `crates/db/src/models/looptag.rs` |
+| Tables: attached looptags, the record, waiting messages; sessions marked as looptag agents | `crates/db/migrations/20261229000001_add_looptags.sql`, `crates/db/src/models/looptag.rs` |
 | `LOOPTAG.md` parsing, the catalog (user, project at the base branch, built-in), aliases, prompt assembly | `crates/services/src/services/looptags/` |
 | The runtime: firing, gates, the turn-end batch, delivery, the timer, the tools, caller identity | `crates/local-deployment/src/looptags.rs` |
 | Hooks into the end of a run, commits, prompt layers, turn-start text | `crates/local-deployment/src/container.rs`, `crates/services/src/services/container.rs` (`turn_start_text`) |
@@ -906,7 +906,7 @@ default, so the churn of the first iterations stays away from everyday
 use. With it off, no hooks fire and the looptag tools aren't registered.
 
 **The flag doesn't gate the schema.** The migration
-(`20261229000000_add_looptags.sql`) runs at startup like every other, flag
+(`20261229000001_add_looptags.sql`) runs at startup like every other, flag
 or no flag: it adds three empty tables and two nullable columns on
 `sessions`. With the flag off:
 
