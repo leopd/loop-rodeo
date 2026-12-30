@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import DiffViewSwitch from '@/components/DiffViewSwitch';
 import DiffCard from '@/components/DiffCard';
 import { useDiffSummary } from '@/hooks/useDiffSummary';
+import { useAttemptRepo } from '@/hooks/useAttemptRepo';
+import { sortDiffsByRepoOrder } from '@/utils/repoOrder';
 import { NewCardHeader } from '@/components/ui/new-card';
 import { ChevronsUp, ChevronsDown } from 'lucide-react';
 import {
@@ -36,7 +38,21 @@ export function DiffsPanel({ selectedAttempt, gitOps }: DiffsPanelProps) {
   >('loading');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [processedIds, setProcessedIds] = useState<Set<string>>(new Set());
-  const { diffs, error } = useDiffStream(selectedAttempt?.id ?? null, true);
+  const { diffs: streamedDiffs, error } = useDiffStream(
+    selectedAttempt?.id ?? null,
+    true
+  );
+  // Each repo streams its diffs separately, so they arrive interleaved; show
+  // them grouped in the project's repo order.
+  const { repos } = useAttemptRepo(selectedAttempt?.id);
+  const diffs = useMemo(
+    () =>
+      sortDiffsByRepoOrder(
+        streamedDiffs,
+        repos.map((r) => r.id)
+      ),
+    [streamedDiffs, repos]
+  );
   const {
     fileCount,
     added,

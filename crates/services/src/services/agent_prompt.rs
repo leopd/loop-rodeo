@@ -62,11 +62,11 @@ pub const PROMPT_VARIABLES: &[PromptVariable] = &[
     },
     PromptVariable {
         name: "target_branch",
-        description: "The branch the work will merge into. If repos differ, each is listed, e.g. \"main (frontend), develop (backend)\"",
+        description: "The branch the work will merge into. If repos differ, each is listed in project order, e.g. \"main (frontend), develop (backend)\"",
     },
     PromptVariable {
         name: "repos",
-        description: "Names of the repositories in this attempt, comma-separated",
+        description: "Names of the repositories in this attempt, comma-separated, in project order",
     },
 ];
 

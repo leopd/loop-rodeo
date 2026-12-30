@@ -984,3 +984,56 @@ async fn merging_stops_the_attempts_dev_server() {
     let p: Value = server.get(&format!("/execution-processes/{id}")).await;
     assert_eq!(p["status"], "killed", "{p}");
 }
+
+#[tokio::test]
+async fn attempt_repos_are_listed_in_project_order() {
+    let server = TestServer::start().await;
+    let fx = server.project_with_repo("web", &[("README", "x\n")]).await;
+    let repos_path = format!("/projects/{}/repositories", fx.project_id);
+    let api: Value = server
+        .post(
+            &repos_path,
+            json!({
+                "display_name": "api",
+                "git_repo_path": server.git_repo("api", &[("README", "x\n")]),
+            }),
+        )
+        .await;
+    let task = server.create_task(&fx.project_id, "Two repos").await;
+    let workspace: Value = server
+        .post(
+            "/task-attempts",
+            json!({
+                "task_id": task["id"],
+                "executor_profile_id": { "executor": "CLAUDE_CODE", "variant": null },
+                "repos": [
+                    { "repo_id": api["id"], "target_branch": "main" },
+                    { "repo_id": fx.repo_id, "target_branch": "main" },
+                ],
+            }),
+        )
+        .await;
+    let attempt_repos = || async {
+        let repos: Vec<Value> = server
+            .get(&format!(
+                "/task-attempts/{}/repos",
+                workspace["id"].as_str().unwrap()
+            ))
+            .await;
+        repos
+            .iter()
+            .map(|r| r["display_name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+
+    // Project order (web was added first), not name or request order.
+    assert_eq!(attempt_repos().await, ["web", "api"]);
+
+    let _: Vec<Value> = server
+        .put(
+            &format!("{repos_path}/order"),
+            json!({ "repo_ids": [api["id"], fx.repo_id] }),
+        )
+        .await;
+    assert_eq!(attempt_repos().await, ["api", "web"]);
+}

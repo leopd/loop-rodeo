@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.id as \"id!: Uuid\", r.path, r.name, r.copy_files\n               FROM repos r\n               JOIN workspace_repos wr ON r.id = wr.repo_id\n               WHERE wr.workspace_id = $1",
+  "query": "SELECT r.id as \"id!: Uuid\", r.path, r.name, r.copy_files\n               FROM repos r\n               JOIN workspace_repos wr ON r.id = wr.repo_id\n               JOIN workspaces w ON w.id = wr.workspace_id\n               JOIN tasks t ON t.id = w.task_id\n               LEFT JOIN project_repos pr\n                   ON pr.project_id = t.project_id AND pr.repo_id = r.id\n               WHERE wr.workspace_id = $1\n               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       true
     ]
   },
-  "hash": "5ff9809face43fe1f071dfda62b6a30f4a32a9aaace29caf89b95c224482201b"
+  "hash": "33a568b32a03c7e7d71f1106e135b05791d0568913fa6bd78f6e86c36b788179"
 }

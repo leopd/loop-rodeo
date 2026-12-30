@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE project_repos\n                   SET position = $3\n                   WHERE project_id = $1 AND repo_id = $2 AND position != $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b52937a1390a0c412f380b3550c4bde14be2e1cb10e0516757a0da436fdf92f4"
+}

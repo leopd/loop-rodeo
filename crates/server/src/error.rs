@@ -532,6 +532,7 @@ impl From<ProjectRepoError> for ApiError {
             ProjectRepoError::AlreadyExists => {
                 ApiError::Conflict("Repository already exists in project".to_string())
             }
+            ProjectRepoError::InvalidOrder(msg) => ApiError::BadRequest(msg),
         }
     }
 }
@@ -744,6 +745,10 @@ mod tests {
         assert!(matches!(
             ApiError::from(ProjectRepoError::AlreadyExists),
             ApiError::Conflict(_)
+        ));
+        assert!(matches!(
+            ApiError::from(ProjectRepoError::InvalidOrder("dup".to_string())),
+            ApiError::BadRequest(_)
         ));
     }
 }

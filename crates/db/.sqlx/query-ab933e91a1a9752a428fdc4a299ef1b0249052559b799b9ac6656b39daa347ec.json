@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pr.repo_id as \"repo_id!: Uuid\"\n               FROM project_repos pr\n               JOIN repos r ON r.id = pr.repo_id\n               WHERE pr.project_id = $1\n               ORDER BY pr.position ASC, r.display_name ASC",
+  "describe": {
+    "columns": [
+      {
+        "name": "repo_id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project_repos",
+            "name": "repo_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ab933e91a1a9752a428fdc4a299ef1b0249052559b799b9ac6656b39daa347ec"
+}

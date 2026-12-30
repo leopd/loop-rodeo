@@ -12,12 +12,16 @@ import type { Diff, Workspace } from 'shared/types';
 // The panel decides which files are open; the stream it reads from and the
 // cards it renders are stand-ins that show what it decided.
 const stream = vi.hoisted(() => ({ diffs: [] as unknown[] }));
+const attemptRepos = vi.hoisted(() => ({ repos: [] as { id: string }[] }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/hooks/useDiffStream', () => ({
   useDiffStream: () => ({ diffs: stream.diffs, error: null }),
+}));
+vi.mock('@/hooks/useAttemptRepo', () => ({
+  useAttemptRepo: () => ({ repos: attemptRepos.repos }),
 }));
 vi.mock('@/hooks/useDiffSummary', () => ({
   useDiffSummary: () => ({ fileCount: 0, added: 0, deleted: 0, diffs: [] }),
@@ -70,11 +74,30 @@ const expandAll = () =>
 
 beforeEach(() => {
   stream.diffs = [];
+  attemptRepos.repos = [];
 });
 
 afterEach(cleanup);
 
 describe('DiffsPanel', () => {
+  it("lists files grouped by repo, in the attempt's repo order", () => {
+    attemptRepos.repos = [{ id: 'web' }, { id: 'api' }];
+    stream.diffs = [
+      diff('api/a.rs', { repoId: 'api' }),
+      diff('web/a.ts', { repoId: 'web' }),
+      diff('api/b.rs', { repoId: 'api' }),
+      diff('web/b.ts', { repoId: 'web' }),
+    ];
+    render(tree());
+
+    expect(screen.getAllByTestId('card').map((c) => c.textContent)).toEqual([
+      'web/a.ts',
+      'web/b.ts',
+      'api/a.rs',
+      'api/b.rs',
+    ]);
+  });
+
   it('starts with every file collapsed, small ones included', () => {
     stream.diffs = [
       diff('small.ts', { additions: 1, deletions: 0 }),

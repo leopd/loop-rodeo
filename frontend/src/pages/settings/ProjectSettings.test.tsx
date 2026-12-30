@@ -53,6 +53,7 @@ const api = vi.hoisted(() => ({
   getRepositories: vi.fn(),
   addRepository: vi.fn(),
   deleteRepository: vi.fn(),
+  reorderRepositories: vi.fn(),
 }));
 // The page saves through the real useProjectMutations; only the network is
 // stubbed.
@@ -113,6 +114,14 @@ const click = (el: HTMLElement) =>
   act(async () => {
     fireEvent.click(el);
   });
+const repoNames = () =>
+  screen
+    .getAllByTitle('Delete repository')
+    .map((b) => b.parentElement?.querySelector('.font-medium')?.textContent);
+const moveButton = (name: string, direction: 'up' | 'down') =>
+  screen.getByRole('button', {
+    name: `Move ${name} ${direction}`,
+  }) as HTMLButtonElement;
 const waitForRepos = () =>
   waitFor(() =>
     expect(screen.queryByText('Loading repositories...')).toBeNull()
@@ -126,6 +135,7 @@ beforeEach(() => {
   api.getRepositories.mockReset().mockResolvedValue([R1]);
   api.addRepository.mockReset();
   api.deleteRepository.mockReset().mockResolvedValue(undefined);
+  api.reorderRepositories.mockReset();
   repoPicker.show.mockReset();
 });
 afterEach(cleanup);
@@ -400,6 +410,112 @@ describe('ProjectSettings', () => {
       fireEvent.click(screen.getByText('frontend'));
 
       expect(location()).toBe('/settings/repos?repoId=r1');
+    });
+
+    describe('reordering', () => {
+      const R3 = makeRepo({ id: 'r3', display_name: 'docs' });
+
+      it('moves a repository down and saves the whole order', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2, R3]);
+        api.reorderRepositories.mockResolvedValue([R2, R1, R3]);
+        renderPage();
+        await waitForRepos();
+
+        await click(moveButton('frontend', 'down'));
+
+        expect(api.reorderRepositories).toHaveBeenCalledWith('p1', [
+          'r2',
+          'r1',
+          'r3',
+        ]);
+        expect(repoNames()).toEqual(['backend', 'frontend', 'docs']);
+        // Moving doesn't also open the repo.
+        expect(location()).toBe('/settings/projects?projectId=p1');
+      });
+
+      it('moves a repository up', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2, R3]);
+        api.reorderRepositories.mockResolvedValue([R1, R3, R2]);
+        renderPage();
+        await waitForRepos();
+
+        await click(moveButton('docs', 'up'));
+
+        expect(api.reorderRepositories).toHaveBeenCalledWith('p1', [
+          'r1',
+          'r3',
+          'r2',
+        ]);
+        expect(repoNames()).toEqual(['frontend', 'docs', 'backend']);
+      });
+
+      it('shows the order the server saved', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2, R3]);
+        // E.g. another tab moved docs first meanwhile.
+        api.reorderRepositories.mockResolvedValue([R3, R2, R1]);
+        renderPage();
+        await waitForRepos();
+
+        await click(moveButton('frontend', 'down'));
+
+        await waitFor(() =>
+          expect(repoNames()).toEqual(['docs', 'backend', 'frontend'])
+        );
+      });
+
+      it('cannot move past either end', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2]);
+        renderPage();
+        await waitForRepos();
+
+        expect(moveButton('frontend', 'up').disabled).toBe(true);
+        expect(moveButton('frontend', 'down').disabled).toBe(false);
+        expect(moveButton('backend', 'up').disabled).toBe(false);
+        expect(moveButton('backend', 'down').disabled).toBe(true);
+      });
+
+      it('has no move buttons for a single repository', async () => {
+        api.getRepositories.mockResolvedValue([R1]);
+        renderPage();
+        await waitForRepos();
+
+        expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+      });
+
+      it('puts the order back and shows the error when saving fails', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2]);
+        api.reorderRepositories.mockRejectedValue(new Error('db locked'));
+        renderPage();
+        await waitForRepos();
+
+        await click(moveButton('frontend', 'down'));
+
+        await waitFor(() =>
+          expect(screen.queryByText('db locked')).not.toBeNull()
+        );
+        expect(repoNames()).toEqual(['frontend', 'backend']);
+      });
+
+      it('ignores moves while a save is in flight', async () => {
+        api.getRepositories.mockResolvedValue([R1, R2, R3]);
+        let resolve: (repos: unknown) => void = () => {};
+        api.reorderRepositories.mockReturnValue(
+          new Promise((r) => {
+            resolve = r;
+          })
+        );
+        renderPage();
+        await waitForRepos();
+
+        await click(moveButton('frontend', 'down'));
+        expect(moveButton('docs', 'up').disabled).toBe(true);
+        await click(moveButton('docs', 'up'));
+
+        expect(api.reorderRepositories).toHaveBeenCalledTimes(1);
+        expect(location()).toBe('/settings/projects?projectId=p1');
+        await act(async () => resolve([R2, R1, R3]));
+        expect(moveButton('docs', 'up').disabled).toBe(false);
+      });
     });
   });
 });

@@ -14,7 +14,7 @@ use axum::{
 };
 use db::models::{
     project::{CreateProject, Project, ProjectError, ReorderProjects, SearchResult, UpdateProject},
-    project_repo::{CreateProjectRepo, ProjectRepo},
+    project_repo::{CreateProjectRepo, ProjectRepo, ReorderProjectRepos},
     repo::Repo,
 };
 use deployment::Deployment;
@@ -332,6 +332,15 @@ pub async fn add_project_repository(
     }
 }
 
+pub async fn reorder_project_repositories(
+    Extension(project): Extension<Project>,
+    State(deployment): State<DeploymentImpl>,
+    Json(payload): Json<ReorderProjectRepos>,
+) -> Result<ResponseJson<ApiResponse<Vec<Repo>>>, ApiError> {
+    let repos = ProjectRepo::reorder(&deployment.db().pool, project.id, &payload.repo_ids).await?;
+    Ok(ResponseJson(ApiResponse::success(repos)))
+}
+
 pub async fn delete_project_repository(
     State(deployment): State<DeploymentImpl>,
     Path((project_id, repo_id)): Path<(Uuid, Uuid)>,
@@ -385,6 +394,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
             "/repositories",
             get(get_project_repositories).post(add_project_repository),
         )
+        .route("/repositories/order", put(reorder_project_repositories))
         .layer(from_fn_with_state(
             deployment.clone(),
             load_project_middleware,

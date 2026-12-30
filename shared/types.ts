@@ -65,9 +65,20 @@ cleanup_script?: string | null, archive_script?: string | null, copy_files?: str
  */
 parallel_setup_script?: boolean | null, dev_server_script?: string | null, default_target_branch?: string | null, default_working_dir?: string | null, };
 
-export type ProjectRepo = { id: string, project_id: string, repo_id: string, };
+export type ProjectRepo = { id: string, project_id: string, repo_id: string, 
+/**
+ * Place in the project's repo list; lower comes first. Only comparable
+ * between repos of the same project.
+ */
+position: number, };
 
 export type CreateProjectRepo = { display_name: string, git_repo_path: string, };
+
+export type ReorderProjectRepos = { 
+/**
+ * Repo ids in the desired order, first to last.
+ */
+repo_ids: Array<string>, };
 
 export type WorkspaceRepo = { id: string, workspace_id: string, repo_id: string, target_branch: string, created_at: Date, updated_at: Date, };
 
@@ -892,10 +903,10 @@ export const PROMPT_VARIABLES: PromptVariable[] = [
   },
   {
     "name": "target_branch",
-    "description": "The branch the work will merge into. If repos differ, each is listed, e.g. \"main (frontend), develop (backend)\""
+    "description": "The branch the work will merge into. If repos differ, each is listed in project order, e.g. \"main (frontend), develop (backend)\""
   },
   {
     "name": "repos",
-    "description": "Names of the repositories in this attempt, comma-separated"
+    "description": "Names of the repositories in this attempt, comma-separated, in project order"
   }
 ];

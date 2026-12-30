@@ -33,6 +33,7 @@ import {
   TaskWithAttemptStatus,
   UpdateProject,
   ReorderProjects,
+  ReorderProjectRepos,
   UpdateTask,
   ReorderTask,
   UpdateTag,
@@ -326,6 +327,22 @@ export const projectsApi = {
       }
     );
     return handleApiResponse<Repo>(response);
+  },
+
+  /** Save the repo order; `repoIds` lists the project's repos, first to last. */
+  reorderRepositories: async (
+    projectId: string,
+    repoIds: string[]
+  ): Promise<Repo[]> => {
+    const body: ReorderProjectRepos = { repo_ids: repoIds };
+    const response = await makeRequest(
+      `/api/projects/${projectId}/repositories/order`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }
+    );
+    return handleApiResponse<Repo[]>(response);
   },
 
   deleteRepository: async (

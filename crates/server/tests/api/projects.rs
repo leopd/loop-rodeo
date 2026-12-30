@@ -144,3 +144,78 @@ async fn project_can_be_renamed_reordered_and_deleted() {
     // The repository itself is left alone.
     assert!(a.repo_path.join(".git").exists());
 }
+
+fn repo_names(repos: &[Value]) -> Vec<&str> {
+    repos
+        .iter()
+        .map(|r| r["display_name"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn project_repositories_can_be_reordered() {
+    let server = TestServer::start().await;
+    let fx = server.project_with_repo("web", &[]).await;
+    let repos_path = format!("/projects/{}/repositories", fx.project_id);
+    let order_path = format!("{repos_path}/order");
+    let mut ids = vec![fx.repo_id.clone()];
+    // Added out of name order: new repos go at the end, not by name.
+    for name in ["docs", "api"] {
+        let repo: Value = server
+            .post(
+                &repos_path,
+                json!({ "display_name": name, "git_repo_path": server.git_repo(name, &[]) }),
+            )
+            .await;
+        ids.push(repo["id"].as_str().unwrap().to_string());
+    }
+    let listed: Vec<Value> = server.get(&repos_path).await;
+    assert_eq!(repo_names(&listed), ["web", "docs", "api"]);
+    let [web, docs, api] = ids.try_into().unwrap();
+
+    let ordered: Vec<Value> = server
+        .put(&order_path, json!({ "repo_ids": [api, web, docs] }))
+        .await;
+    assert_eq!(repo_names(&ordered), ["api", "web", "docs"]);
+    let listed: Vec<Value> = server.get(&repos_path).await;
+    assert_eq!(repo_names(&listed), ["api", "web", "docs"]);
+
+    // A partial list moves the named repos first; the rest keep their order.
+    let ordered: Vec<Value> = server.put(&order_path, json!({ "repo_ids": [docs] })).await;
+    assert_eq!(repo_names(&ordered), ["docs", "api", "web"]);
+
+    // Listing a repo twice is refused and changes nothing.
+    let resp = server
+        .request(
+            Method::PUT,
+            &order_path,
+            Some(json!({ "repo_ids": [web, web, api] })),
+        )
+        .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let listed: Vec<Value> = server.get(&repos_path).await;
+    assert_eq!(repo_names(&listed), ["docs", "api", "web"]);
+
+    // A repo added afterwards goes at the end.
+    let _: Value = server
+        .post(
+            &repos_path,
+            json!({ "display_name": "aaa", "git_repo_path": server.git_repo("aaa", &[]) }),
+        )
+        .await;
+    let listed: Vec<Value> = server.get(&repos_path).await;
+    assert_eq!(repo_names(&listed), ["docs", "api", "web", "aaa"]);
+}
+
+#[tokio::test]
+async fn reordering_repositories_of_an_unknown_project_is_not_found() {
+    let server = TestServer::start().await;
+    let resp = server
+        .request(
+            Method::PUT,
+            &format!("/projects/{}/repositories/order", uuid::Uuid::new_v4()),
+            Some(json!({ "repo_ids": [] })),
+        )
+        .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

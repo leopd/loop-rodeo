@@ -43,6 +43,9 @@ pub struct RepoWithCopyFiles {
     pub copy_files: Option<String>,
 }
 
+/// Queries that list an attempt's repos return them in the order of its
+/// project's repo list (`project_repos.position`). Repos since removed from
+/// the project go last, by display name.
 impl WorkspaceRepo {
     pub async fn create_many(
         pool: &SqlitePool,
@@ -91,14 +94,20 @@ impl WorkspaceRepo {
     ) -> Result<Vec<Self>, sqlx::Error> {
         sqlx::query_as!(
             WorkspaceRepo,
-            r#"SELECT id as "id!: Uuid",
-                      workspace_id as "workspace_id!: Uuid",
-                      repo_id as "repo_id!: Uuid",
-                      target_branch,
-                      created_at as "created_at!: DateTime<Utc>",
-                      updated_at as "updated_at!: DateTime<Utc>"
-               FROM workspace_repos
-               WHERE workspace_id = $1"#,
+            r#"SELECT wr.id as "id!: Uuid",
+                      wr.workspace_id as "workspace_id!: Uuid",
+                      wr.repo_id as "repo_id!: Uuid",
+                      wr.target_branch,
+                      wr.created_at as "created_at!: DateTime<Utc>",
+                      wr.updated_at as "updated_at!: DateTime<Utc>"
+               FROM workspace_repos wr
+               JOIN repos r ON r.id = wr.repo_id
+               JOIN workspaces w ON w.id = wr.workspace_id
+               JOIN tasks t ON t.id = w.task_id
+               LEFT JOIN project_repos pr
+                   ON pr.project_id = t.project_id AND pr.repo_id = wr.repo_id
+               WHERE wr.workspace_id = $1
+               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC"#,
             workspace_id
         )
         .fetch_all(pool)
@@ -127,8 +136,12 @@ impl WorkspaceRepo {
                       r.updated_at as "updated_at!: DateTime<Utc>"
                FROM repos r
                JOIN workspace_repos wr ON r.id = wr.repo_id
+               JOIN workspaces w ON w.id = wr.workspace_id
+               JOIN tasks t ON t.id = w.task_id
+               LEFT JOIN project_repos pr
+                   ON pr.project_id = t.project_id AND pr.repo_id = r.id
                WHERE wr.workspace_id = $1
-               ORDER BY r.display_name ASC"#,
+               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC"#,
             workspace_id
         )
         .fetch_all(pool)
@@ -157,8 +170,12 @@ impl WorkspaceRepo {
                       wr.target_branch
                FROM repos r
                JOIN workspace_repos wr ON r.id = wr.repo_id
+               JOIN workspaces w ON w.id = wr.workspace_id
+               JOIN tasks t ON t.id = w.task_id
+               LEFT JOIN project_repos pr
+                   ON pr.project_id = t.project_id AND pr.repo_id = r.id
                WHERE wr.workspace_id = $1
-               ORDER BY r.display_name ASC"#,
+               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC"#,
             workspace_id
         )
         .fetch_all(pool)
@@ -257,7 +274,7 @@ impl WorkspaceRepo {
     ) -> Result<Vec<Repo>, sqlx::Error> {
         sqlx::query_as!(
             Repo,
-            r#"SELECT DISTINCT r.id as "id!: Uuid",
+            r#"SELECT r.id as "id!: Uuid",
                       r.path,
                       r.name,
                       r.display_name,
@@ -272,10 +289,16 @@ impl WorkspaceRepo {
                       r.created_at as "created_at!: DateTime<Utc>",
                       r.updated_at as "updated_at!: DateTime<Utc>"
                FROM repos r
-               JOIN workspace_repos wr ON r.id = wr.repo_id
-               JOIN workspaces w ON wr.workspace_id = w.id
-               WHERE w.task_id = $1
-               ORDER BY r.display_name ASC"#,
+               JOIN tasks t ON t.id = $1
+               LEFT JOIN project_repos pr
+                   ON pr.project_id = t.project_id AND pr.repo_id = r.id
+               WHERE r.id IN (
+                   SELECT wr.repo_id
+                   FROM workspace_repos wr
+                   JOIN workspaces w ON wr.workspace_id = w.id
+                   WHERE w.task_id = $1
+               )
+               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC"#,
             task_id
         )
         .fetch_all(pool)
@@ -291,7 +314,12 @@ impl WorkspaceRepo {
             r#"SELECT r.id as "id!: Uuid", r.path, r.name, r.copy_files
                FROM repos r
                JOIN workspace_repos wr ON r.id = wr.repo_id
-               WHERE wr.workspace_id = $1"#,
+               JOIN workspaces w ON w.id = wr.workspace_id
+               JOIN tasks t ON t.id = w.task_id
+               LEFT JOIN project_repos pr
+                   ON pr.project_id = t.project_id AND pr.repo_id = r.id
+               WHERE wr.workspace_id = $1
+               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC"#,
             workspace_id
         )
         .fetch_all(pool)
@@ -306,5 +334,214 @@ impl WorkspaceRepo {
                 copy_files: row.copy_files,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        models::{
+            project::{CreateProject, Project},
+            project_repo::ProjectRepo,
+            task::{CreateTask, Task},
+            workspace::{CreateWorkspace, Workspace},
+        },
+        test_support::migrated_pool,
+    };
+
+    struct Seeded {
+        project_id: Uuid,
+        task_id: Uuid,
+        workspace_id: Uuid,
+        /// By name: "a", "b", "c", added to the project in that order.
+        repos: Vec<Uuid>,
+    }
+
+    /// A project with repos "a", "b", "c" (in that order) and one attempt
+    /// on all of them, linked to the attempt in the order `link`.
+    async fn seed(pool: &SqlitePool, link: [usize; 3]) -> Seeded {
+        let project_id = Uuid::new_v4();
+        Project::create(
+            pool,
+            &CreateProject {
+                name: "p".to_string(),
+                repositories: vec![],
+            },
+            project_id,
+        )
+        .await
+        .unwrap();
+        let mut repos = Vec::new();
+        for name in ["a", "b", "c"] {
+            let repo =
+                ProjectRepo::add_repo_to_project(pool, project_id, &format!("/tmp/{name}"), name)
+                    .await
+                    .unwrap();
+            repos.push(repo.id);
+        }
+        let task_id = Uuid::new_v4();
+        Task::create(
+            pool,
+            &CreateTask::from_title_description(project_id, "t".to_string(), None),
+            task_id,
+        )
+        .await
+        .unwrap();
+        let workspace_id = add_workspace(pool, task_id, link.map(|i| repos[i])).await;
+        Seeded {
+            project_id,
+            task_id,
+            workspace_id,
+            repos,
+        }
+    }
+
+    async fn add_workspace(
+        pool: &SqlitePool,
+        task_id: Uuid,
+        repos: impl IntoIterator<Item = Uuid>,
+    ) -> Uuid {
+        let workspace_id = Uuid::new_v4();
+        Workspace::create(
+            pool,
+            &CreateWorkspace {
+                branch: "lr/x".to_string(),
+                agent_working_dir: None,
+            },
+            workspace_id,
+            task_id,
+        )
+        .await
+        .unwrap();
+        let repos: Vec<_> = repos
+            .into_iter()
+            .map(|repo_id| CreateWorkspaceRepo {
+                repo_id,
+                target_branch: "main".to_string(),
+            })
+            .collect();
+        WorkspaceRepo::create_many(pool, workspace_id, &repos)
+            .await
+            .unwrap();
+        workspace_id
+    }
+
+    /// Every query that lists an attempt's repos, as repo ids.
+    async fn all_listings(pool: &SqlitePool, s: &Seeded) -> Vec<(&'static str, Vec<Uuid>)> {
+        let w = s.workspace_id;
+        vec![
+            (
+                "find_by_workspace_id",
+                WorkspaceRepo::find_by_workspace_id(pool, w)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.repo_id)
+                    .collect(),
+            ),
+            (
+                "find_repos_for_workspace",
+                WorkspaceRepo::find_repos_for_workspace(pool, w)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.id)
+                    .collect(),
+            ),
+            (
+                "find_repos_with_target_branch_for_workspace",
+                WorkspaceRepo::find_repos_with_target_branch_for_workspace(pool, w)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.repo.id)
+                    .collect(),
+            ),
+            (
+                "find_repos_with_copy_files",
+                WorkspaceRepo::find_repos_with_copy_files(pool, w)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.id)
+                    .collect(),
+            ),
+            (
+                "find_unique_repos_for_task",
+                WorkspaceRepo::find_unique_repos_for_task(pool, s.task_id)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.id)
+                    .collect(),
+            ),
+        ]
+    }
+
+    async fn assert_all_listed_as(pool: &SqlitePool, s: &Seeded, expected: &[Uuid]) {
+        for (query, ids) in all_listings(pool, s).await {
+            assert_eq!(ids, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn attempt_repos_follow_the_project_order_not_the_link_order() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool, [2, 0, 1]).await;
+        let [a, b, c] = s.repos[..].try_into().unwrap();
+
+        assert_all_listed_as(&pool, &s, &[a, b, c]).await;
+    }
+
+    #[tokio::test]
+    async fn attempt_repos_follow_a_reorder_of_the_project() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool, [0, 1, 2]).await;
+        let [a, b, c] = s.repos[..].try_into().unwrap();
+
+        ProjectRepo::reorder(&pool, s.project_id, &[c, a, b])
+            .await
+            .unwrap();
+
+        assert_all_listed_as(&pool, &s, &[c, a, b]).await;
+    }
+
+    #[tokio::test]
+    async fn repos_removed_from_the_project_go_last_by_name() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool, [0, 1, 2]).await;
+        let [a, b, c] = s.repos[..].try_into().unwrap();
+        ProjectRepo::reorder(&pool, s.project_id, &[c, b, a])
+            .await
+            .unwrap();
+
+        ProjectRepo::remove_repo_from_project(&pool, s.project_id, a)
+            .await
+            .unwrap();
+
+        assert_all_listed_as(&pool, &s, &[c, b, a]).await;
+        ProjectRepo::remove_repo_from_project(&pool, s.project_id, c)
+            .await
+            .unwrap();
+        // Both gone: they sort after b, by name.
+        assert_all_listed_as(&pool, &s, &[b, a, c]).await;
+    }
+
+    #[tokio::test]
+    async fn task_repos_are_listed_once_across_attempts() {
+        let pool = migrated_pool().await;
+        let s = seed(&pool, [1, 2, 0]).await;
+        let [a, b, c] = s.repos[..].try_into().unwrap();
+        add_workspace(&pool, s.task_id, [c, a]).await;
+
+        let repos: Vec<_> = WorkspaceRepo::find_unique_repos_for_task(&pool, s.task_id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect();
+
+        assert_eq!(repos, [a, b, c]);
     }
 }

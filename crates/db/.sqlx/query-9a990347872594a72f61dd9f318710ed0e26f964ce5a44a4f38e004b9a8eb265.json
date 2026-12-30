@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.id as \"id!: Uuid\",\n                      r.path,\n                      r.name,\n                      r.display_name,\n                      r.setup_script,\n                      r.cleanup_script,\n                      r.archive_script,\n                      r.copy_files,\n                      r.parallel_setup_script as \"parallel_setup_script!: bool\",\n                      r.dev_server_script,\n                      r.default_target_branch,\n                      r.default_working_dir,\n                      r.created_at as \"created_at!: DateTime<Utc>\",\n                      r.updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM repos r\n               JOIN project_repos pr ON r.id = pr.repo_id\n               WHERE pr.project_id = $1\n               ORDER BY r.display_name ASC",
+  "query": "SELECT r.id as \"id!: Uuid\",\n                      r.path,\n                      r.name,\n                      r.display_name,\n                      r.setup_script,\n                      r.cleanup_script,\n                      r.archive_script,\n                      r.copy_files,\n                      r.parallel_setup_script as \"parallel_setup_script!: bool\",\n                      r.dev_server_script,\n                      r.default_target_branch,\n                      r.default_working_dir,\n                      r.created_at as \"created_at!: DateTime<Utc>\",\n                      r.updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM repos r\n               JOIN tasks t ON t.id = $1\n               LEFT JOIN project_repos pr\n                   ON pr.project_id = t.project_id AND pr.repo_id = r.id\n               WHERE r.id IN (\n                   SELECT wr.repo_id\n                   FROM workspace_repos wr\n                   JOIN workspaces w ON wr.workspace_id = w.id\n                   WHERE w.task_id = $1\n               )\n               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC",
   "describe": {
     "columns": [
       {
@@ -178,5 +178,5 @@
       false
     ]
   },
-  "hash": "b1590334b9a258806ccf295309d83faaf23f642ae810b27b8afd7e189c44aff0"
+  "hash": "9a990347872594a72f61dd9f318710ed0e26f964ce5a44a4f38e004b9a8eb265"
 }

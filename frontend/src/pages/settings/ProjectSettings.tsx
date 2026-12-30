@@ -21,7 +21,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useProjects } from '@/hooks/useProjects';
 import { useProjectMutations } from '@/hooks/useProjectMutations';
 import { RepoPickerDialog } from '@/components/dialogs/shared/RepoPickerDialog';
@@ -35,6 +35,7 @@ import {
   projectToShow,
   type ProjectFormState,
 } from '@/utils/projectSettings';
+import { moveById } from '@/utils/repoOrder';
 
 export function ProjectSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -68,6 +69,7 @@ export function ProjectSettings() {
   const [repoError, setRepoError] = useState<string | null>(null);
   const [addingRepo, setAddingRepo] = useState(false);
   const [deletingRepoId, setDeletingRepoId] = useState<string | null>(null);
+  const [reorderingRepos, setReorderingRepos] = useState(false);
 
   // Check for unsaved changes (project name)
   const hasUnsavedChanges = useMemo(() => {
@@ -244,6 +246,38 @@ export function ProjectSettings() {
       );
     } finally {
       setAddingRepo(false);
+    }
+  };
+
+  // The move shows at once; one save at a time, and a failed save puts the
+  // list back.
+  const handleMoveRepository = async (repoId: string, offset: -1 | 1) => {
+    if (!selectedProjectId || reorderingRepos) return;
+    const previous = repositories;
+    const next = moveById(previous, repoId, offset);
+    if (next === previous) return;
+
+    setRepositories(next);
+    setReorderingRepos(true);
+    setRepoError(null);
+    try {
+      const saved = await projectsApi.reorderRepositories(
+        selectedProjectId,
+        next.map((r) => r.id)
+      );
+      setRepositories(saved);
+      queryClient.invalidateQueries({
+        queryKey: ['projectRepositories', selectedProjectId],
+      });
+      // Attempts list their repos in project order too.
+      queryClient.invalidateQueries({ queryKey: ['attemptRepo'] });
+    } catch (err) {
+      setRepositories(previous);
+      setRepoError(
+        err instanceof Error ? err.message : 'Failed to reorder repositories'
+      );
+    } finally {
+      setReorderingRepos(false);
     }
   };
 
@@ -481,7 +515,8 @@ export function ProjectSettings() {
             <CardHeader>
               <CardTitle>Repositories</CardTitle>
               <CardDescription>
-                Manage the git repositories in this project
+                Manage the git repositories in this project. Agents and attempts
+                list them in this order.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -500,7 +535,7 @@ export function ProjectSettings() {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {repositories.map((repo) => (
+                  {repositories.map((repo, index) => (
                     <div
                       key={repo.id}
                       className="flex items-center justify-between p-3 border rounded-md hover:bg-muted/50 cursor-pointer transition-colors"
@@ -514,6 +549,38 @@ export function ProjectSettings() {
                           {repo.path}
                         </div>
                       </div>
+                      {repositories.length > 1 && (
+                        // Stops clicks on a disabled button from opening
+                        // the repo.
+                        <div
+                          className="flex shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleMoveRepository(repo.id, -1)}
+                            disabled={reorderingRepos || index === 0}
+                            aria-label={`Move ${repo.display_name} up`}
+                            title="Move up"
+                          >
+                            <ChevronUp className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleMoveRepository(repo.id, 1)}
+                            disabled={
+                              reorderingRepos ||
+                              index === repositories.length - 1
+                            }
+                            aria-label={`Move ${repo.display_name} down`}
+                            title="Move down"
+                          >
+                            <ChevronDown className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"

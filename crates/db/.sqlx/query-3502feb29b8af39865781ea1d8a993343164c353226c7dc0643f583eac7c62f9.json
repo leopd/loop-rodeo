@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id as \"id!: Uuid\",\n                      workspace_id as \"workspace_id!: Uuid\",\n                      repo_id as \"repo_id!: Uuid\",\n                      target_branch,\n                      created_at as \"created_at!: DateTime<Utc>\",\n                      updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM workspace_repos\n               WHERE workspace_id = $1",
+  "query": "SELECT wr.id as \"id!: Uuid\",\n                      wr.workspace_id as \"workspace_id!: Uuid\",\n                      wr.repo_id as \"repo_id!: Uuid\",\n                      wr.target_branch,\n                      wr.created_at as \"created_at!: DateTime<Utc>\",\n                      wr.updated_at as \"updated_at!: DateTime<Utc>\"\n               FROM workspace_repos wr\n               JOIN repos r ON r.id = wr.repo_id\n               JOIN workspaces w ON w.id = wr.workspace_id\n               JOIN tasks t ON t.id = w.task_id\n               LEFT JOIN project_repos pr\n                   ON pr.project_id = t.project_id AND pr.repo_id = wr.repo_id\n               WHERE wr.workspace_id = $1\n               ORDER BY pr.position IS NULL, pr.position ASC, r.display_name ASC",
   "describe": {
     "columns": [
       {
@@ -82,5 +82,5 @@
       false
     ]
   },
-  "hash": "31f4e685fc0b1103ff662b3866b3bb422cc7fc8e0661ebfed30ffd16ea7ed8c0"
+  "hash": "3502feb29b8af39865781ea1d8a993343164c353226c7dc0643f583eac7c62f9"
 }
