@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Error;
 use executors::{executors::BaseCodingAgent, profile::ExecutorProfileId};
@@ -91,6 +91,15 @@ pub struct Config {
     /// Instructions for one agent, shared by all of its variants.
     #[serde(default)]
     pub agent_prompts: HashMap<BaseCodingAgent, String>,
+    /// Looptags (`docs/design/looptags.md`), experimental. Off: no hooks fire
+    /// and agents don't get the looptag tools.
+    #[serde(default)]
+    pub looptags_enabled: bool,
+    /// What each looptag model alias (`cheap`, `normal`, `strong`) runs on.
+    /// An alias missing here is unmapped; one whose profile no longer exists
+    /// is broken.
+    #[serde(default)]
+    pub model_aliases: BTreeMap<String, ExecutorProfileId>,
 }
 
 impl Config {
@@ -119,6 +128,8 @@ impl Config {
             send_message_shortcut: SendMessageShortcut::default(),
             lr_system_prompt: None,
             agent_prompts: HashMap::new(),
+            looptags_enabled: false,
+            model_aliases: BTreeMap::new(),
         }
     }
 
@@ -175,6 +186,8 @@ impl Default for Config {
             send_message_shortcut: SendMessageShortcut::default(),
             lr_system_prompt: None,
             agent_prompts: HashMap::new(),
+            looptags_enabled: false,
+            model_aliases: BTreeMap::new(),
         }
     }
 }

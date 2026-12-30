@@ -1,0 +1,185 @@
+---
+title: "Looptags"
+description: "Attach looptags to a card to give its agent standing instructions, and to start looptag agents that review, test or watch the work."
+sidebarTitle: "Looptags"
+---
+
+<Warning>
+Looptags are experimental. They are off by default, and their format and tools will change as we learn how people use them.
+</Warning>
+
+A **looptag** is a named piece of orchestration you attach to a card. While it is attached, it can:
+
+- add standing instructions to every turn of the card's agent ("plan only, don't edit code yet"),
+- start a **looptag agent** when the card's agent finishes a turn, for example a reviewer that hasn't seen the agent's conversation and judges only the work,
+- run on a timer while the card is in progress, for example to keep the card's status summary current during a long turn,
+- run a check script first, and act only when the check fails.
+
+A card can carry several looptags. They act in the order they are listed on the card, and you can reorder them.
+
+The agent working on the card is the **main agent**. A looptag agent is a separate session in the same worktree: it sees the work exactly as it is and can change it, but it starts without the main agent's conversation. That independence is the point: an agent asked to review its own work mostly agrees with itself.
+
+## Turn looptags on
+
+<Steps>
+<Step title="Enable looptags">
+  Open **Settings → General**, tick **Enable looptags** under **Looptags (experimental)**, and save.
+</Step>
+<Step title="Map the model aliases">
+  Open **Settings → Agents**. Under **Looptag model aliases**, beside the model list, choose what `cheap`, `normal` and `strong` run on. Looptags ask for a model by alias, so the same looptag works on any machine.
+
+  <Note>
+  You can skip this. The first time a looptag needs an alias that isn't mapped, Loop Rodeo pauses that looptag and asks you to choose a model. The dialog can't be dismissed without a choice.
+  </Note>
+</Step>
+</Steps>
+
+## Attach looptags to a card
+
+Open a card. The **Looptags** bar sits above the conversation (or above the task details, before the first attempt).
+
+1. Click **+** and pick a looptag. Each entry says where it is defined and what it does.
+2. Use a looptag's **⋯** menu to move it earlier or later, or to detach it. The number on each looptag is its place in the order.
+3. Click **Record** to see what the card's looptags have done: attached, fired, skipped, paused, messages sent and delivered.
+
+A warning triangle on a looptag means it can't run as it is: its definition has an error, or its model alias isn't mapped. Hover over it for the reason.
+
+<Info>
+Looptags act only in a card's newest attempt. When you start a new attempt on a card with looptags attached, the dialog reminds you that older attempts won't get them.
+</Info>
+
+## What happens when the main agent finishes a turn
+
+When the main agent ends its turn by itself, each attached looptag with a turn-end hook fires, in card order:
+
+1. If the looptag has a check script, Loop Rodeo runs it first. If the script passes, the looptag does nothing.
+2. A looptag agent starts in a new session and does its job.
+3. If it finds something, it sends the main agent a message with `tell_agent`. Messages from all the looptags are delivered together, as one follow-up, labelled with the looptag each came from, once they have all finished.
+4. If nothing was sent, the card moves to **In Review** as usual.
+
+Turn-end hooks don't fire when you stop the agent yourself or when its run fails. A message you send the main agent always goes first, and any waiting looptag messages are added after it.
+
+Each looptag fires at most a set number of times per attachment (10 unless its definition says otherwise). At the limit it is detached, and the record says so.
+
+## Watch and steer looptag agents
+
+Once a looptag agent has run, the bar shows a tab for it beside **Main agent**. A fresh looptag agent gets a new tab at each firing; a persistent one keeps one tab. Click the tab to read its conversation. A violet banner and edge mark it, so it is never mistaken for the main agent's.
+
+While you are looking at a looptag agent, the message box and **Stop** apply to that looptag agent only. Click **Back to main agent** to return.
+
+## The built-in looptags
+
+| Looptag | What it does |
+| --- | --- |
+| `review` | After a piece of work, a fresh agent on the `strong` model reviews the diff against the task and sends real problems back, with evidence. |
+| `tests-pass` | After every turn, a fresh agent finds and runs the relevant tests and sends failures back. |
+| `plan` | Tells the agent to write a plan in `PLAN.md` and stop. When you approve the plan, the agent swaps `plan` for `implement`. |
+| `implement` | Tells the agent to implement the approved plan and prove it is done. |
+| `status-keeper` | Every 10 minutes while the main agent is running, a `cheap` agent updates the card's status summary. |
+
+## Write your own looptags
+
+A looptag is a directory containing a `LOOPTAG.md` file. The frontmatter says what Loop Rodeo runs; the body is the prompt.
+
+| Scope | Directory | Use for |
+| --- | --- | --- |
+| User | `~/.looprodeo/looptags/<name>/` | your own looptags, in every project |
+| Project | `.looprodeo/looptags/<name>/` in the repository | looptags that know the project's commands, shared through git |
+| Built-in | shipped with Loop Rodeo | the looptags above |
+
+If two scopes define the same name, your user looptag wins over the project's, and the project's over the built-in. The others are still listed and can be attached by a qualified name such as `project:review` or `builtin:review`.
+
+<Warning>
+Project looptags are read from the base branch, not from the card's worktree. A change to a project looptag takes effect once it is merged. To try one out first, put a copy in your user directory.
+</Warning>
+
+This example runs the tests with a script kept beside the definition, and asks the main agent to fix any failures:
+
+```markdown .looprodeo/looptags/unit-tests/LOOPTAG.md
+---
+description: Run the unit tests after each turn and hand failures back
+max_firings: 5
+turn_end:
+  session: main
+  gate: ./run-tests.sh
+  repeat: every_turn
+---
+The unit tests are failing:
+
+{{gate.output}}
+
+Fix the failures without weakening or deleting tests. This is attempt
+{{firing}} of {{max_firings}}.
+```
+
+```bash .looprodeo/looptags/unit-tests/run-tests.sh
+#!/bin/sh
+pnpm test
+```
+
+Because the hook has `session: main`, its text goes straight to the main agent as a follow-up instead of starting a looptag agent.
+
+### Frontmatter
+
+| Key | Meaning |
+| --- | --- |
+| `description` | One line shown when attaching. |
+| `model` | `same` (the card's agent, the default), `cheap`, `normal`, `strong`, or a specific agent configuration such as `CLAUDE_CODE:OPUS`. |
+| `max_firings` | How many times it may fire per attachment. Default 10. |
+| `turn_start` | Add the body (or `prompt:` file) to the start of every main-agent turn. Write `turn_start: {}` to use the body. |
+| `turn_end` | Fire when the main agent ends a turn by itself. |
+| `timer` | Fire every `every_minutes` minutes while the card is **In Progress**; `when` is `any`, `idle` or `running` (the main agent). Timers rest while the card is In Review, waiting for you. |
+
+`turn_end` and `timer` take these keys:
+
+| Key | Meaning |
+| --- | --- |
+| `session` | `agent` (start a looptag agent, the default) or `main` (send the text to the main agent). |
+| `agent_session` | With `session: agent`: `fresh` (a new looptag agent at each firing, the default) or `persistent` (the same looptag agent continues each time, remembering what it found before). |
+| `gate` | A command to run first, in the worktree. The hook fires only if it fails. `./script` refers to a file beside `LOOPTAG.md`. |
+| `repeat` | Turn end only: `once_per_operator_message` (the default; fire again only after you next message the agent) or `every_turn`. |
+| `tools` | Tool calls Loop Rodeo makes before any agent starts. Their results are added to the prompt. |
+| `prompt` | A Markdown file beside `LOOPTAG.md` to use instead of the body. |
+
+If a hook has no prompt, it only runs its tool calls. For example, this hands a card from one stage to the next without starting an agent:
+
+```markdown
+---
+turn_end:
+  tools:
+    - looptag_detach: {name: plan}
+    - looptag_attach: {name: implement}
+---
+```
+
+The prompt can use `{{looptag}}`, `{{firing}}`, `{{max_firings}}`, `{{trigger}}`, `{{gate.output}}`, `{{gate.exit_code}}` and the usual prompt variables, such as `{{task_title}}`.
+
+### Tools
+
+Agents and frontmatter share one set of tools:
+
+| Tool | Does |
+| --- | --- |
+| `looptag_list` | List the card's looptags in order, and the ones available. |
+| `looptag_attach`, `looptag_detach`, `looptag_move` | Change the card's looptags. |
+| `tell_agent` | Send the main agent a message (looptag agents only). |
+| `stop_agent` | Stop the main agent mid-turn (looptag agents only). Messages are still delivered. |
+| `get_session_log` | Read the main agent's recent turns. |
+| `get_task`, `get_diff`, `set_status_summary` | Read the card and the changes, set the card's status. |
+
+## Troubleshooting
+
+<AccordionGroup>
+<Accordion title="A looptag never fires">
+  - Check that looptags are enabled in **Settings → General**.
+  - Turn-end hooks fire only when the main agent ends its turn by itself, not when you stop it.
+  - A `once_per_operator_message` hook fires once until you next message the agent.
+  - Open **Record**: a passing check script, an unmapped alias or a definition error is listed there.
+</Accordion>
+<Accordion title="A looptag agent can't send messages">
+  The looptag agent needs Loop Rodeo's tools. Check the agent's MCP configuration (**Settings → MCP Servers**). Without the tools a looptag agent still runs, but can only report in its own conversation.
+</Accordion>
+<Accordion title="My project looptag change isn't used">
+  Project looptags are read from the base branch. Merge the change, or copy the looptag to `~/.looprodeo/looptags/` while you work on it.
+</Accordion>
+</AccordionGroup>

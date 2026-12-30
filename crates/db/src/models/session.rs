@@ -22,11 +22,24 @@ pub struct Session {
     pub id: Uuid,
     pub workspace_id: Uuid,
     pub executor: Option<String>,
+    /// Set on a looptag agent's session: the looptag that started it. `None`
+    /// for the card's main sessions.
+    pub looptag_name: Option<String>,
+    /// The attachment (`task_looptags.id`) whose firing started this session.
+    /// Kept after the looptag is detached.
+    pub looptag_attachment_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Deserialize, TS)]
+impl Session {
+    /// Whether this is a looptag agent's session rather than a main one.
+    pub fn is_looptag(&self) -> bool {
+        self.looptag_name.is_some()
+    }
+}
+
+#[derive(Debug, Default, Deserialize, TS)]
 pub struct CreateSession {
     pub executor: Option<String>,
 }
@@ -38,6 +51,8 @@ impl Session {
             r#"SELECT id AS "id!: Uuid",
                       workspace_id AS "workspace_id!: Uuid",
                       executor,
+                      looptag_name,
+                      looptag_attachment_id AS "looptag_attachment_id: Uuid",
                       created_at AS "created_at!: DateTime<Utc>",
                       updated_at AS "updated_at!: DateTime<Utc>"
                FROM sessions
@@ -48,7 +63,8 @@ impl Session {
         .await
     }
 
-    /// Find all sessions for a workspace, ordered by most recently used.
+    /// Find all sessions for a workspace: main sessions first, then looptag
+    /// agents' sessions, each group ordered by most recently used.
     /// "Most recently used" is defined as the most recent non-dev server execution process.
     /// Sessions with no executions fall back to created_at for ordering.
     pub async fn find_by_workspace_id(
@@ -60,6 +76,8 @@ impl Session {
             r#"SELECT s.id AS "id!: Uuid",
                       s.workspace_id AS "workspace_id!: Uuid",
                       s.executor,
+                      s.looptag_name,
+                      s.looptag_attachment_id AS "looptag_attachment_id: Uuid",
                       s.created_at AS "created_at!: DateTime<Utc>",
                       s.updated_at AS "updated_at!: DateTime<Utc>"
                FROM sessions s
@@ -70,14 +88,15 @@ impl Session {
                    GROUP BY ep.session_id
                ) latest_ep ON s.id = latest_ep.session_id
                WHERE s.workspace_id = $1
-               ORDER BY COALESCE(latest_ep.last_used, s.created_at) DESC"#,
+               ORDER BY (s.looptag_name IS NOT NULL), COALESCE(latest_ep.last_used, s.created_at) DESC"#,
             workspace_id
         )
         .fetch_all(pool)
         .await
     }
 
-    /// Find the most recently used session for a workspace.
+    /// Find the most recently used main session for a workspace: the card's
+    /// own agent, never a looptag agent.
     /// "Most recently used" is defined as the most recent non-dev server execution process.
     /// Sessions with no executions fall back to created_at for ordering.
     pub async fn find_latest_by_workspace_id(
@@ -89,6 +108,8 @@ impl Session {
             r#"SELECT s.id AS "id!: Uuid",
                       s.workspace_id AS "workspace_id!: Uuid",
                       s.executor,
+                      s.looptag_name,
+                      s.looptag_attachment_id AS "looptag_attachment_id: Uuid",
                       s.created_at AS "created_at!: DateTime<Utc>",
                       s.updated_at AS "updated_at!: DateTime<Utc>"
                FROM sessions s
@@ -98,7 +119,7 @@ impl Session {
                    WHERE ep.run_reason != 'devserver' AND ep.dropped = FALSE
                    GROUP BY ep.session_id
                ) latest_ep ON s.id = latest_ep.session_id
-               WHERE s.workspace_id = $1
+               WHERE s.workspace_id = $1 AND s.looptag_name IS NULL
                ORDER BY COALESCE(latest_ep.last_used, s.created_at) DESC
                LIMIT 1"#,
             workspace_id
@@ -120,11 +141,43 @@ impl Session {
                RETURNING id AS "id!: Uuid",
                          workspace_id AS "workspace_id!: Uuid",
                          executor,
+                         looptag_name,
+                         looptag_attachment_id AS "looptag_attachment_id: Uuid",
                          created_at AS "created_at!: DateTime<Utc>",
                          updated_at AS "updated_at!: DateTime<Utc>""#,
             id,
             workspace_id,
             data.executor
+        )
+        .fetch_one(pool)
+        .await?)
+    }
+
+    /// Create a looptag agent's session in `workspace_id`.
+    pub async fn create_looptag(
+        pool: &SqlitePool,
+        id: Uuid,
+        workspace_id: Uuid,
+        executor: &str,
+        looptag_name: &str,
+        attachment_id: Uuid,
+    ) -> Result<Self, SessionError> {
+        Ok(sqlx::query_as!(
+            Session,
+            r#"INSERT INTO sessions (id, workspace_id, executor, looptag_name, looptag_attachment_id)
+               VALUES ($1, $2, $3, $4, $5)
+               RETURNING id AS "id!: Uuid",
+                         workspace_id AS "workspace_id!: Uuid",
+                         executor,
+                         looptag_name,
+                         looptag_attachment_id AS "looptag_attachment_id: Uuid",
+                         created_at AS "created_at!: DateTime<Utc>",
+                         updated_at AS "updated_at!: DateTime<Utc>""#,
+            id,
+            workspace_id,
+            executor,
+            looptag_name,
+            attachment_id
         )
         .fetch_one(pool)
         .await?)

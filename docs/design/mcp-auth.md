@@ -54,12 +54,51 @@ Consequences:
 - The only per-caller rule is `is_own_task`: an agent may not rewrite the
   description of its own task.
 
-LR already puts better identifiers in the agent's environment
+LR also puts better identifiers in the agent's environment
 (`crates/local-deployment/src/container.rs`, `start_execution`): `LR_WORKSPACE_ID`,
-`LR_TASK_ID`, `LR_SESSION_ID`, `LR_EXECUTION_ID`. The MCP server ignores them.
-Whether each agent CLI passes its environment through to stdio MCP servers has
-**not been measured**; some CLIs (Codex, at least historically) start MCP
-servers with a filtered environment, which is a plausible reason cwd was used.
+`LR_TASK_ID`, `LR_SESSION_ID`, `LR_EXECUTION_ID`. The workspace tools ignore
+them; the looptag tools use them (below).
+
+## Which agent is calling
+
+Looptags (`looptags.md`) run a second agent, a looptag agent, in the main
+agent's worktree, possibly at the same time. The working directory can't
+tell them apart, and `tell_agent`, `stop_agent` and the looptag record need
+to know which session called. Measured on 2026-12-29 for every CLI LR runs
+except Droid; the raw results, the probe and how to repeat it are in
+`mcp-caller-identity-measured.md`.
+
+| CLI (version) | `LR_SESSION_ID` reaches the MCP server? | MCP server descends from the agent LR started? |
+|---|---|---|
+| Claude Code 2.1.311 | yes, the whole environment | yes, direct child |
+| Cursor `cursor-agent` (Grok agent host 2.0.15) | no: an 8-variable allowlist; yes with `"env": {"LR_SESSION_ID": "${LR_SESSION_ID}"}` in the entry | yes, through a per-run daemon in its own process group |
+| OpenCode 1.18.15 | yes | yes |
+| Qwen 0.9.1 | yes | yes |
+| Codex 0.180.0 | no: a 7-variable allowlist; yes with `env_vars = ["LR_SESSION_ID"]`, also per launch with `-c` | yes, but in its own process group |
+| Gemini 0.27.0 | yes | yes |
+| Copilot 0.0.403 | no: a 7-variable allowlist; yes with `"env": {"LR_SESSION_ID": "${LR_SESSION_ID}"}` | yes |
+| Amp 0.0.1764777697 | yes | yes |
+| Droid | not measured | not measured |
+
+So the looptag tools identify the caller in this order
+(`LocalContainerService::looptag_resolve_caller`):
+
+1. `LR_SESSION_ID`, which the MCP server forwards when it has it.
+2. The process tree: the MCP server sends its pid, and the backend walks
+   its parents until it reaches the pid of an agent LR started (the
+   background-process tracker records them). This works for every CLI
+   measured, 1 to 5 hops up. The process group does not: Codex and Grok
+   start MCP servers in groups of their own.
+3. The only coding agent running in the workspace, if there is just one.
+
+A caller none of these identifies is treated as the card's main agent, so
+it can't use the looptag-agent tools. Passing `LR_SESSION_ID` through for
+Codex, Cursor and Copilot (the config changes in the table) isn't done:
+the process tree already covers them.
+
+Found on the way: LR's pinned Qwen 0.9.1, when its startup authentication
+fails, clears `security.auth.selectedType` in the user's
+`~/.qwen/settings.json` (details in the measurements).
 
 ## Should we authenticate agents?
 

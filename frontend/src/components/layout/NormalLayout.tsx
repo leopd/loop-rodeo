@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { DevBanner } from '@/components/DevBanner';
+import { LooptagAliasGate } from '@/components/looptags/LooptagAliasGate';
 import { Navbar } from '@/components/layout/Navbar';
 import { useAppHeight } from '@/hooks/useAppHeight';
 import { useIsPhone } from '@/hooks/useIsPhone';
@@ -34,6 +35,7 @@ export function NormalLayout() {
           <Outlet />
         </div>
       </div>
+      <LooptagAliasGate />
     </>
   );
 }

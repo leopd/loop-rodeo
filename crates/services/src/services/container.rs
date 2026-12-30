@@ -1330,6 +1330,18 @@ pub trait ContainerService {
         {
             Task::update_status(&self.db().pool, task.id, TaskStatus::InProgress).await?;
         }
+        // A main-agent turn starts with the card's looptags' standing
+        // instructions, if it has any.
+        let with_turn_start;
+        let executor_action = if *run_reason == ExecutionProcessRunReason::CodingAgent
+            && !session.is_looptag()
+            && let Some(text) = self.turn_start_text(workspace).await
+        {
+            with_turn_start = prepend_prompt(executor_action, &text);
+            &with_turn_start
+        } else {
+            executor_action
+        };
         // Create new execution process record
         // Capture current HEAD per repository as the "before" commit for this execution
         let repositories =
@@ -1505,6 +1517,12 @@ pub trait ContainerService {
         Ok(execution_process)
     }
 
+    /// Standing instructions to put at the start of a main-agent turn in this
+    /// workspace (the card's looptags' turn-start text). None by default.
+    async fn turn_start_text(&self, _workspace: &Workspace) -> Option<String> {
+        None
+    }
+
     async fn try_start_next_action(&self, ctx: &ExecutionContext) -> Result<(), ContainerError> {
         let action = ctx.execution_process.executor_action()?;
         let next_action = if let Some(next_action) = action.next_action() {
@@ -1539,4 +1557,19 @@ pub trait ContainerService {
         tracing::debug!("Started next action: {:?}", next_action);
         Ok(())
     }
+}
+
+/// A copy of `action` whose prompt starts with `text`.
+fn prepend_prompt(action: &ExecutorAction, text: &str) -> ExecutorAction {
+    let mut action = action.clone();
+    match &mut action.typ {
+        ExecutorActionType::CodingAgentInitialRequest(r) => {
+            r.prompt = format!("{text}\n\n---\n\n{}", r.prompt);
+        }
+        ExecutorActionType::CodingAgentFollowUpRequest(r) => {
+            r.prompt = format!("{text}\n\n---\n\n{}", r.prompt);
+        }
+        ExecutorActionType::ReviewRequest(_) | ExecutorActionType::ScriptRequest(_) => {}
+    }
+    action
 }

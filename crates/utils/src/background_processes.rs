@@ -194,6 +194,14 @@ impl TrackerState {
         self.agents.remove(execution_id);
     }
 
+    /// The running agent whose process (and process group) is `pid`.
+    pub fn agent_by_pid(&self, pid: i32) -> Option<Uuid> {
+        self.agents
+            .iter()
+            .find(|(_, agent)| agent.pid == pid)
+            .map(|(id, _)| *id)
+    }
+
     fn is_idle(&self) -> bool {
         self.agents.is_empty() && self.tracked.is_empty()
     }
@@ -602,6 +610,12 @@ impl BackgroundProcessTracker {
     /// Forget the agent itself. Whatever it started stays tracked.
     pub fn unregister_agent(&self, execution_id: &Uuid) {
         self.state.lock().unwrap().unregister_agent(execution_id);
+    }
+
+    /// The execution of the running agent whose pid (which is also its process
+    /// group id: agents are spawned as group leaders) is `pid`.
+    pub fn agent_by_pid(&self, pid: i32) -> Option<Uuid> {
+        self.state.lock().unwrap().agent_by_pid(pid)
     }
 
     /// Read the process table now. Call before tearing an agent down, so that

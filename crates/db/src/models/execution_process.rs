@@ -324,7 +324,8 @@ impl ExecutionProcess {
         Ok(count > 0)
     }
 
-    /// Find the running coding-agent process for a workspace, newest first.
+    /// Find the running coding-agent process for a workspace: the main agent's
+    /// if it is running, otherwise the newest looptag agent's.
     ///
     /// Used to attach an out-of-band request (e.g. a question arriving over MCP
     /// from a separate process) to the conversation it belongs to. Dev servers
@@ -338,7 +339,9 @@ impl ExecutionProcess {
         workspace_id: Uuid,
     ) -> Result<Option<Self>, sqlx::Error> {
         let running = Self::find_running(pool).await?;
-        let mut newest: Option<Self> = None;
+        // (is a looptag agent, process): a main agent wins over a looptag
+        // agent, then the newest wins.
+        let mut best: Option<(bool, Self)> = None;
 
         for process in running {
             if process.run_reason != ExecutionProcessRunReason::CodingAgent {
@@ -352,15 +355,30 @@ impl ExecutionProcess {
             if session.workspace_id != workspace_id {
                 continue;
             }
-            if newest
-                .as_ref()
-                .is_none_or(|current| process.created_at > current.created_at)
-            {
-                newest = Some(process);
+            let looptag = session.is_looptag();
+            let better = match &best {
+                None => true,
+                Some((best_looptag, current)) => {
+                    (!looptag && *best_looptag)
+                        || (looptag == *best_looptag && process.created_at > current.created_at)
+                }
+            };
+            if better {
+                best = Some((looptag, process));
             }
         }
 
-        Ok(newest)
+        Ok(best.map(|(_, process)| process))
+    }
+
+    /// The running coding-agent process of one session, if any.
+    pub async fn find_running_coding_agent_for_session(
+        pool: &SqlitePool,
+        session_id: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        Ok(Self::find_running(pool).await?.into_iter().find(|p| {
+            p.session_id == session_id && p.run_reason == ExecutionProcessRunReason::CodingAgent
+        }))
     }
 
     /// Find running dev servers for a specific workspace (across all sessions)

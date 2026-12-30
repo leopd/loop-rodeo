@@ -41,7 +41,7 @@ import { TagManager } from '@/components/TagManager';
 import { FolderPickerDialog } from '@/components/dialogs/shared/FolderPickerDialog';
 
 export function GeneralSettings() {
-  const { t } = useTranslation(['settings', 'common']);
+  const { t } = useTranslation(['settings', 'common', 'looptags']);
 
   // Get language options with proper display names
   const languageOptions = getLanguageOptions(
@@ -743,6 +743,34 @@ export function GeneralSettings() {
             <Button variant="outline" onClick={resetOnboarding}>
               {t('settings.general.safety.onboarding.button')}
             </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('looptags:settings.title')}</CardTitle>
+          <CardDescription>
+            {t('looptags:settings.description')}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center space-x-2">
+            <Checkbox
+              id="looptags-enabled"
+              checked={draft?.looptags_enabled ?? false}
+              onCheckedChange={(checked: boolean) =>
+                updateDraft({ looptags_enabled: checked })
+              }
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="looptags-enabled" className="cursor-pointer">
+                {t('looptags:settings.enable')}
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                {t('looptags:settings.enableHelper')}
+              </p>
+            </div>
           </div>
         </CardContent>
       </Card>

@@ -17,7 +17,7 @@ conventions for writing frontend tests.
 | Frontend integration tests | `*.integration.test.ts(x)` | real hooks, stores and lists; only the network faked | in the above | same |
 | Rust unit tests | `#[cfg(test)]` modules, `crates/{git,services}/tests` | in-memory SQLite, temp git repos | seconds | `cargo test --workspace` |
 | API tests | `crates/server/tests/api/` | the real `server` binary, one per test, sandboxed | ~1.5 s for all | `cargo test -p server --test api` |
-| API tests with agent runs | `crates/server/tests/api/{attempts,mcp_workspace}.rs` | as above, `qa-mode` build (mock agent) | ~4 s | `pnpm run backend:test:agents` |
+| API tests with agent runs | `crates/server/tests/api/{attempts,mcp_workspace,looptags}.rs` | as above, `qa-mode` build (mock agent) | ~4 s | `pnpm run backend:test:agents` |
 | Browser tests | `e2e/tests/*.spec.ts` | Chromium + the real server, `qa-mode`, one per test | ~20 s, plus builds | `pnpm run test:e2e` |
 | Visual comparison (on demand) | `e2e/visual/` | as above, two frontend builds | ~2 min, plus builds | `pnpm run test:visual [ref]` |
 
@@ -67,6 +67,14 @@ change is the new file and merges stay predictable.
   question does. `mcp_workspace.rs` uses it to drive the whole question round
   trip: MCP call, question on the tool entry, answer through
   `/api/approvals/{id}/respond`, answer back to the agent.
+- Looptags (`looptags.rs`, `e2e/tests/looptags.spec.ts`): definitions go
+  in the user scope, which in the sandbox is `<asset dir>/looptags`
+  (`LR_LOOPTAGS_USER_DIR` overrides it). A looptag agent is the mock too;
+  `[qa-mock:ask]` in a looptag's prompt keeps it alive long enough for a
+  test to call `tell_agent` as that agent, through an MCP server started
+  with its `LR_SESSION_ID`. `LR_LOOPTAG_SECONDS_PER_MINUTE` shortens a
+  timer hook's minute to that many seconds and makes the timer tick every
+  second, so a timer test takes seconds.
 - The Rust agent tests are compiled only with `qa-mode`, so a normal build
   can't run a real agent from them.
 - The browser tests run `target/e2e/server`, a copy made by

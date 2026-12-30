@@ -143,12 +143,23 @@ pub async fn follow_up(
             .await?;
     }
 
+    // The operator speaking to the card's main agent: looptags' waiting
+    // messages ride along, and once-per-message hooks may fire again.
+    let prompt = if session.is_looptag() || payload.retry_process_id.is_some() {
+        payload.prompt
+    } else {
+        deployment
+            .local_container()
+            .looptag_operator_message(&workspace, &payload.prompt)
+            .await
+    };
+
     let execution_process = deployment
         .container()
         .start_follow_up(
             &workspace,
             &session,
-            payload.prompt,
+            prompt,
             &executor_profile_id,
             payload.retry_process_id.is_some(),
         )

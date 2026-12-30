@@ -82,6 +82,10 @@ import { CopyBranchNameButton } from '@/components/panels/CopyBranchNameButton';
 import { TaskPanelHeaderActions } from '@/components/panels/TaskPanelHeaderActions';
 import { PhoneTaskHeader } from '@/components/panels/PhoneTaskHeader';
 import { ScrollToBottomButton } from '@/components/panels/ScrollToBottomButton';
+import { cn } from '@/lib/utils';
+import { LooptagBar } from '@/components/looptags/LooptagBar';
+import { LooptagSessionBanner } from '@/components/looptags/LooptagSessionBanner';
+import { useLooptagSessionView } from '@/hooks/useLooptagSessionView';
 import { useSelectedOrgId } from '@/stores/useOrganizationStore';
 
 import type {
@@ -276,6 +280,14 @@ export function ProjectTasks() {
   const effectiveAttemptId = attemptId === 'latest' ? undefined : attemptId;
   const isTaskView = !!taskId && !effectiveAttemptId;
   const { data: attempt } = useTaskAttemptWithSession(effectiveAttemptId);
+  // The conversation on screen: the main agent's, or a looptag agent's.
+  const {
+    sessions: attemptSessions,
+    selectedSessionId: looptagSessionId,
+    selectSession: selectLooptagSession,
+    viewAttempt,
+    viewedLooptag,
+  } = useLooptagSessionView(attempt);
 
   const { data: branchStatus, error: branchStatusError } = useBranchStatus(
     attempt?.id
@@ -669,13 +681,35 @@ export function ProjectTasks() {
   const attemptContent = selectedTask ? (
     <NewCard className="h-full min-h-0 flex flex-col bg-muted border-0">
       {isTaskView ? (
-        <TaskPanel task={selectedTask} />
+        <>
+          <LooptagBar taskId={selectedTask.id} />
+          <TaskPanel task={selectedTask} />
+        </>
       ) : (
-        <TaskAttemptPanel attempt={attempt} task={selectedTask}>
+        <TaskAttemptPanel attempt={viewAttempt} task={selectedTask}>
           {({ logs, followUp }) => (
             <>
+              <LooptagBar
+                taskId={selectedTask.id}
+                sessions={attemptSessions}
+                selectedSessionId={looptagSessionId}
+                onSelectSession={selectLooptagSession}
+              />
+              {viewedLooptag && (
+                <LooptagSessionBanner
+                  name={viewedLooptag}
+                  onBack={() => selectLooptagSession(undefined)}
+                />
+              )}
               <GitErrorBanner />
-              <div className="flex-1 min-h-0 flex flex-col">
+              <div
+                className={cn(
+                  'flex-1 min-h-0 flex flex-col',
+                  // A looptag agent's conversation and composer are edged in
+                  // violet, so neither is mistaken for the main agent's.
+                  viewedLooptag && 'border-l-4 border-l-violet-600'
+                )}
+              >
                 <div className="relative flex-1 min-h-0 flex flex-col">
                   {logs}
                   {isPhone && <ScrollToBottomButton />}
@@ -728,7 +762,7 @@ export function ProjectTasks() {
           <ReviewProvider attemptId={attempt?.id}>
             <ExecutionProcessesProvider
               attemptId={attempt?.id}
-              sessionId={attempt?.session?.id}
+              sessionId={viewAttempt?.session?.id}
             >
               <TasksLayout
                 kanban={kanbanContent}

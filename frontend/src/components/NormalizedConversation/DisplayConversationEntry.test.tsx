@@ -137,6 +137,8 @@ const workspace = (
     id: 'sess-1',
     workspace_id: 'ws-1',
     executor: 'CLAUDE_CODE',
+    looptag_name: null,
+    looptag_attachment_id: null,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
   },

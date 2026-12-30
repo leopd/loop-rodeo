@@ -82,7 +82,7 @@ export function TaskFollowUpSection({
   const sessionId = session?.id;
 
   const { isAttemptRunning, stopExecution, isStopping, processes } =
-    useAttemptExecution(workspaceId, task.id);
+    useAttemptExecution(workspaceId, task.id, session);
   const backgroundProcesses = useBackgroundProcesses(workspaceId);
 
   const { data: branchStatus, refetch: refetchBranchStatus } =

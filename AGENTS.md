@@ -112,6 +112,10 @@ the executors' review actions), which is maintained.
   on-screen keyboard); it also lists what still needs checking on a real device.
   Read `docs/design/mcp-auth.md` before changing how the `vibe_kanban` MCP server
   identifies its caller, or adding auth to the backend API.
+  Read `docs/design/looptags.md` before changing looptags (hooks, looptag
+  agents, the looptag tools, definitions); it says what is built and what
+  was decided while building it. `docs/design/mcp-auth.md` says how the
+  looptag tools tell which agent is calling.
   Read `docs/design/file-viewer.md` before changing how worktree files are
   served to the browser (`/task-attempts/{id}/files/...`): it explains the
   sandbox that keeps agent-written pages away from the API.

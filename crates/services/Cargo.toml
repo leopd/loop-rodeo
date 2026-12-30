@@ -53,6 +53,7 @@ sha2 = "0.11"
 fst = "0.4"
 secrecy = "0.10.3"
 moka = { version = "0.12", features = ["future"] }
+serde_norway = "0.9"
 
 [dev-dependencies]
 db = { path = "../db", features = ["test-support"] }

@@ -43,6 +43,7 @@ import { DeleteConfigurationDialog } from '@/components/dialogs/settings/DeleteC
 import { useAgentAvailability } from '@/hooks/useAgentAvailability';
 import { AgentAvailabilityIndicator } from '@/components/AgentAvailabilityIndicator';
 import { ModelDiscoveryCard } from '@/components/settings/ModelDiscoveryCard';
+import { ModelAliasesCard } from '@/components/looptags/ModelAliasesCard';
 import { AgentInstructionsCard } from '@/components/settings/AgentInstructionsCard';
 import type {
   BaseCodingAgent,
@@ -382,6 +383,7 @@ export function AgentSettings() {
   return (
     <div className="space-y-6">
       <ModelDiscoveryCard />
+      <ModelAliasesCard />
 
       {!!profilesError && (
         <Alert variant="destructive">

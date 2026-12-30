@@ -20,6 +20,7 @@ use db::{
         project::Project,
         repo::Repo,
         scratch::{DraftFollowUpData, Scratch, ScratchType},
+        session::Session,
         task::{Task, TaskStatus},
         workspace::Workspace,
         workspace_repo::WorkspaceRepo,
@@ -58,7 +59,7 @@ use utils::{
 };
 use uuid::Uuid;
 
-use crate::{command, copy};
+use crate::{command, copy, looptags::LooptagRuntime};
 
 /// A coding agent that has produced no output, and had nothing it ran still
 /// running, for this long is hung: it is ended as if the user had pressed
@@ -103,7 +104,7 @@ async fn wait_until_hung(
 
 #[derive(Clone)]
 pub struct LocalContainerService {
-    db: DBService,
+    pub(crate) db: DBService,
     child_store: Arc<RwLock<HashMap<Uuid, Arc<RwLock<AsyncGroupChild>>>>>,
     cancellation_tokens: Arc<RwLock<HashMap<Uuid, CancellationToken>>>,
     msg_stores: Arc<RwLock<HashMap<Uuid, Arc<MsgStore>>>>,
@@ -111,14 +112,15 @@ pub struct LocalContainerService {
     /// When stopping execution, we await these to ensure logs are fully persisted.
     db_stream_handles: Arc<RwLock<HashMap<Uuid, JoinHandle<()>>>>,
     exit_monitor_handles: Arc<RwLock<HashMap<Uuid, JoinHandle<()>>>>,
-    config: Arc<RwLock<Config>>,
+    pub(crate) config: Arc<RwLock<Config>>,
     git: GitService,
     image_service: ImageService,
     approvals: Approvals,
     queued_message_service: QueuedMessageService,
     notification_service: NotificationService,
     remote_client: Option<RemoteClient>,
-    background_processes: Arc<BackgroundProcessTracker>,
+    pub(crate) background_processes: Arc<BackgroundProcessTracker>,
+    pub(crate) looptags: Arc<LooptagRuntime>,
 }
 
 impl LocalContainerService {
@@ -156,6 +158,7 @@ impl LocalContainerService {
             notification_service,
             remote_client,
             background_processes,
+            looptags: Arc::new(LooptagRuntime::default()),
         };
 
         container.spawn_workspace_cleanup();
@@ -576,98 +579,128 @@ impl LocalContainerService {
                     ExecutionProcessStatus::Running
                 );
 
-                if success || cleanup_done {
-                    // Commit changes (if any) and get feedback about whether changes were made
-                    let changes_committed = match container.try_commit_changes(&ctx).await {
-                        Ok(committed) => committed,
-                        Err(e) => {
-                            tracing::error!("Failed to commit changes after execution: {}", e);
-                            // Treat commit failures as if changes were made to be safe
-                            true
-                        }
-                    };
-
-                    let should_start_next = if matches!(
-                        ctx.execution_process.run_reason,
-                        ExecutionProcessRunReason::CodingAgent
-                    ) {
-                        // Check if agent made commits OR if we just committed uncommitted changes
-                        changes_committed
-                            || container
-                                .has_commits_from_execution(&ctx)
-                                .await
-                                .unwrap_or(false)
-                    } else {
-                        true
-                    };
-
-                    if should_start_next {
-                        // If the process exited successfully, start the next action
-                        if let Err(e) = container.try_start_next_action(&ctx).await {
-                            tracing::error!("Failed to start next action after completion: {}", e);
-                        }
-                    } else {
-                        tracing::info!(
-                            "Skipping cleanup script for workspace {} - no changes made by coding agent",
-                            ctx.workspace.id
-                        );
-
-                        // Manually finalize task since we're bypassing normal execution flow
-                        container.finalize_task(&ctx).await;
-                    }
-                }
-
-                if container.should_finalize(&ctx) {
-                    // Only execute queued messages if the execution succeeded
-                    // If it failed or was killed, just clear the queue and finalize
-                    let should_execute_queued = !matches!(
-                        ctx.execution_process.status,
-                        ExecutionProcessStatus::Failed | ExecutionProcessStatus::Killed
-                    );
-
-                    if let Some(queued_msg) =
-                        container.queued_message_service.take_queued(ctx.session.id)
-                    {
-                        if should_execute_queued {
-                            tracing::info!(
-                                "Found queued message for session {}, starting follow-up execution",
-                                ctx.session.id
-                            );
-
-                            // Delete the scratch since we're consuming the queued message
-                            if let Err(e) = Scratch::delete(
-                                &db.pool,
-                                ctx.session.id,
-                                &ScratchType::DraftFollowUp,
-                            )
+                if ctx.session.is_looptag() {
+                    // A looptag agent: no cleanup script and no finalizing.
+                    // It commits only if it is the last agent out, so it
+                    // never commits the main agent's half-finished work.
+                    if success
+                        && !container
+                            .other_agent_running(ctx.workspace.id, exec_id)
                             .await
-                            {
-                                tracing::warn!(
-                                    "Failed to delete scratch after consuming queued message: {}",
+                        && let Err(e) = container.try_commit_changes(&ctx).await
+                    {
+                        tracing::error!("Failed to commit changes after looptag agent: {}", e);
+                    }
+                    container.looptag_agent_run_over(&ctx).await;
+                } else {
+                    if success || cleanup_done {
+                        // Commit changes (if any) and get feedback about whether changes were made.
+                        // Not while a looptag agent is still working in the
+                        // worktree: the last agent out commits.
+                        let others_running = container
+                            .other_agent_running(ctx.workspace.id, exec_id)
+                            .await;
+                        let changes_committed = if others_running {
+                            false
+                        } else {
+                            match container.try_commit_changes(&ctx).await {
+                                Ok(committed) => committed,
+                                Err(e) => {
+                                    tracing::error!(
+                                        "Failed to commit changes after execution: {}",
+                                        e
+                                    );
+                                    // Treat commit failures as if changes were made to be safe
+                                    true
+                                }
+                            }
+                        };
+
+                        let should_start_next = if matches!(
+                            ctx.execution_process.run_reason,
+                            ExecutionProcessRunReason::CodingAgent
+                        ) {
+                            // Check if agent made commits OR if we just committed uncommitted changes
+                            changes_committed
+                                || container
+                                    .has_commits_from_execution(&ctx)
+                                    .await
+                                    .unwrap_or(false)
+                        } else {
+                            true
+                        };
+
+                        if should_start_next {
+                            // If the process exited successfully, start the next action
+                            if let Err(e) = container.try_start_next_action(&ctx).await {
+                                tracing::error!(
+                                    "Failed to start next action after completion: {}",
                                     e
                                 );
                             }
+                        } else {
+                            tracing::info!(
+                                "Skipping cleanup script for workspace {} - no changes made by coding agent",
+                                ctx.workspace.id
+                            );
 
-                            // Execute the queued follow-up
-                            if let Err(e) = container
-                                .start_queued_follow_up(&ctx, &queued_msg.data)
+                            // Manually finalize task since we're bypassing normal execution flow
+                            container.finalize_or_fire_looptags(&ctx).await;
+                        }
+                    }
+
+                    if container.should_finalize(&ctx) {
+                        // Only execute queued messages if the execution succeeded
+                        // If it failed or was killed, just clear the queue and finalize
+                        let should_execute_queued = !matches!(
+                            ctx.execution_process.status,
+                            ExecutionProcessStatus::Failed | ExecutionProcessStatus::Killed
+                        );
+
+                        if let Some(queued_msg) =
+                            container.queued_message_service.take_queued(ctx.session.id)
+                        {
+                            if should_execute_queued {
+                                tracing::info!(
+                                    "Found queued message for session {}, starting follow-up execution",
+                                    ctx.session.id
+                                );
+
+                                // Delete the scratch since we're consuming the queued message
+                                if let Err(e) = Scratch::delete(
+                                    &db.pool,
+                                    ctx.session.id,
+                                    &ScratchType::DraftFollowUp,
+                                )
                                 .await
-                            {
-                                tracing::error!("Failed to start queued follow-up: {}", e);
-                                // Fall back to finalization if follow-up fails
-                                container.finalize_task(&ctx).await;
+                                {
+                                    tracing::warn!(
+                                        "Failed to delete scratch after consuming queued message: {}",
+                                        e
+                                    );
+                                }
+
+                                // Execute the queued follow-up
+                                if let Err(e) = container
+                                    .start_queued_follow_up(&ctx, &queued_msg.data)
+                                    .await
+                                {
+                                    tracing::error!("Failed to start queued follow-up: {}", e);
+                                    // Fall back to finalization if follow-up fails
+                                    container.finalize_or_fire_looptags(&ctx).await;
+                                }
+                            } else {
+                                // Execution failed or was killed - discard the queued message and finalize
+                                tracing::info!(
+                                    "Discarding queued message for session {} due to execution status {:?}",
+                                    ctx.session.id,
+                                    ctx.execution_process.status
+                                );
+                                container.finalize_or_fire_looptags(&ctx).await;
                             }
                         } else {
-                            // Execution failed or was killed - discard the queued message and finalize
-                            tracing::info!(
-                                "Discarding queued message for session {} due to execution status {:?}",
-                                ctx.session.id,
-                                ctx.execution_process.status
-                            );
-                            container.finalize_task(&ctx).await;
+                            container.finalize_or_fire_looptags(&ctx).await;
                         }
-                    } else {
-                        container.finalize_task(&ctx).await;
                     }
                 }
 
@@ -942,35 +975,48 @@ impl LocalContainerService {
     }
 
     /// Start a follow-up execution from a queued message
+    /// Where a main-agent run would finalize the card: let the card's
+    /// looptags act first if they have anything to do, and finalize
+    /// otherwise.
+    async fn finalize_or_fire_looptags(&self, ctx: &ExecutionContext) {
+        if !self.looptag_main_run_over(ctx).await {
+            self.finalize_task(ctx).await;
+        }
+    }
+
     async fn start_queued_follow_up(
         &self,
         ctx: &ExecutionContext,
         queued_data: &DraftFollowUpData,
     ) -> Result<ExecutionProcess, ContainerError> {
+        // The operator's queued message to the main agent: looptags' waiting
+        // messages ride along after it.
+        let message = if ctx.session.is_looptag() {
+            queued_data.message.clone()
+        } else {
+            self.looptag_operator_message(&ctx.workspace, &queued_data.message)
+                .await
+        };
         self.start_follow_up(
             &ctx.workspace,
             &ctx.session,
-            queued_data.message.clone(),
+            message,
             &queued_data.executor_profile_id,
             false,
         )
         .await
     }
-    /// The standing instructions for one coding-agent run: the LR system
-    /// prompt, the project's and the agent's, with variables filled in. Read
-    /// afresh for every launch, so edits reach the next follow-up of an agent
-    /// that takes a system prompt.
-    async fn agent_system_prompt(
+    /// The values prompt `{{variables}}` take for runs in this workspace.
+    pub(crate) async fn build_prompt_context(
         &self,
         workspace: &Workspace,
         task: &Task,
         project: &Project,
-        agent: BaseCodingAgent,
-    ) -> Result<Option<String>, ContainerError> {
+    ) -> Result<PromptContext, ContainerError> {
         let repos =
             WorkspaceRepo::find_repos_with_target_branch_for_workspace(&self.db.pool, workspace.id)
                 .await?;
-        let ctx = PromptContext {
+        Ok(PromptContext {
             project_name: project.name.clone(),
             project_id: project.id.to_string(),
             task_title: task.title.clone(),
@@ -984,16 +1030,45 @@ impl LocalContainerService {
                     target_branch: r.target_branch,
                 })
                 .collect(),
-        };
+        })
+    }
+
+    /// The standing instructions for one coding-agent run: the LR system
+    /// prompt, the project's and the agent's, with variables filled in. Read
+    /// afresh for every launch, so edits reach the next follow-up of an agent
+    /// that takes a system prompt. A looptag agent's run gets the looptag
+    /// preamble after them.
+    async fn agent_system_prompt(
+        &self,
+        workspace: &Workspace,
+        task: &Task,
+        project: &Project,
+        agent: BaseCodingAgent,
+        looptag: Option<&str>,
+    ) -> Result<Option<String>, ContainerError> {
+        let ctx = self.build_prompt_context(workspace, task, project).await?;
         let config = self.config.read().await;
-        Ok(compose_system_prompt(
+        let layers = compose_system_prompt(
             PromptLayers {
                 lr_system_prompt: config.lr_system_prompt.as_deref(),
                 project_prompt: project.agent_prompt.as_deref(),
                 agent_prompt: config.agent_prompts.get(&agent).map(String::as_str),
             },
             &ctx,
-        ))
+        );
+        Ok(match looptag {
+            None => layers,
+            Some(name) => {
+                let preamble = format!(
+                    "# Looptag agent\n\n{}",
+                    services::services::looptags::looptag_agent_preamble(name)
+                );
+                Some(match layers {
+                    Some(l) => format!("{l}\n\n{preamble}"),
+                    None => preamble,
+                })
+            }
+        })
     }
 }
 
@@ -1014,6 +1089,10 @@ fn failure_exit_status() -> std::process::ExitStatus {
 impl ContainerService for LocalContainerService {
     fn msg_stores(&self) -> &Arc<RwLock<HashMap<Uuid, Arc<MsgStore>>>> {
         &self.msg_stores
+    }
+
+    async fn turn_start_text(&self, workspace: &Workspace) -> Option<String> {
+        self.looptag_turn_start(workspace).await
     }
 
     fn db(&self) -> &DBService {
@@ -1230,9 +1309,12 @@ impl ContainerService for LocalContainerService {
             .await?
             .ok_or(ContainerError::Other(anyhow!("Project not found for task")))?;
 
+        let looptag_name = Session::find_by_id(&self.db.pool, execution_process.session_id)
+            .await?
+            .and_then(|s| s.looptag_name);
         let system_prompt = match executor_action.base_executor() {
             Some(agent) => {
-                self.agent_system_prompt(workspace, &task, &project, agent)
+                self.agent_system_prompt(workspace, &task, &project, agent, looptag_name.as_deref())
                     .await?
             }
             None => None,

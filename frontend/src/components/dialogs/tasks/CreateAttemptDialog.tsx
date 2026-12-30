@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useTaskLooptags } from '@/hooks/useLooptags';
 import {
   Dialog,
   DialogContent,
@@ -56,6 +57,15 @@ const CreateAttemptDialogImpl = NiceModal.create<CreateAttemptDialogProps>(
         enabled: modal.visible,
         refetchInterval: 5000,
       });
+
+    // Looptags act only in the newest attempt: say so before the operator
+    // leaves the current one behind.
+    const { data: looptags } = useTaskLooptags(
+      taskId,
+      modal.visible && (config?.looptags_enabled ?? false)
+    );
+    const leavesLooptagsBehind =
+      attempts.length > 0 && (looptags?.attached.length ?? 0) > 0;
 
     const { data: task, isLoading: isLoadingTask } = useTask(taskId, {
       enabled: modal.visible,
@@ -198,6 +208,12 @@ const CreateAttemptDialogImpl = NiceModal.create<CreateAttemptDialogProps>(
               isLoading={isLoadingBranches}
               className="space-y-2"
             />
+
+            {leavesLooptagsBehind && (
+              <div className="text-sm text-amber-700 dark:text-amber-400">
+                {t('looptags:attemptWarning')}
+              </div>
+            )}
 
             {error && (
               <div className="text-sm text-destructive">

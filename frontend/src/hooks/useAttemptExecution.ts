@@ -1,12 +1,20 @@
 import { useMemo, useCallback } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { attemptsApi, executionProcessesApi } from '@/lib/api';
+import { attemptsApi, executionProcessesApi, looptagsApi } from '@/lib/api';
 import { useTaskStopping } from '@/stores/useTaskDetailsUiStore';
 import { useExecutionProcessesContext } from '@/contexts/ExecutionProcessesContext';
 import type { AttemptData } from '@/lib/types';
-import type { ExecutionProcess } from 'shared/types';
+import type { ExecutionProcess, Session } from 'shared/types';
 
-export function useAttemptExecution(attemptId?: string, taskId?: string) {
+/**
+ * `session` is the conversation on screen. When it is a looptag agent's,
+ * Stop stops only that agent; otherwise it stops the whole attempt.
+ */
+export function useAttemptExecution(
+  attemptId?: string,
+  taskId?: string,
+  session?: Session
+) {
   const { isStopping, setIsStopping } = useTaskStopping(taskId || '');
 
   const {
@@ -57,14 +65,18 @@ export function useAttemptExecution(attemptId?: string, taskId?: string) {
 
     try {
       setIsStopping(true);
-      await attemptsApi.stop(attemptId);
+      if (session?.looptag_name) {
+        await looptagsApi.stopSession(session.id);
+      } else {
+        await attemptsApi.stop(attemptId);
+      }
     } catch (error) {
       console.error('Failed to stop executions:', error);
       throw error;
     } finally {
       setIsStopping(false);
     }
-  }, [attemptId, isStopping, setIsStopping]);
+  }, [attemptId, isStopping, setIsStopping, session]);
 
   const isLoading =
     streamLoading || processDetailQueries.some((q) => q.isLoading);

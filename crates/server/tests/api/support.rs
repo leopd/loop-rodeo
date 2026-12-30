@@ -506,6 +506,12 @@ impl McpClient {
     /// exposes that workspace's tools) and complete the initialize handshake.
     /// Returns the client and the server's `initialize` result.
     pub fn start(server: &TestServer, cwd: &Path) -> (Self, Value) {
+        Self::start_with(server, cwd, &[])
+    }
+
+    /// Like [`Self::start`], with extra environment variables, e.g. the
+    /// `LR_SESSION_ID` an agent CLI would pass on.
+    pub fn start_with(server: &TestServer, cwd: &Path, env: &[(&str, &str)]) -> (Self, Value) {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcp_task_server"));
         cmd.current_dir(cwd)
             .env("VIBE_BACKEND_URL", &server.base)
@@ -522,6 +528,9 @@ impl McpClient {
             if key.starts_with("LR_") {
                 cmd.env_remove(key);
             }
+        }
+        for (key, value) in env {
+            cmd.env(key, value);
         }
         let mut child = cmd.spawn().expect("spawn mcp_task_server");
         let stdin = Some(child.stdin.take().unwrap());

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { attemptsApi, sessionsApi } from '@/lib/api';
 import type { Workspace } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
+import { pickMainSession } from '@/utils/looptags';
 import { createWorkspaceWithSession } from '@/types/attempt';
 
 export const taskAttemptKeys = {
@@ -45,7 +46,7 @@ export function useTaskAttemptsWithSessions(taskId?: string, opts?: Options) {
         attempts.map((attempt) => sessionsApi.getByWorkspace(attempt.id))
       );
       return attempts.map((attempt, i) => {
-        const session = sessionsResults[i][0];
+        const session = pickMainSession(sessionsResults[i]);
         return createWorkspaceWithSession(attempt, session);
       });
     },

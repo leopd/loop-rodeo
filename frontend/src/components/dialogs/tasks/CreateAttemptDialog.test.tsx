@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   isCreating: false,
   error: null as unknown,
   submit: null as null | { handler: () => void; enabled: boolean },
+  looptagsEnabled: false,
+  attachedLooptags: 0,
 }));
 
 const spies = vi.hoisted(() => ({
@@ -77,6 +79,13 @@ vi.mock('@/hooks', () => ({
     };
   },
 }));
+vi.mock('@/hooks/useLooptags', () => ({
+  useTaskLooptags: (_taskId: string, enabled: boolean) => ({
+    data: enabled
+      ? { attached: Array.from({ length: state.attachedLooptags }) }
+      : undefined,
+  }),
+}));
 vi.mock('@/hooks/useTaskAttempts', () => ({
   useTaskAttemptsWithSessions: () => ({
     data: state.attempts,
@@ -89,7 +98,10 @@ vi.mock('@/contexts/ProjectContext', () => ({
 vi.mock('@/components/ConfigProvider', () => ({
   useUserSystem: () => ({
     profiles: {},
-    config: { executor_profile: state.configProfile },
+    config: {
+      executor_profile: state.configProfile,
+      looptags_enabled: state.looptagsEnabled,
+    },
   }),
 }));
 vi.mock('@/components/settings', () => ({
@@ -158,6 +170,8 @@ beforeEach(() => {
   state.isCreating = false;
   state.error = null;
   state.submit = null;
+  state.looptagsEnabled = false;
+  state.attachedLooptags = 0;
   spies.createAttempt.mockReset().mockResolvedValue(undefined);
   spies.navigate.mockReset();
   spies.setRepoBranch.mockReset();
@@ -304,6 +318,28 @@ describe('CreateAttemptDialog', () => {
     fireEvent.click(startButton());
     await waitFor(() => expect(spies.createAttempt).toHaveBeenCalled());
     expect(screen.getByText('createAttemptDialog.title')).toBeTruthy();
+  });
+
+  it('warns that older attempts lose the looptags only when there are some', async () => {
+    state.looptagsEnabled = true;
+    state.attachedLooptags = 1;
+    state.attempts = [{ created_at: '2026-12-29T00:00:00Z' }];
+    await show();
+    expect(screen.getByText('looptags:attemptWarning')).toBeTruthy();
+  });
+
+  it('says nothing about looptags on a first attempt or with none attached', async () => {
+    state.looptagsEnabled = true;
+    state.attachedLooptags = 1;
+    await show();
+    expect(screen.queryByText('looptags:attemptWarning')).toBeNull();
+    await act(async () => CreateAttemptDialog.remove());
+    cleanup();
+
+    state.attachedLooptags = 0;
+    state.attempts = [{ created_at: '2026-12-29T00:00:00Z' }];
+    await show();
+    expect(screen.queryByText('looptags:attemptWarning')).toBeNull();
   });
 
   it('Cancel closes without creating', async () => {

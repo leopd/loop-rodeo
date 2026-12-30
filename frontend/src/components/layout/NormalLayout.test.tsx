@@ -11,6 +11,9 @@ vi.mock('@/components/layout/Navbar', () => ({
   Navbar: () => <nav data-testid="navbar" />,
 }));
 vi.mock('@/components/DevBanner', () => ({ DevBanner: () => null }));
+vi.mock('@/components/looptags/LooptagAliasGate', () => ({
+  LooptagAliasGate: () => null,
+}));
 
 import { NormalLayout } from './NormalLayout';
 

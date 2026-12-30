@@ -230,7 +230,17 @@ export type Workspace = { id: string, task_id: string, container_ref: string | n
 
 export type WorkspaceWithStatus = { is_running: boolean, is_errored: boolean, id: string, task_id: string, container_ref: string | null, branch: string, agent_working_dir: string | null, setup_completed_at: string | null, created_at: string, updated_at: string, archived: boolean, pinned: boolean, name: string | null, };
 
-export type Session = { id: string, workspace_id: string, executor: string | null, created_at: string, updated_at: string, };
+export type Session = { id: string, workspace_id: string, executor: string | null, 
+/**
+ * Set on a looptag agent's session: the looptag that started it. `None`
+ * for the card's main sessions.
+ */
+looptag_name: string | null, 
+/**
+ * The attachment (`task_looptags.id`) whose firing started this session.
+ * Kept after the looptag is detached.
+ */
+looptag_attachment_id: string | null, created_at: string, updated_at: string, };
 
 export type ExecutionProcess = { id: string, session_id: string, run_reason: ExecutionProcessRunReason, executor_action: ExecutorAction, status: ExecutionProcessStatus, exit_code: bigint | null, 
 /**
@@ -594,7 +604,18 @@ lr_system_prompt: string | null,
 /**
  * Instructions for one agent, shared by all of its variants.
  */
-agent_prompts: { [key in BaseCodingAgent]?: string }, };
+agent_prompts: { [key in BaseCodingAgent]?: string }, 
+/**
+ * Looptags (`docs/design/looptags.md`), experimental. Off: no hooks fire
+ * and agents don't get the looptag tools.
+ */
+looptags_enabled: boolean, 
+/**
+ * What each looptag model alias (`cheap`, `normal`, `strong`) runs on.
+ * An alias missing here is unmapped; one whose profile no longer exists
+ * is broken.
+ */
+model_aliases: { [key in string]?: ExecutorProfileId }, };
 
 export type NotificationConfig = { sound_enabled: boolean, push_enabled: boolean, sound_file: SoundFile, };
 
@@ -623,6 +644,109 @@ export type ScheduledFollowUp = { session_id: string, prompt: string, executor_p
  * Set when the scheduler tried to send the message and failed.
  */
 last_error: string | null, created_at: string, };
+
+export type TaskLooptag = { id: string, task_id: string, 
+/**
+ * The name it was attached by, possibly qualified (`project:review`).
+ */
+name: string, position: number, 
+/**
+ * Firings since it was attached.
+ */
+firings: number, 
+/**
+ * A "once per operator message" hook has fired since the operator's last
+ * message.
+ */
+rested: boolean, last_fired_at: string | null, 
+/**
+ * The session that attached it; `None` for the operator.
+ */
+attached_by_session_id: string | null, created_at: string, };
+
+export type LooptagEventKind = "attached" | "detached" | "moved" | "fired" | "skipped" | "paused" | "failed" | "told" | "stopped" | "delivered" | "cap_reached";
+
+export type LooptagEvent = { id: string, task_id: string, kind: LooptagEventKind, looptag_name: string | null, 
+/**
+ * The session that caused it; `None` for the operator or LR itself.
+ */
+actor_session_id: string | null, 
+/**
+ * The looptag agent session a firing started.
+ */
+session_id: string | null, detail: Record<string, unknown>, created_at: string, };
+
+export type LooptagScope = { "kind": "user" } | { "kind": "project", repo: string, } | { "kind": "builtin" };
+
+export type LooptagSummary = { name: string, qualified_name: string, scope: LooptagScope, description: string | null, model: string | null, 
+/**
+ * Set when a more specific scope defines the same name.
+ */
+shadowed_by: string | null, 
+/**
+ * Why the definition can't be used, if it can't.
+ */
+error: string | null, hooks: Array<string>, };
+
+export type ModelProblem = { "kind": "unmapped", alias: string, } | { "kind": "broken", alias: string, profile: ExecutorProfileId, } | { "kind": "unknown_profile", profile: string, };
+
+export type AliasStatus = { alias: string, profile: ExecutorProfileId | null, 
+/**
+ * Mapped to a profile that no longer exists.
+ */
+broken: boolean, };
+
+export type AttachedLooptag = { 
+/**
+ * The definition the name resolves to, if it resolves.
+ */
+definition: LooptagSummary | null, max_firings: number | null, model_problem: ModelProblem | null, 
+/**
+ * The looptag agent sessions this attachment started, newest first.
+ */
+session_ids: Array<string>, running_session_id: string | null, id: string, task_id: string, 
+/**
+ * The name it was attached by, possibly qualified (`project:review`).
+ */
+name: string, position: number, 
+/**
+ * Firings since it was attached.
+ */
+firings: number, 
+/**
+ * A "once per operator message" hook has fired since the operator's last
+ * message.
+ */
+rested: boolean, last_fired_at: string | null, 
+/**
+ * The session that attached it; `None` for the operator.
+ */
+attached_by_session_id: string | null, created_at: string, };
+
+export type TaskLooptags = { enabled: boolean, attached: Array<AttachedLooptag>, available: Array<LooptagSummary>, 
+/**
+ * Workspaces of this card other than the newest: looptags don't act in
+ * them.
+ */
+older_attempts: number, };
+
+export type ModelAliasState = { aliases: Array<AliasStatus>, 
+/**
+ * Aliases paused firings are waiting for.
+ */
+needed: Array<NeededAlias>, };
+
+export type NeededAlias = { alias: string, broken: boolean, task_id: string, task_title: string, looptag: string, };
+
+export type AttachLooptagRequest = { name: string, position: number | null, };
+
+export type MoveLooptagRequest = { position: number, };
+
+export type SetModelAliasRequest = { 
+/**
+ * `null` unmaps the alias.
+ */
+profile: ExecutorProfileId | null, };
 
 export type QueuedMessage = { 
 /**

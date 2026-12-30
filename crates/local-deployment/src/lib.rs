@@ -36,6 +36,7 @@ use crate::{container::LocalContainerService, pty::PtyService};
 mod command;
 pub mod container;
 mod copy;
+pub mod looptags;
 pub mod pty;
 
 #[derive(Clone)]
@@ -218,6 +219,7 @@ impl Deployment for LocalDeployment {
             PrMonitorService::spawn(db, container, rc).await;
         }
         ScheduledFollowUpService::spawn(db.clone(), container.clone());
+        container.spawn_looptag_timer();
 
         let deployment = Self {
             config,
@@ -295,6 +297,12 @@ impl Deployment for LocalDeployment {
 }
 
 impl LocalDeployment {
+    /// The concrete container, for what only the local deployment has
+    /// (looptags).
+    pub fn local_container(&self) -> &LocalContainerService {
+        &self.container
+    }
+
     pub fn remote_client(&self) -> Result<RemoteClient, RemoteClientNotConfigured> {
         self.remote_client.clone()
     }

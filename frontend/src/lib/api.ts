@@ -104,9 +104,16 @@ import {
   CreateFromPrError,
   MigrationRequest,
   MigrationResponse,
+  TaskLooptags,
+  AttachLooptagRequest,
+  MoveLooptagRequest,
+  LooptagEvent,
+  ModelAliasState,
+  SetModelAliasRequest,
 } from 'shared/types';
 import type { WorkspaceWithSession } from '@/types/attempt';
 import { createWorkspaceWithSession } from '@/types/attempt';
+import { pickMainSession } from '@/utils/looptags';
 
 export class ApiError<E = unknown> extends Error {
   public status?: number;
@@ -522,7 +529,8 @@ export const attemptsApi = {
       attemptsApi.get(attemptId),
       sessionsApi.getByWorkspace(attemptId),
     ]);
-    return createWorkspaceWithSession(workspace, sessions[0]);
+    // The card's main session, never a looptag agent's.
+    return createWorkspaceWithSession(workspace, pickMainSession(sessions));
   },
 
   create: async (data: CreateTaskAttemptBody): Promise<Workspace> => {
@@ -1603,5 +1611,73 @@ export const searchApi = {
       options
     );
     return handleApiResponse<SearchResult[]>(response);
+  },
+};
+
+// Looptags (docs/design/looptags.md)
+export const looptagsApi = {
+  getForTask: async (taskId: string): Promise<TaskLooptags> => {
+    const response = await makeRequest(`/api/tasks/${taskId}/looptags`);
+    return handleApiResponse<TaskLooptags>(response);
+  },
+
+  attach: async (
+    taskId: string,
+    data: AttachLooptagRequest
+  ): Promise<TaskLooptags> => {
+    const response = await makeRequest(`/api/tasks/${taskId}/looptags`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    return handleApiResponse<TaskLooptags>(response);
+  },
+
+  detach: async (taskId: string, name: string): Promise<TaskLooptags> => {
+    const response = await makeRequest(
+      `/api/tasks/${taskId}/looptags/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    );
+    return handleApiResponse<TaskLooptags>(response);
+  },
+
+  move: async (
+    taskId: string,
+    name: string,
+    data: MoveLooptagRequest
+  ): Promise<TaskLooptags> => {
+    const response = await makeRequest(
+      `/api/tasks/${taskId}/looptags/${encodeURIComponent(name)}/move`,
+      { method: 'POST', body: JSON.stringify(data) }
+    );
+    return handleApiResponse<TaskLooptags>(response);
+  },
+
+  getEvents: async (taskId: string): Promise<LooptagEvent[]> => {
+    const response = await makeRequest(`/api/tasks/${taskId}/looptag-events`);
+    return handleApiResponse<LooptagEvent[]>(response);
+  },
+
+  getModelAliases: async (): Promise<ModelAliasState> => {
+    const response = await makeRequest('/api/looptags/model-aliases');
+    return handleApiResponse<ModelAliasState>(response);
+  },
+
+  setModelAlias: async (
+    alias: string,
+    data: SetModelAliasRequest
+  ): Promise<ModelAliasState> => {
+    const response = await makeRequest(
+      `/api/looptags/model-aliases/${encodeURIComponent(alias)}`,
+      { method: 'PUT', body: JSON.stringify(data) }
+    );
+    return handleApiResponse<ModelAliasState>(response);
+  },
+
+  /** Stop whatever is running in one session (a looptag agent). */
+  stopSession: async (sessionId: string): Promise<void> => {
+    const response = await makeRequest(`/api/sessions/${sessionId}/stop`, {
+      method: 'POST',
+    });
+    return handleApiResponse<void>(response);
   },
 };

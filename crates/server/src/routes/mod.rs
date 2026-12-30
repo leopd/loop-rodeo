@@ -17,6 +17,7 @@ pub mod execution_processes;
 pub mod frontend;
 pub mod health;
 pub mod images;
+pub mod looptags;
 pub mod migration;
 pub mod oauth;
 pub mod organizations;
@@ -54,6 +55,7 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .merge(search::router(&deployment))
         .merge(migration::router())
         .merge(sessions::router(&deployment))
+        .merge(looptags::router())
         .merge(terminal::router())
         .nest("/images", images::routes())
         .layer(ValidateRequestHeaderLayer::custom(

@@ -44,6 +44,18 @@ const WORKSPACE_TOOLS: &[&str] = &[
     "set_status_summary",
 ];
 
+/// Looptag tools (`docs/design/looptags.md`). Registered only inside a
+/// workspace, and only while looptags are turned on in Loop Rodeo's settings.
+const LOOPTAG_TOOLS: &[&str] = &[
+    "looptag_list",
+    "looptag_attach",
+    "looptag_detach",
+    "looptag_move",
+    "tell_agent",
+    "stop_agent",
+    "get_session_log",
+];
+
 /// Default cap on the total size of patches returned by `get_diff`.
 const DEFAULT_DIFF_MAX_BYTES: usize = 100 * 1024;
 const DEFAULT_LIST_BRANCHES_LIMIT: usize = 50;
@@ -590,6 +602,8 @@ pub struct TaskServer {
     base_url: String,
     tool_router: ToolRouter<TaskServer>,
     context: Option<McpContext>,
+    /// Whether the looptag tools are registered.
+    looptags: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
@@ -642,6 +656,7 @@ impl TaskServer {
             base_url: base_url.to_string(),
             tool_router: Self::tool_router(),
             context: None,
+            looptags: false,
         }
     }
 
@@ -649,6 +664,14 @@ impl TaskServer {
         let context = self
             .fetch_context(std::time::Duration::from_millis(500))
             .await;
+
+        let looptags = context.is_some() && self.looptags_enabled().await;
+        if !looptags {
+            for name in LOOPTAG_TOOLS {
+                self.tool_router.map.remove(*name);
+            }
+        }
+        self.looptags = looptags;
 
         if context.is_none() {
             for name in WORKSPACE_TOOLS {
@@ -683,14 +706,75 @@ impl TaskServer {
             })
     }
 
-    async fn fetch_context(&self, timeout: std::time::Duration) -> Option<McpContext> {
+    /// This process's working directory, as the backend matches it against
+    /// workspaces.
+    fn container_ref() -> Option<String> {
         let current_dir = std::env::current_dir().ok()?;
         let canonical_path = current_dir.canonicalize().unwrap_or(current_dir);
         let normalized_path = utils::path::normalize_macos_private_alias(&canonical_path);
+        Some(normalized_path.to_string_lossy().to_string())
+    }
 
+    async fn looptags_enabled(&self) -> bool {
+        let Some(container_ref) = Self::container_ref() else {
+            return false;
+        };
+        let url = self.url("/api/looptags/mcp");
+        let response = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            self.client
+                .get(&url)
+                .query(&[("container_ref", container_ref)])
+                .send(),
+        )
+        .await;
+        let Ok(Ok(response)) = response else {
+            return false;
+        };
+        #[derive(Deserialize)]
+        struct Status {
+            enabled: bool,
+        }
+        response
+            .json::<ApiResponseEnvelope<Status>>()
+            .await
+            .ok()
+            .and_then(|r| r.data)
+            .is_some_and(|s| s.enabled)
+    }
+
+    /// Forward a looptag tool call to the backend, saying who is calling: the
+    /// workspace (by working directory), the session if the agent CLI passed
+    /// `LR_SESSION_ID` on, and this process's pid, from which the backend can
+    /// find the agent process that started it.
+    async fn looptag_call(&self, tool: &str, args: serde_json::Value) -> CallToolResult {
+        let Some(container_ref) = Self::container_ref() else {
+            return Self::err("Could not determine the working directory", None).unwrap();
+        };
+        let session_id = std::env::var("LR_SESSION_ID")
+            .ok()
+            .and_then(|s| s.parse::<Uuid>().ok());
+        let body = serde_json::json!({
+            "container_ref": container_ref,
+            "session_id": session_id,
+            "pid": std::process::id(),
+            "tool": tool,
+            "args": args,
+        });
+        let url = self.url("/api/looptags/tool");
+        match self
+            .send_json::<serde_json::Value>(self.client.post(&url).json(&body))
+            .await
+        {
+            Ok(v) => Self::success(&v).unwrap(),
+            Err(e) => e,
+        }
+    }
+
+    async fn fetch_context(&self, timeout: std::time::Duration) -> Option<McpContext> {
         let url = self.url("/api/containers/attempt-context");
         let query = ContainerQuery {
-            container_ref: normalized_path.to_string_lossy().to_string(),
+            container_ref: Self::container_ref()?,
         };
 
         let response = tokio::time::timeout(timeout, self.client.get(&url).query(&query).send())
@@ -730,6 +814,56 @@ impl TaskServer {
             workspace_repos,
         })
     }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpLooptagAttachRequest {
+    #[schemars(
+        description = "The looptag's name, e.g. `review`, or a qualified name such as `project:review`."
+    )]
+    pub name: String,
+    #[schemars(description = "0-based position in the card's list. Default: the end.")]
+    pub position: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpLooptagDetachRequest {
+    #[schemars(
+        description = "The name the looptag is attached under. A looptag agent may omit it to detach its own looptag."
+    )]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpLooptagMoveRequest {
+    #[schemars(description = "The name the looptag is attached under.")]
+    pub name: String,
+    #[schemars(description = "The new 0-based position in the card's list.")]
+    pub position: usize,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpTellAgentRequest {
+    #[schemars(
+        description = "The message for the main agent: findings, with evidence, most important first."
+    )]
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpStopAgentRequest {
+    #[schemars(description = "Why, for the card's record.")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct McpGetSessionLogRequest {
+    #[schemars(description = "How many recent turns to return. Default 20.")]
+    pub tail: Option<i64>,
+    #[schemars(
+        description = "Another session of this attempt to read instead of the main agent's."
+    )]
+    pub session_id: Option<Uuid>,
 }
 
 /// One selectable answer. Mirrors `utils::approvals::QuestionOption` on the wire;
@@ -1661,6 +1795,96 @@ Prefer this over writing a question in your reply and ending your turn, which no
             max_bytes.unwrap_or(DEFAULT_DIFF_MAX_BYTES),
         ))
     }
+
+    #[tool(
+        description = "List the looptags attached to this card, in card order (the order they act in), and every looptag that could be attached, with where each is defined. Looptags are named pieces of orchestration attached to a card: they add standing instructions to turns, and start looptag agents when the main agent's turn ends or on a timer."
+    )]
+    async fn looptag_list(&self) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call("looptag_list", serde_json::json!({}))
+            .await)
+    }
+
+    #[tool(
+        description = "Attach a looptag to this card. `name` is a looptag's name, or a qualified name such as `project:review` or `user:review` to pick a definition another one shadows. It goes at the end of the card's list unless you give a 0-based `position`. Returns the looptag's turn-start instructions, if it has any: follow them from now on."
+    )]
+    async fn looptag_attach(
+        &self,
+        Parameters(req): Parameters<McpLooptagAttachRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call(
+                "looptag_attach",
+                serde_json::json!({"name": req.name, "position": req.position}),
+            )
+            .await)
+    }
+
+    #[tool(
+        description = "Detach a looptag from this card, by the name it is attached under. A looptag agent may omit `name` to detach the looptag that started it."
+    )]
+    async fn looptag_detach(
+        &self,
+        Parameters(req): Parameters<McpLooptagDetachRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call("looptag_detach", serde_json::json!({"name": req.name}))
+            .await)
+    }
+
+    #[tool(
+        description = "Move an attached looptag to a 0-based `position` in this card's list. The list order is the order looptags act in when several respond to the same event."
+    )]
+    async fn looptag_move(
+        &self,
+        Parameters(req): Parameters<McpLooptagMoveRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call(
+                "looptag_move",
+                serde_json::json!({"name": req.name, "position": req.position}),
+            )
+            .await)
+    }
+
+    #[tool(
+        description = "Send this card's main agent a message. Only for looptag agents. The call returns at once; the message is delivered when your run ends and the main agent is idle, together with other looptags' messages, labelled as coming from your looptag. Put everything in one message."
+    )]
+    async fn tell_agent(
+        &self,
+        Parameters(req): Parameters<McpTellAgentRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call("tell_agent", serde_json::json!({"message": req.message}))
+            .await)
+    }
+
+    #[tool(
+        description = "Stop this card's main agent in the middle of its turn. Only for looptag agents. Messages you send with `tell_agent` are still delivered, and start its next turn. Use this only when letting it continue would waste its work."
+    )]
+    async fn stop_agent(
+        &self,
+        Parameters(req): Parameters<McpStopAgentRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call("stop_agent", serde_json::json!({"reason": req.reason}))
+            .await)
+    }
+
+    #[tool(
+        description = "Read this card's main agent's conversation (or another session's, by `session_id`): for each recent turn, the message it was given and its final reply. Tool calls in between are not included. `tail` is how many turns, default 20."
+    )]
+    async fn get_session_log(
+        &self,
+        Parameters(req): Parameters<McpGetSessionLogRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(self
+            .looptag_call(
+                "get_session_log",
+                serde_json::json!({"tail": req.tail, "session_id": req.session_id}),
+            )
+            .await)
+    }
 }
 
 // rmcp 3 defaults to a fresh `Self::tool_router()` per request; use this
@@ -1672,6 +1896,11 @@ impl ServerHandler for TaskServer {
         if self.context.is_some() {
             let context_instruction = "You are running inside a Loop Rodeo workspace. Use 'get_context' to fetch project/task/workspace metadata for it. Git tools for this workspace (no IDs needed): 'get_branch_status', 'get_diff' (the diff exactly as the user sees it), 'list_branches', 'set_target_branch', 'rename_branch'. Keep this task's kanban card current with 'set_status_summary' (markdown; link any PR you open).";
             instruction = format!("{} {}", context_instruction, instruction);
+        }
+        if self.looptags {
+            instruction = format!(
+                "{instruction} Looptags on this card (orchestration attached to the card): 'looptag_list', 'looptag_attach', 'looptag_detach', 'looptag_move'; looptag agents talk to the main agent with 'tell_agent' and 'stop_agent', and read its conversation with 'get_session_log'."
+            );
         }
 
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

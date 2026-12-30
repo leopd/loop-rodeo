@@ -1,0 +1,54 @@
+{
+  "bar": {
+    "label": "Looptags",
+    "add": "Add looptag",
+    "noneAvailable": "No looptags available",
+    "empty": "None attached",
+    "record": "Record",
+    "hideRecord": "Hide record",
+    "moveLeft": "Move earlier",
+    "moveRight": "Move later",
+    "detach": "Detach",
+    "running": "A looptag agent is running",
+    "olderAttempts": "Looptags act only in this card's newest attempt.",
+    "firings": "{{firings}} of {{max}} firings",
+    "orderHint": "Looptags act in this order.",
+    "attachFailed": "Couldn't change the card's looptags: {{error}}"
+  },
+  "sessions": {
+    "main": "Main agent",
+    "looptagAgent": "{{name}} agent",
+    "banner": "Looptag agent: {{name}}",
+    "bannerHint": "You are looking at a looptag agent, not the card's main agent. Messages you send here go to this looptag agent.",
+    "backToMain": "Back to main agent"
+  },
+  "record": {
+    "empty": "Nothing has happened yet.",
+    "openAgent": "Open agent"
+  },
+  "settings": {
+    "title": "Looptags (experimental)",
+    "description": "Looptags are named pieces of orchestration you attach to a card: standing instructions, and looptag agents that review or check the work when the main agent finishes a turn, or on a timer.",
+    "enable": "Enable looptags",
+    "enableHelper": "When off, no looptag hooks fire and agents don't get the looptag tools. Looptags are an experiment and will change.",
+    "aliasesTitle": "Looptag model aliases",
+    "aliasesDescription": "Looptags ask for a model by alias, so a looptag works on any machine. Choose what each alias runs on. When the model list above changes, check these still point where you want.",
+    "alias": {
+      "cheap": "cheap: quick, inexpensive jobs such as summaries",
+      "normal": "normal: everyday work",
+      "strong": "strong: hard judgment, such as code review"
+    },
+    "unmapped": "Not mapped",
+    "broken": "The model this alias pointed at no longer exists. Choose another.",
+    "clear": "Clear",
+    "disabledHint": "Turn looptags on in General settings to use these."
+  },
+  "aliasDialog": {
+    "title": "Choose a model for \"{{alias}}\"",
+    "description": "The looptag \"{{looptag}}\" on \"{{task}}\" asks for the \"{{alias}}\" model, and that alias isn't mapped to a model on this machine. It is paused until you choose one.",
+    "brokenDescription": "The looptag \"{{looptag}}\" on \"{{task}}\" asks for the \"{{alias}}\" model, but the model that alias pointed at no longer exists. It is paused until you choose another.",
+    "save": "Use this model",
+    "saving": "Saving…"
+  },
+  "attemptWarning": "This card has looptags attached. They act only in the newest attempt: once this attempt starts, the older attempts won't get them."
+}
