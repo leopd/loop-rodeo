@@ -210,3 +210,10 @@ and connect to the remote server.
 
 Apache 2.0 — see [`LICENSE`](LICENSE). Originally developed by
 [BloopAI](https://github.com/BloopAI/vibe-kanban).
+
+## Git object format
+
+This repository uses Git's SHA-256 object format rather than the default SHA-1.
+AI is speeding up cryptanalysis fast, and SHA-1 is already broken, so we'd
+rather not depend on it for the integrity of our history. You need Git 2.29 or
+later to clone it.
